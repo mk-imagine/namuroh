@@ -1,0 +1,280 @@
+# namuroh — Phase 0: Spikes
+
+**Status:** Draft, last updated 2026-12-07
+**Goal:** Prove the risky assumptions with small, throwaway experiments before writing any product code. Each spike ends in a written decision (ADR). Spike code is not carried into Phase 1.
+
+---
+
+## Why Phase 0 exists
+
+namuroh is v2 of the platform. v1 (the `namu` repo, kept as a read-only reference) needed repeated cross-service refactors. The main causes were:
+
+- an ORDS/PL-SQL layer that spread every field change across four layers (table, PL/SQL handler, Go struct, TypeScript type);
+- a data model settled after features were built;
+- identity split between two services (trunk and leaf-roster);
+- tests that checked pieces in isolation, never whole user workflows.
+
+v2 targets each of these. Phase 0 checks that the replacement pieces actually work before anything is built on them.
+
+---
+
+## Decisions already made
+
+| Decision | Source |
+|---|---|
+| Multiple services in multiple languages is a goal in itself | Mark, 2026-12-07 |
+| Main languages: Rust, Go, TypeScript, Python. Possibly later: R, Haskell, Julia, C++, MATLAB | Mark, 2026-12-07 |
+| All data lives on Oracle Autonomous Database (Always Free), one schema per service | Mark, 2026-12-07 |
+| Single sign-on through an existing OpenID Connect provider; maybe build our own later | Mark, 2026-12-07 |
+| The sign-in provider is Keycloak, storing its data in its own Oracle schema | Mark, 2026-12-07 |
+| Prefer lightweight tools and libraries; avoid heavy frameworks and runtimes. Keycloak is a deliberate exception (see below) | Mark, 2026-12-07 |
+| Repo is `namuroh` (private on GitHub); the v1 `namu` repo stays as a reference | Mark, 2026-12-07 |
+| OCI home region is San Jose (to confirm in S0) | Mark, 2026-12-07 |
+| All development in Docker; nothing installed on the host | Standing rule |
+| The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
+| Services identify a user by a namuroh user ID carried in a custom token claim, never by the sign-in provider's internal ID | Proposed, 2026-12-07 |
+
+## Assumptions to confirm
+
+- The gateway (trunk) stays in Rust.
+- Redis stays, for gateway sessions and service heartbeats.
+- One compute VM runs all services; the database runs separately on Autonomous Database.
+
+---
+
+## Facts checked on 2026-12-07
+
+**Autonomous Database, Always Free:**
+- At most 2 databases per tenancy, 30 concurrent sessions and 20 GB each.
+- **No restore.** Oracle takes backups, but an Always Free database cannot be restored from them; restore requires upgrading to a paid instance. All data needs backups we run ourselves (see S5).
+- **Pay-as-you-go accounts get the same Always Free limits.** The account type only makes upgrading possible. The smallest paid database is 2 ECPUs; at Oracle's list price of $0.336 per ECPU-hour (from an FAQ that may be dated), that is about $490 a month if it runs all the time, plus storage. It is not known whether backups taken while a database was Always Free can be restored after upgrading.
+- A database stops after 7 days without activity and is deleted if it stays stopped for 3 consecutive months.
+- Oracle's current release is 26ai, the continuation of the 23ai line (Instant Client and the Free images are numbered 23.26.x).
+- Oracle's provisioning page says Always Free 26ai is offered in every commercial region except Bogota, Riyadh and Singapore West, which includes San Jose. An older APEX page lists fewer regions, so confirm in the console (S0).
+
+**Compute:**
+- Oracle's Always Free docs now give "all tenancies" 1,500 OCPU-hours and 9,000 GB-hours of Ampere A1 a month, which is 2 OCPUs and 12 GB (half the old 4 / 24). Oracle never announced the cut.
+- Oracle's price list says something different for paid tenancies: it still bills A1 at $0 up to 3,000 OCPU-hours and 18,000 GB-hours a month (parts B93297 and B93298), enough for 4 OCPUs and 24 GB around the clock.
+- Mark's account is pay-as-you-go, so he will run a 4 OCPU / 24 GB VM and watch his billing to settle which applies. If Oracle charges for the amount above 2 / 12, it costs about $28 a month; scale back to 2 / 12.
+
+**Drivers and local database:**
+- Oracle Database Free container images have native arm64 builds (`gvenzl/oracle-free`, and Oracle's own `container-registry.oracle.com/database/free`).
+- Oracle now maintains a pure-Rust driver, `oracledb`, which needs no Instant Client. It is in beta (26.0.0-beta.1). A community alternative is `oracle-rs`. Check the publisher before adding `oracledb`: an unrelated older crate used the same name.
+- go-ora, python-oracledb (thin mode) and node-oracledb (thin mode) need no Instant Client.
+
+**Sign-in providers:**
+- **Keycloak** (chosen) supports Oracle (19c and 23ai/26ai) and runs on the JVM. Its sizing guide plans about 1,250 MB of memory per instance (about 1,000 MB idle), roughly 10% of a 12 GB VM. The Oracle JDBC driver is not bundled, so it needs a small custom image.
+- **Rauthy** (fallback): Rust, about 35–65 MB of memory for small setups, embedded storage by default, admin UI, passkeys, encrypted backups to S3-compatible storage. It cannot use Oracle.
+- **Pocket ID** (Go): passkey-only sign-in, single binary, SQLite by default.
+
+---
+
+## Proposed stack for Phase 0
+
+| Concern | Choice | Weight note |
+|---|---|---|
+| Local database | Oracle Database Free 26ai container | Dev and tests only |
+| Cloud database | Autonomous Database, Always Free | Uses no compute on the VM |
+| Go database access | go-ora | Pure Go |
+| Rust database access | Oracle's `oracledb` crate (beta); fallback `oracle-rs` | No C client library |
+| Python database access | python-oracledb, thin mode | Already proven against Autonomous Database in v1 |
+| Migrations | The v1 `tools/migration-runner` (python-oracledb thin), generalized to one folder per schema | No Java tools (no Flyway, no Liquibase) |
+| Backups | Data Pump export run from SQL, copied to OCI Object Storage, for every schema including Keycloak's | One mechanism for all data (S5) |
+| Sign-in provider | Keycloak on Oracle; fallback Rauthy | About 1.25 GB; the one deliberate heavy component |
+| Gateway | Rust/Axum with one OpenID Connect client library | The only place that runs the full sign-in flow |
+| Token check in services | A small JWT library per language | |
+| Contracts | OpenAPI / JSON Schema files; generate types only, at build time | Adds nothing at runtime |
+| End-to-end tests | Hurl for HTTP flows; Playwright only where a real browser is needed | Test time only |
+
+---
+
+## Decision: sign-in data lives on Oracle, with Keycloak
+
+Keycloak is the one deliberate exception to the lightweight rule. Its weight buys three concrete things:
+
+- **One backup system.** Always Free cannot restore, so every piece of data needs our own backups. With Keycloak, its schema is backed up the same way as every other service's.
+- **An easier path to our own sign-in provider.** If we build one, its data will live in Oracle too. Moving users, their IDs and their password hashes becomes a SQL job inside one database.
+- **Everything survives a VM teardown.** The VM holds no data that is not also in Oracle.
+
+**The cost:** about 1.25 GB of memory, a Java runtime, a custom image to add the Oracle JDBC driver, about 5 of the database's 30 sessions, and a larger admin model to learn.
+
+**Keeping a later switch cheap.** Whether we move to our own provider or back to a lighter one, no service should have to change. That holds if:
+1. services use the namuroh user ID from a custom claim (decided above), not Keycloak's internal ID;
+2. realms, clients and groups are defined as code (a realm file imported at startup), so they can be recreated in any provider;
+3. user exports include password hashes (S2 checks this);
+4. we accept that users re-register passkeys, since most providers cannot import them.
+
+---
+
+## Spikes
+
+S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and S1. Each spike runs locally first, then against the cloud database where relevant.
+
+### S0 — Cloud database setup
+
+**Question:** Does the San Jose home region offer Always Free 26ai, and how will services connect?
+
+**Steps:**
+1. Confirm the home region, and which versions the Always Free create dialog offers there.
+2. Create one database.
+3. Choose TLS without a wallet (with an access control list) or mutual TLS with a wallet.
+
+**Pass:** an Always Free 26ai database exists, and a Python script in Docker connects to it over TLS.
+
+**If 26ai is not offered:** options include 19c in the cloud with 26ai locally (plus a test job against a cloud dev database to catch version differences). Bring this to Mark; do not choose silently.
+
+**Note:** Phase 0 data is disposable. The database stops after 7 days without activity; restart it when work resumes.
+
+**Output:** ADR on the database version and connection mode.
+
+### S1 — One schema per service, direct SQL
+
+**Question:** Can Go and Rust services each use their own schema directly, with the database enforcing isolation?
+
+**Steps:**
+1. Run the Oracle Free container in compose. Create schema users `svc_go` and `svc_rust`.
+2. Apply a migration to each schema with the migration runner.
+3. A Go service (go-ora) and a Rust service (`oracledb` crate) each insert a row and read it back, running in Docker on arm64.
+4. Confirm `svc_go` cannot read `svc_rust`'s tables, and the reverse.
+5. Repeat steps 2–4 against the cloud database.
+
+**Pass:** every step works on both targets. Record image size and idle memory for each service.
+
+**If the Rust beta driver fails:** try `oracle-rs`. If that also fails, record why and decide between Instant Client (heavier) or keeping Rust services away from the database.
+
+**Output:** ADRs on database access per language, and on the migration tool and folder layout.
+
+### S2 — Keycloak on Oracle
+
+**Question:** Does Keycloak run on Oracle within its memory and session budget, and can we get our data out of it?
+
+**Steps:**
+1. Build a custom Keycloak image for arm64 that adds the Oracle JDBC driver.
+2. Run it against the local Oracle container in its own schema, `svc_keycloak`, with its connection pool capped at about 5 and a hard container memory limit of about 1.4 GB.
+3. Define the realm, clients, groups and a test user in a realm file imported at startup, so any environment can be rebuilt from scratch.
+4. Create groups that mean "may use service X".
+5. Give the test user a `namuroh_uid` attribute and map it into tokens as a custom claim.
+6. Restart Keycloak and confirm nothing is lost.
+7. Export the realm and record what comes out: user IDs, emails, groups, and whether password hashes are included and in what format.
+8. Repeat steps 2–6 against the cloud database.
+
+**Pass:**
+- Tokens carry the group claim and the `namuroh_uid` claim.
+- Keycloak stays inside the memory limit at idle and through a sign-in burst; actual memory and startup time are recorded.
+- It never holds more database sessions than its cap.
+- The export result is recorded, so the cost of a future provider switch is known.
+
+**If it fails:** fall back to Rauthy, with its data on the VM and encrypted backups to OCI Object Storage, and record why.
+
+**Output:** ADR on the sign-in provider, its configuration-as-code layout, and its exit path.
+
+### S3 — Single sign-on through the gateway
+
+**Question:** Can a user sign in once and move between services, with each service checking tokens itself?
+
+**Steps:**
+1. The Rust gateway signs users in with Keycloak (authorization code flow with PKCE). It keeps the session in Redis, gives the browser an httpOnly cookie, and forwards an access token to services.
+2. Two hello services, one in Go and one in Python, check each token's signature, issuer, audience, expiry and group claim against Keycloak's published keys. They identify the user by `namuroh_uid`.
+3. Add a third service the test user is not allowed to use.
+4. Decide how the gateway gets a token each service accepts: one token for all services, or one per service.
+
+**Pass:** an automated test shows that:
+- the user signs in once, opens service A, then opens service B without signing in again;
+- service C refuses the user;
+- calling a service directly without the gateway, or with a forged or expired token, fails;
+- after signing out, A and B both require sign-in again;
+- after Keycloak's signing key is rotated, services keep working without a restart.
+
+**Output:** ADRs on token contents (the claims contract), gateway responsibilities, and the per-service auth checklist.
+
+### S4 — Contracts and generated types
+
+**Question:** Can one contract file keep Rust, Go, TypeScript and Python in sync without heavy tooling?
+
+**Steps:**
+1. Write a small OpenAPI spec, plus JSON Schema for shared shapes, including the leaf manifest and heartbeat.
+2. Generate types only, for each language, at build time inside Docker.
+3. A Go service exchanges a request with Rust, TypeScript and Python callers, all using the generated types.
+4. Make a breaking change to the spec and confirm each language's build or tests fail.
+5. Add a check that fails when generated code is out of date.
+
+**Pass:** steps 3–5 work, and no generator adds a runtime dependency beyond a JSON library.
+
+**Output:** ADR on the contract format and the generator for each language.
+
+### S5 — Backups and restore for all data
+
+**Question:** Always Free has no restore, so can we back up every schema ourselves, Keycloak's included, and restore it?
+
+**Steps:**
+1. Export one service schema and the Keycloak schema with Data Pump, run from SQL, and copy the files to OCI Object Storage.
+2. Restore them into the second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak.
+3. Decide how backups are scheduled (cron on the VM, or a scheduled job in the database).
+
+**Pass:** the restore produces identical data and a working sign-in. Record the time taken and the file sizes.
+
+**If Data Pump is not usable on Always Free:** fall back to a scripted export with python-oracledb, and record its limits.
+
+**Output:** ADR on backups and restore drills.
+
+### Connection budget (from S1 and S2 measurements)
+
+The cloud database allows 30 concurrent sessions. Keycloak takes about 5. Reserve a few for admin tools, migrations and backups, then divide the rest among services (for example, at most 2 connections per service).
+
+**Output:** ADR on per-service connection pool limits.
+
+---
+
+## Phase 0 exit criteria
+
+- Every spike passed, or its fallback was decided and recorded.
+- ADRs written for:
+  - database version and connection mode;
+  - database access per language;
+  - migrations;
+  - sign-in provider, its configuration and its exit path;
+  - token claims and gateway responsibilities;
+  - contracts and code generation;
+  - backups and restore drills;
+  - connection budget.
+- Spike code archived, not reused in v2.
+- Phase 1 plan drafted from the ADRs.
+
+## Out of scope
+
+- Product features, the public site and the admin UI.
+- Deployment to the VM, and CI (Phase 1).
+- Languages beyond the four main ones; each gets its own spike when first needed.
+- Building our own sign-in provider.
+
+## Open questions
+
+1. Whether San Jose offers Always Free 26ai (S0).
+2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
+
+---
+
+## Sources
+
+- [Always Free Autonomous AI Database (Oracle docs)](https://docs.oracle.com/iaas/autonomous-database-shared/doc/autonomous-always-free.html)
+- [Always Free resources (Oracle docs)](https://docs.oracle.com/en-us/iaas/Content/GSG/Concepts/alwaysfree.htm)
+- [Provision an Autonomous AI Database instance (Oracle docs)](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/autonomous-provision.html)
+- [Always Free APEX Service (Oracle docs)](https://docs.oracle.com/en/cloud/paas/apex/gsadd/always-free-apex-service.html)
+- [Always Free Autonomous Database, older free tier page (Oracle docs)](https://docs.cloud.oracle.com/iaas/Content/Database/Concepts/adbfreeoverview.htm)
+- [Update Always Free instance to paid (Oracle docs)](https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/autonomous-update-paid.html)
+- [Autonomous Database ECPU FAQ (Oracle)](https://oracle.com/a/ocom/docs/autonomous-database-ecpu-faq.pdf)
+- [Oracle cloud free tier limits (InfoQ, 2026)](https://infoq.com/news/2026/07/oracle-cloud-free-tier-limits/)
+- [Always Free resources: compute (Oracle docs)](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+- [Oracle price list, part B93297 (A1 OCPU)](https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?partNumber=B93297)
+- [Oracle price list, part B93298 (A1 memory)](https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?partNumber=B93298)
+- [Oracle Database 23ai Free container images for Arm-based Macs (Oracle blog)](https://blogs.oracle.com/database/post/announcing-oracle-database-23ai-free-container-images-for-armbased-apple-macbook-computers)
+- [gvenzl/oracle-free (Docker Hub)](https://hub.docker.com/r/gvenzl/oracle-free)
+- [Oracle Instant Client for Linux Arm (aarch64)](https://www.oracle.com/database/technologies/instant-client/linux-arm-aarch64-downloads.html)
+- [oracledb crate (docs.rs)](https://docs.rs/crate/oracledb/latest)
+- [oracle-rs crate (docs.rs)](https://docs.rs/crate/oracle-rs/latest)
+- [Keycloak supported configurations](https://www.keycloak.org/server/supported-configurations)
+- [Red Hat build of Keycloak: supported configurations](https://access.redhat.com/articles/7033107)
+- [Keycloak: concepts for sizing CPU and memory resources](https://www.keycloak.org/high-availability/concepts-memory-and-cpu-sizing)
+- [Rauthy (GitHub)](https://github.com/sebadob/rauthy)
+- [Pocket ID (Railway template)](https://railway.com/deploy/pocketid)
+- [Authelia: "We are now OpenID Certified"](https://www.authelia.com/blog/we-are-now-openid-certified/)
