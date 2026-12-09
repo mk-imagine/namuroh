@@ -251,6 +251,7 @@ The cloud database allows 30 concurrent sessions. Keycloak takes about 5. Reserv
 
 1. Whether San Jose offers Always Free 26ai (S0).
 2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
+3. Staging, for Phase 1 with deployment and CI. If agents on namurim are to check the deployed site in a browser, it needs a public HTTPS address (their browser refuses private addresses, the VCN and WireGuard included) and a test account made for staging (personal sign-ins stay off namurim). CI deploys it, not an agent, so production credentials never reach namurim, which runs in its own tenancy for that reason (namurim decision 3). Browser tests during development don't need staging: Hurl and Playwright run in containers next to the app.
 
 ---
 
