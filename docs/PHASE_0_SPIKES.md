@@ -34,6 +34,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | The `namuroh` tenancy holds production only. Development databases, Phase 0's included, go in the `qweezy` tenancy beside namurim (compartment `namuroh-dev`). Production data never leaves `namuroh` (see ADR 0001) | Mark, 2026-12-10 |
 | A $1 monthly budget on the whole tenancy (`namuroh-any-spend`) emails the tenancy's sign-in address on any actual spend (1%, about a cent) and on a forecast of $1. Created in the console; Phase 1's Terraform takes it over | Mark, 2026-12-10 |
 | VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | Mark, 2026-12-10 |
+| Every Always Free database gets a daily keep-alive query, as a user that can only sign in, plus Oracle's stop and deletion warnings by email. Always Free stops a database after 7 days without activity, and may delete one that stays stopped for 90 days. `namuroh-dev`'s runs on namurim (namurim decision 59). Production's runs on production's own server (Phase 1) | Mark, 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
 | The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
 | Services identify a user by a namuroh user ID carried in a custom token claim, never by the sign-in provider's internal ID | Proposed, 2026-12-07 |
@@ -150,7 +151,7 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **If 26ai is not offered:** options include 19c in the cloud with 26ai locally (plus a test job against a cloud dev database to catch version differences). Bring this to Mark; do not choose silently.
 
-**Note:** Phase 0 data is disposable, and its database is `namuroh-dev` in the `qweezy` tenancy. The database stops after 7 days without activity; restart it when work resumes.
+**Note:** Phase 0 data is disposable, and its database is `namuroh-dev` in the `qweezy` tenancy. Always Free stops a database after 7 days without activity, so a daily query from namurim keeps it running, and Oracle emails a warning before any stop. If it stops anyway, start it in the `qweezy` console.
 
 **Output:** ADR on the database version and connection mode.
 
