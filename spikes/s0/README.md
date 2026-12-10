@@ -4,14 +4,15 @@ See `docs/PHASE_0_SPIKES.md`, S0. Not carried into Phase 1.
 
 ## The database
 
-- Tenancy `namuroh`, home region San Jose (`us-sanjose-1`), its only subscribed region.
-- Compartment `phase0`, made for Phase 0's disposable resources. Delete it when Phase 0 ends.
-- `namuroh-p0` (database name `namurohp0`): Always Free, Transaction Processing, 26ai.
+- Tenancy `qweezy` (namurim's), home region San Jose (`us-sanjose-1`). The `namuroh` tenancy holds production only (ADR 0001).
+- Compartment `namuroh-dev`, for development databases with disposable data.
+- `namuroh-dev` (database name `namurohdev`): Always Free, Transaction Processing, 26ai.
 - Network: secure access from allowed IPs only, namely the Mac's public IP and namurim's (`163.192.52.20`). mTLS is not required, so clients connect over TLS without a wallet (port 1521). The wallet still works for mTLS (port 1522).
+- First created as `namuroh-p0` in a `phase0` compartment of the `namuroh` tenancy, then moved here the same day. `namuroh-p0` and `phase0` were deleted.
 
 ## Run
 
-`.env` (gitignored) holds `ADB_ADMIN_PASSWORD` and `ADB_DSN`, the TLS connection string for `namurohp0_tp` from the console's Database connection panel with TLS selected.
+`.env` (gitignored) holds `ADB_ADMIN_PASSWORD` and `ADB_DSN`, the TLS connection string for `namurohdev_tp` from the console's Database connection panel with TLS selected.
 
 ```sh
 docker build -t namuroh-s0-connect .
@@ -25,6 +26,7 @@ docker run --rm --env-file .env namuroh-s0-connect
 | Always Free 26ai offered in San Jose | Yes: the create dialog offers 26ai (default) and 19c |
 | Create | Available about 3 minutes after submitting |
 | python-oracledb 26.2.0 (thin) in Docker, TLS without a wallet, from the Mac | Pass: `tcps`, `_tp` service, server 23.26.4.1.0 |
+| The same, against `namuroh-dev` in `qweezy` | Pass, server 23.26.4.1.0 |
 
 The cloud server runs 23.26.4.1.0, the same release as S1's local `gvenzl/oracle-free:23.26.4` image.
 
@@ -39,5 +41,6 @@ The cloud server runs 23.26.4.1.0, the same release as S1's local `gvenzl/oracle
 
 - A connection from namurim. Its IP is allowed, but the password isn't there.
 - A connection from an address not on the list, to confirm it is refused.
-- mTLS with the wallet, and S1 step 5: the Go and Rust services and migrations against this database.
-- ADR on database version and connection mode.
+- mTLS with the wallet.
+
+S1 step 5 (the Go and Rust services and migrations) passed against both databases; see `spikes/s1/README.md`. The ADR is `docs/adr/0001-database-version-and-connection-mode.md`.
