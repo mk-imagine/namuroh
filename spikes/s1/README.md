@@ -27,7 +27,7 @@ docker compose -f compose.yaml -f compose.cloud.yaml --env-file .env.cloud run -
 ## Layout
 
 - `migrate/` — v1's runner generalized: one folder per schema, run as that schema's owner; `SCHEMA_MIGRATIONS` table with SHA-256 per file; `{{NAME}}` filled from `MIG_NAME` env vars so passwords and the tablespace stay out of SQL.
-- `migrations/_admin/` — runs as SYSTEM (ADMIN on Autonomous Database). `001` creates the schema owners with only CREATE SESSION/TABLE/SEQUENCE/VIEW and a quota; `002` creates a runtime user per service (`svc_go_app`, `svc_rust_app`) with only CREATE SESSION.
+- `migrations/_admin/` — runs as SYSTEM (ADMIN on Autonomous Database). `001` creates the schema owners with only CREATE SESSION/TABLE/SEQUENCE/VIEW and a quota; `002` creates a runtime user per service (`svc_go_app`, `svc_rust_app`) with only CREATE SESSION. `003` creates `keepalive`, also with only CREATE SESSION, for namurim's daily keep-alive query (Always Free stops a database after 7 days without activity).
 - `migrations/svc_go/`, `migrations/svc_rust/` — each service's own tables (`001`), then `002`: the owner grants its runtime user SELECT/INSERT/UPDATE/DELETE on every table in the schema, now and later, with a 23ai schema privilege (`... ANY TABLE ON SCHEMA`).
 - Services sign in as their runtime users and name tables through the owner's schema (`SCHEMA`); the owner accounts are used only by the migration runner.
 - All three components take one `DB_DSN`, a full connect descriptor: plain TCP to the local container, TLS to the cloud.

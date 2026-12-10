@@ -34,6 +34,7 @@ services:
       MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
       MIG_SVC_GO_APP_PASSWORD: ${SVC_GO_APP_PASSWORD:?set in .env}
       MIG_SVC_RUST_APP_PASSWORD: ${SVC_RUST_APP_PASSWORD:?set in .env}
+      MIG_KEEPALIVE_PASSWORD: ${KEEPALIVE_PASSWORD:?set in .env}
 
   # Services sign in as their runtime users, never as the schema owners.
   svc-go:
