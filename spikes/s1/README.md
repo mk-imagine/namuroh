@@ -27,12 +27,13 @@ docker compose -f compose.yaml -f compose.cloud.yaml --env-file .env.cloud run -
 ## Layout
 
 - `migrate/` — v1's runner generalized: one folder per schema, run as that schema's owner; `SCHEMA_MIGRATIONS` table with SHA-256 per file; `{{NAME}}` filled from `MIG_NAME` env vars so passwords and the tablespace stay out of SQL.
-- `migrations/_admin/` — runs as SYSTEM (ADMIN on Autonomous Database); creates the service users with only CREATE SESSION/TABLE/SEQUENCE/VIEW and a quota.
-- `migrations/svc_go/`, `migrations/svc_rust/` — each service's own tables.
+- `migrations/_admin/` — runs as SYSTEM (ADMIN on Autonomous Database). `001` creates the schema owners with only CREATE SESSION/TABLE/SEQUENCE/VIEW and a quota; `002` creates a runtime user per service (`svc_go_app`, `svc_rust_app`) with only CREATE SESSION.
+- `migrations/svc_go/`, `migrations/svc_rust/` — each service's own tables (`001`), then `002`: the owner grants its runtime user SELECT/INSERT/UPDATE/DELETE on every table in the schema, now and later, with a 23ai schema privilege (`... ANY TABLE ON SCHEMA`).
+- Services sign in as their runtime users and name tables through the owner's schema (`SCHEMA`); the owner accounts are used only by the migration runner.
 - All three components take one `DB_DSN`, a full connect descriptor: plain TCP to the local container, TLS to the cloud.
 - `svc-go/` — go-ora v2.9.0, `database/sql`, pool capped at 2. go-ora takes host, port and service from the descriptor but turns TLS on only through its `SSL` option, so the service sets it when the descriptor says `tcps`.
 - `svc-rust/` — Oracle's `oracledb` 26.0.0-beta.6 (publisher: Oracle's anthony-tuininga; the 0.9.x versions are the unrelated older crate), one connection, std TCP listener.
-- `check/check.py` — health, insert/read-back, and cross-schema read per service.
+- `check/check.py` — per service: signed in as the `_APP` user, insert/read-back, cross-schema read refused, and creating a table in its own schema refused.
 
 ## Results, local (2026-12-10, arm64, gvenzl/oracle-free:23.26.4-slim-faststart)
 
@@ -66,7 +67,21 @@ Memory is `docker stats` (cgroup) on rootless Docker; the Rust figure looks low 
 | Database sessions after the burst | 1 per service; 3 user sessions in all, of Always Free's 30 |
 | Memory after the burst (`docker stats`) | svc-go 8.0 MiB, svc-rust 1.6 MiB |
 
+## Runtime users (2026-12-10, both targets)
+
+Added as `002` migration files on databases where `001` had already run; the runner skipped `001` and applied `002`.
+
+| Step | Local | Cloud |
+|---|---|---|
+| The owner grants its schema privilege itself (no extra privilege needed) | Pass | Pass |
+| Services sign in as `SVC_GO_APP` / `SVC_RUST_APP`; insert (identity column, `RETURNING` in Go) and read back | Pass | Pass |
+| Runtime user reads the other service's table | Refused, ORA-00942 | Refused, ORA-00942 |
+| Runtime user creates a table in its own service's schema | Refused, ORA-01031 | Refused, ORA-01031 |
+| A table the owner creates after the grant: runtime user inserts and selects with no new grant | Pass | Pass |
+| Runtime user drops that table | Refused, ORA-01031 | Refused, ORA-01031 |
+
+No sequence grant is needed for identity columns. Runtime users add no sessions: owners connect only while migrations run.
+
 ## Not yet done
 
-- Separate runtime user per service (owner holds the tables, app user gets only DML grants). Worth trying before the ADR; the isolation result above holds either way.
 - Oracle DDL commits implicitly, so a migration file that fails halfway is left partly applied and unrecorded. Rule for the ADR: one DDL change per file.

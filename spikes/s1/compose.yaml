@@ -32,14 +32,18 @@ services:
       MIG_DATA_TS: ${DATA_TS:-USERS}
       MIG_SVC_GO_PASSWORD: ${SVC_GO_PASSWORD:?set in .env}
       MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
+      MIG_SVC_GO_APP_PASSWORD: ${SVC_GO_APP_PASSWORD:?set in .env}
+      MIG_SVC_RUST_APP_PASSWORD: ${SVC_RUST_APP_PASSWORD:?set in .env}
 
+  # Services sign in as their runtime users, never as the schema owners.
   svc-go:
     build: ./svc-go
     depends_on: { db: { condition: service_healthy } }
     environment:
       <<: *db-env
-      DB_USER: svc_go
-      DB_PASSWORD: ${SVC_GO_PASSWORD}
+      DB_USER: svc_go_app
+      DB_PASSWORD: ${SVC_GO_APP_PASSWORD}
+      SCHEMA: svc_go
       OTHER_SCHEMA: svc_rust
 
   svc-rust:
@@ -47,8 +51,9 @@ services:
     depends_on: { db: { condition: service_healthy } }
     environment:
       <<: *db-env
-      DB_USER: svc_rust
-      DB_PASSWORD: ${SVC_RUST_PASSWORD}
+      DB_USER: svc_rust_app
+      DB_PASSWORD: ${SVC_RUST_APP_PASSWORD}
+      SCHEMA: svc_rust
       OTHER_SCHEMA: svc_go
 
   check:

@@ -1,9 +1,10 @@
 // S1 spike: a Go service that owns schema svc_go and reaches Oracle with
 // go-ora (pure Go, no Instant Client).
 //
-//	GET  /health     -> 200 once the database answers
-//	POST /roundtrip  -> insert a row into its own table and read it back
+//	GET  /health     -> 200 once the database answers, with the signed-in user
+//	POST /roundtrip  -> insert a row into SCHEMA.items and read it back
 //	GET  /isolation  -> try to read OTHER_SCHEMA.items; expect ORA-00942
+//	GET  /ddl        -> try to create a table in SCHEMA; expect ORA-01031
 package main
 
 import (
@@ -40,14 +41,33 @@ func main() {
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
+	// The service signs in as a runtime user that owns nothing, so its own
+	// tables are named through the owner's schema.
+	schema := env("SCHEMA")
 	other := env("OTHER_SCHEMA")
 
 	http.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if err := db.PingContext(r.Context()); err != nil {
+		var user string
+		if err := db.QueryRowContext(r.Context(), "select user from dual").Scan(&user); err != nil {
 			reply(w, 503, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		reply(w, 200, map[string]any{"ok": true})
+		reply(w, 200, map[string]any{"ok": true, "user": user})
+	})
+
+	http.HandleFunc("GET /ddl", func(w http.ResponseWriter, r *http.Request) {
+		// The runtime user must not be able to change table definitions.
+		_, err := db.ExecContext(r.Context(),
+			fmt.Sprintf("create table %s.ddl_probe (id number)", schema))
+		if err == nil {
+			_, _ = db.ExecContext(r.Context(), fmt.Sprintf("drop table %s.ddl_probe", schema))
+			reply(w, 200, map[string]any{"blocked": false})
+			return
+		}
+		reply(w, 200, map[string]any{
+			"blocked": strings.Contains(err.Error(), "ORA-01031"),
+			"error":   err.Error(),
+		})
 	})
 
 	http.HandleFunc("POST /roundtrip", func(w http.ResponseWriter, r *http.Request) {
@@ -56,14 +76,14 @@ func main() {
 		note := fmt.Sprintf("go %s", time.Now().UTC().Format(time.RFC3339Nano))
 		var id int64
 		if _, err := db.ExecContext(ctx,
-			"insert into items (note) values (:1) returning id into :2",
+			fmt.Sprintf("insert into %s.items (note) values (:1) returning id into :2", schema),
 			note, sql.Out{Dest: &id}); err != nil {
 			reply(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		var got string
 		if err := db.QueryRowContext(ctx,
-			"select note from items where id = :1", id).Scan(&got); err != nil {
+			fmt.Sprintf("select note from %s.items where id = :1", schema), id).Scan(&got); err != nil {
 			reply(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}

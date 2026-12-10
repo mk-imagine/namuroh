@@ -1,5 +1,6 @@
-"""S1 spike pass check: each service writes and reads its own schema, and
-neither can read the other's. Exit 0 only if every check passes."""
+"""S1 spike pass check: each service signs in as its runtime user, writes
+and reads its own schema, cannot read the other's, and cannot change table
+definitions. Exit 0 only if every check passes."""
 import json
 import sys
 import urllib.request
@@ -19,9 +20,11 @@ def call(method, url):
 failed = 0
 for name, base in SERVICES.items():
     for label, method, path, ok in [
-        ("health", "GET", "/health", lambda b: b.get("ok") is True),
+        ("health", "GET", "/health",
+         lambda b: b.get("ok") is True and str(b.get("user", "")).endswith("_APP")),
         ("roundtrip", "POST", "/roundtrip", lambda b: b.get("ok") is True),
         ("isolation", "GET", "/isolation", lambda b: b.get("blocked") is True),
+        ("no ddl", "GET", "/ddl", lambda b: b.get("blocked") is True),
     ]:
         status, body = call(method, base + path)
         passed = status == 200 and ok(body)
