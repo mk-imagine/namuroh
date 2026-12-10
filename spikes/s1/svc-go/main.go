@@ -21,10 +21,16 @@ import (
 )
 
 func main() {
-	url := go_ora.BuildUrl(
-		env("DB_HOST"), 1521, env("DB_SERVICE"), env("DB_USER"), env("DB_PASSWORD"),
-		nil,
-	)
+	// DB_DSN is a full connect descriptor, the same one the migration runner
+	// and the Rust service use. go-ora reads host, port and service from it,
+	// but turns TLS on only through its SSL option, not from the descriptor's
+	// protocol, so ask for it whenever the descriptor says tcps.
+	dsn := env("DB_DSN")
+	opts := map[string]string{}
+	if strings.Contains(strings.ToLower(strings.Join(strings.Fields(dsn), "")), "(protocol=tcps)") {
+		opts["SSL"] = "true"
+	}
+	url := go_ora.BuildJDBC(env("DB_USER"), env("DB_PASSWORD"), dsn, opts)
 	db, err := sql.Open("oracle", url)
 	if err != nil {
 		log.Fatal(err)

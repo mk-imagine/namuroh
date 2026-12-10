@@ -34,7 +34,7 @@ fn json_str(s: &str) -> String {
 fn connect() -> Result<oracledb::Connection, oracledb::Error> {
     let config = oracledb::Config::default()
         .set_credentials(&env("DB_USER"), &env("DB_PASSWORD"))
-        .set_connect_string(&format!("{}:1521/{}", env("DB_HOST"), env("DB_SERVICE")))?;
+        .set_connect_string(&env("DB_DSN"))?;
     oracledb::connect(config)
 }
 

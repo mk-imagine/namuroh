@@ -1,12 +1,11 @@
-# S1 spike, local target. Usage:
-#   docker compose up -d --build --wait db svc-go svc-rust
-#   docker compose run --rm migrate
-#   docker compose run --rm check
+# S1 spike. Local target by default; see README.md for the order of steps.
+# The cloud target (step 5) adds compose.cloud.yaml and .env.cloud, which set
+# DB_DSN, ADMIN_USER and DATA_TS and drop the local database.
 name: namuroh-s1
 
 x-db: &db-env
-  DB_HOST: db
-  DB_SERVICE: FREEPDB1
+  # A full connect descriptor, used the same way by all three components.
+  DB_DSN: ${DB_DSN:-(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))}
 
 services:
   db:
@@ -27,10 +26,10 @@ services:
     depends_on: { db: { condition: service_healthy } }
     volumes: ["./migrations:/migrations:ro"]
     environment:
-      DB_DSN: db:1521/FREEPDB1
-      ADMIN_USER: system
+      <<: *db-env
+      ADMIN_USER: ${ADMIN_USER:-system}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      MIG_DATA_TS: USERS
+      MIG_DATA_TS: ${DATA_TS:-USERS}
       MIG_SVC_GO_PASSWORD: ${SVC_GO_PASSWORD:?set in .env}
       MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
 
