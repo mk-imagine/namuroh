@@ -104,7 +104,19 @@ A long-lived connection from the Mac sits at about 8 ms per round trip or about 
 
 Python's own connections showed the same split. The cause is somewhere between the Mac and the database: Docker Desktop's network layer, the home connection, or the cloud's front end. Latency that matters for production should be measured from a VM in San Jose, such as namurim.
 
+### From namurim, inside the region (2026-12-10)
+
+namurim is an A1 VM in San Jose, like production's will be, and reaches `namuroh-dev` through its public endpoint, by the allow list. The same images, built on namurim, as the agent user in rootless Docker.
+
+| Step | Result |
+|---|---|
+| Migrations (already applied) and the 8 checks | Up to date; all pass |
+| Python, 3 fresh connections as `svc_go_app` | Connect 57–66 ms; `select 1 from dual` median 0.6–0.8 ms, max 2.7 ms |
+| Health check, 50 each | Go median 2.7 ms, Rust 2.1 ms |
+| 200 roundtrips each (insert, commit, read back) | 0 failures. Go: median 5.7 ms, p95 6.3 ms. Rust: median 4.8 ms, p95 5.6 ms |
+
+No per-connection split here: all 3 connections behaved alike. A database round trip costs under 1 ms in the region, so a request can afford several queries. Connecting costs about 60 ms (TLS and sign-in), so services keep their connections open in a pool.
+
 ## Not yet done
 
 - Oracle DDL commits implicitly, so a migration file that fails halfway is left partly applied and unrecorded. Rule for the ADR: one DDL change per file.
-- Latency from inside the region: run the services and the burst on namurim against `namuroh-dev`.
