@@ -1,0 +1,59 @@
+# S1 spike, local target. Usage:
+#   docker compose up -d --build --wait db svc-go svc-rust
+#   docker compose run --rm migrate
+#   docker compose run --rm check
+name: namuroh-s1
+
+x-db: &db-env
+  DB_HOST: db
+  DB_SERVICE: FREEPDB1
+
+services:
+  db:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:1521:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  migrate:
+    build: ./migrate
+    profiles: [tools]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: ["./migrations:/migrations:ro"]
+    environment:
+      DB_DSN: db:1521/FREEPDB1
+      ADMIN_USER: system
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      MIG_DATA_TS: USERS
+      MIG_SVC_GO_PASSWORD: ${SVC_GO_PASSWORD:?set in .env}
+      MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
+
+  svc-go:
+    build: ./svc-go
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      <<: *db-env
+      DB_USER: svc_go
+      DB_PASSWORD: ${SVC_GO_PASSWORD}
+      OTHER_SCHEMA: svc_rust
+
+  svc-rust:
+    build: ./svc-rust
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      <<: *db-env
+      DB_USER: svc_rust
+      DB_PASSWORD: ${SVC_RUST_PASSWORD}
+      OTHER_SCHEMA: svc_go
+
+  check:
+    image: python:3.14-slim-trixie
+    profiles: [tools]
+    volumes: ["./check:/check:ro"]
+    command: ["python", "/check/check.py"]
