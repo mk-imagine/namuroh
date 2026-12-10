@@ -1,0 +1,15 @@
+# Open question 2: Keycloak signs in as svc_keycloak_app, a user with only
+# CREATE SESSION and the owner's schema privileges, and only validates the
+# schema instead of migrating it. The owner, svc_keycloak, would do upgrades.
+#   docker compose -f compose.yaml -f compose.runtime-user.yaml up -d keycloak
+services:
+  keycloak:
+    command:
+      - start
+      - --optimized
+      - --import-realm
+      - --db-schema=svc_keycloak
+      - --spi-connections-jpa--quarkus--migration-strategy=validate
+    environment:
+      KC_DB_USERNAME: svc_keycloak_app
+      KC_DB_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}

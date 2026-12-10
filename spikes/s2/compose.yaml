@@ -1,0 +1,105 @@
+# S2 spike. Local target by default; see README.md for the order of steps.
+# Its own database, beside S1's (host port 1522, not 1521).
+name: namuroh-s2
+
+x-kc-db: &kc-db
+  # The same connect descriptor S1 uses, behind JDBC's thin prefix.
+  KC_DB_URL: "jdbc:oracle:thin:@${DB_DSN:-(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))}"
+  KC_DB_USERNAME: svc_keycloak
+  KC_DB_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+  KC_DB_POOL_INITIAL_SIZE: "1"
+  KC_DB_POOL_MIN_SIZE: "1"
+  KC_DB_POOL_MAX_SIZE: "5"
+
+x-admin-db: &admin-db
+  DB_DSN: "${DB_DSN:-(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))}"
+  DB_USER: ${ADMIN_USER:-system}
+  DB_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+
+services:
+  db:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:1522:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  # S1's runner: the admin folder as the admin user, then the owner's grants
+  # to the runtime user (open question 2) as svc_keycloak. Keycloak creates
+  # its own tables; schema privileges cover tables created later.
+  migrate:
+    build: ../s1/migrate
+    profiles: [tools]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: ["./migrations:/migrations:ro"]
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        python /app/migrate.py /migrations/_admin &&
+        DB_USER=svc_keycloak DB_PASSWORD="$$MIG_SVC_KEYCLOAK_PASSWORD"
+        python /app/migrate.py /migrations/svc_keycloak
+    environment:
+      <<: *admin-db
+      MIG_DATA_TS: ${DATA_TS:-USERS}
+      MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+      MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}
+
+  keycloak:
+    build: ./keycloak
+    depends_on: { db: { condition: service_healthy } }
+    command: ["start", "--optimized", "--import-realm"]
+    mem_limit: ${KC_MEM_LIMIT:-1400m}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./realm:/opt/keycloak/data/import:ro"]
+    environment:
+      <<: *kc-db
+      # Empty unless set for a measurement, e.g. -XX:NativeMemoryTracking=summary.
+      JAVA_OPTS_APPEND: ${KC_JAVA_OPTS_APPEND:-}
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: http://localhost:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set in .env}
+      # Placeholders in realm/namuroh.json.
+      S2_TEST_PASSWORD: ${S2_TEST_PASSWORD:?set in .env}
+      S2_GATEWAY_SECRET: ${S2_GATEWAY_SECRET:?set in .env}
+      S2_CHECK_SECRET: ${S2_CHECK_SECRET:?set in .env}
+    healthcheck:
+      # The image has no curl; bash's /dev/tcp reaches the management port.
+      # Ready means HTTP 200 (503 while DOWN). Grepping the body for "UP" is
+      # wrong: a DOWN body still has sub-checks that are UP.
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && read -r status <&3 && [[ $$status == *" 200 "* ]]']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # Step 7: run only while keycloak is stopped.
+  export:
+    build: ./keycloak
+    profiles: [tools]
+    command: ["export", "--optimized", "--dir", "/export", "--realm", "namuroh", "--users", "realm_file"]
+    volumes: ["./out/export:/export"]
+    environment:
+      <<: *kc-db
+
+  # Checks run in S1's runner image, which has python-oracledb.
+  check:
+    build: ../s1/migrate
+    profiles: [tools]
+    volumes: ["./check:/check:ro", "./out:/out"]
+    entrypoint: ["python", "/check/check.py"]
+    environment:
+      <<: *admin-db
+      KC_URL: http://keycloak:8080
+      KC_METRICS_URL: http://keycloak:9000/metrics
+      KC_ISSUER: http://localhost:8080/realms/namuroh
+      KC_ADMIN_USER: bootstrap-admin
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      S2_TEST_PASSWORD: ${S2_TEST_PASSWORD}
+      S2_CHECK_SECRET: ${S2_CHECK_SECRET}

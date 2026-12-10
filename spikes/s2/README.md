@@ -1,0 +1,124 @@
+# S2 — Keycloak on Oracle (spike, throwaway)
+
+See `docs/PHASE_0_SPIKES.md`, S2. Not carried into Phase 1. Builds on S1: same database targets, same migration runner.
+
+**Status (2026-12-10):** steps 1–7 pass locally. Step 8, the cloud database, is not done yet.
+
+## Run (local target)
+
+```sh
+python3 -c 'import secrets;[print(f"{k}=Pw{secrets.token_hex(10)}") for k in ("ADMIN_PASSWORD","SVC_KEYCLOAK_PASSWORD","SVC_KEYCLOAK_APP_PASSWORD","KC_ADMIN_PASSWORD","S2_TEST_PASSWORD","S2_GATEWAY_SECRET","S2_CHECK_SECRET")]' > .env
+docker compose up -d --wait db
+docker compose run --rm --build migrate
+docker compose up -d --build --wait keycloak      # first start: ~50 s, it creates its schema
+docker compose run --rm --build check all         # db, realm, claims, account, metrics
+docker compose restart keycloak && docker compose up -d --wait keycloak
+docker compose run --rm check restart
+docker compose stop keycloak && docker compose run --rm export && docker compose start keycloak
+./ladder.sh 200x10 200x25 200x50 200x100 400x25 4000x25 5000x25 10000x25
+```
+
+**Measurement options:**
+- `KC_MEM_LIMIT=2000m` changes the limit, and `KC_JAVA_OPTS_APPEND=-XX:NativeMemoryTracking=summary` turns on native memory tracking.
+- Add `compose.heap.yaml` for the heap cap, or `compose.runtime-user.yaml` for the runtime user, with `-f compose.yaml -f <file>` or `COMPOSE_FILE`.
+
+**Don't change `ADMIN_PASSWORD` in `.env` while the stack exists.** It is the database container's `ORACLE_PASSWORD`, so compose recreates that container, and this image keeps its database inside the container, not in a volume.
+
+## Layout
+
+- `keycloak/Dockerfile`:
+  - `quay.io/keycloak/keycloak:26.8.2`, pinned by index digest, plus `ojdbc17` and `orai18n` 23.26.2.0.0, the version Keycloak's database guide names. Both are fetched with `ADD --checksum`, matching Maven Central's published SHA-256. `orai18n` is under `com.oracle.database.nls`, not `jdbc`.
+  - Build options: `db=oracle`, `cache=local` (one instance, no clustering, no `jdbc-ping` table), health and metrics.
+- `compose.yaml`: its own Oracle Free database on host port 1522, beside S1's.
+  - Keycloak runs `start --optimized --import-realm` with `mem_limit` 1400m.
+  - Its pool is 1/1/5 (initial, min, max), and its JDBC URL is S1's connect descriptor behind `jdbc:oracle:thin:@`.
+  - The `migrate` and `check` services reuse S1's runner image (python-oracledb).
+- `migrations/_admin/004_keycloak_user.sql`: `svc_keycloak`, with S1's owner privileges (CREATE SESSION, TABLE, SEQUENCE, VIEW and a quota). That is enough for Keycloak to create its 101 tables. It is numbered 004 because the runner keys applied files by name, and namuroh-dev's ADMIN history already holds S1's 001–003, so every service's admin files share one numbering, which ADR 0003 should say.
+- `migrations/_admin/005_keycloak_runtime_user.sql` and `migrations/svc_keycloak/001_runtime_grants.sql`: `svc_keycloak_app` (open question 2), with S1's schema privileges, granted by the owner.
+- `realm/namuroh.json`, the realm as code:
+  - Clients: `gateway` (confidential, standard flow, PKCE S256, for S3) and `s2-check` (direct grants, for the checks only; it never goes in a real environment's realm file).
+  - Groups: `svc-a`, `svc-b` and `svc-c`.
+  - The user profile declares `namuroh_uid` as admin-only.
+  - The test user is in `svc-a` and `svc-b` and has the role `default-roles-namuroh`.
+  - The `namuroh_uid` and `groups` mappers sit on each client. A `clientScopes` list in an import file may replace Keycloak's built-in scopes, so the file doesn't define one.
+  - Secrets come from `${…}` placeholders.
+- `check/check.py`: the checks, plus `burst N C` (N password sign-ins, C at a time; it polls `v$session` and the heap).
+- `ladder.sh`: bursts in steps. Each step records the container's peak memory, sampled from its cgroup, and then the heap still in use after a forced full GC (`jcmd GC.run`).
+- `out/` (gitignored): the export, the ladder logs, a refresh token. **The export holds client secrets and password hashes.**
+
+## Results, local (2026-12-10, Mac arm64, OrbStack with 10 CPUs, `gvenzl/oracle-free:23.26.4-slim-faststart`)
+
+| Step | Result |
+|---|---|
+| 1. Image | Builds on arm64; 660 MB |
+| 2. Character set | AL32UTF8 / AL16UTF16: pass |
+| 2. First start | About 50 s to ready (47, 52 and 51 s in three runs): about 36 s for Liquibase to create the schema, 3 s for the realm import. The log says "started in 3.4s" before any of that, so readiness is HTTP 200 from `/health/ready`, not that line |
+| 2. Restart | 8 s to ready |
+| 2. Schema | 101 tables. 10.4 MiB empty, 75.9 MiB with about 20,000 sessions persisted (about 3.3 KB each) |
+| 2. Database sessions | 3–5 when idle (the pool keeps what it opened); never above 5 (the pool cap), even with 100 sign-ins at once |
+| 3. Realm import | Realm, both clients, groups and user, all from the file: pass |
+| 4. Groups | Tokens list `svc-a` and `svc-b` only: pass |
+| 5. Claims | Access and ID tokens carry `namuroh_uid` and `groups`; `iss` is `http://localhost:8080/realms/namuroh`: pass |
+| 5. Read-only `namuroh_uid` | The user's own change through the account API gets 400 `error-user-attribute-read-only`, and the value is unchanged: pass |
+| 6. Restart | Realm and user intact; the log says "Realm 'namuroh' already exists. Import skipped"; a refresh token from before the restart still works, in the same session: pass |
+| 6. Rebuild from scratch | Deleting the database and starting over from the realm file reproduces all of the above: pass |
+| 7. Export | 8 s with Keycloak stopped. Contents below |
+
+### What the export holds (step 7)
+
+- **The user:** Keycloak's user ID (a UUID, distinct from `namuroh_uid`), username, email, names, groups as paths (`/svc-a`) and attributes (`namuroh_uid`).
+- **The password:** Argon2id version 1.3, 5 iterations, memory 7168 KiB, parallelism 1, a 32-byte hash and a 16-byte salt, both base64. These are standard parameters, so another provider that verifies Argon2id can take the hashes as they are; only the encoding needs converting, for example to a PHC string.
+- **Client secrets, in plain text.** So the export is a secret, and so is a backup of the schema (S5).
+- **Not included:** events, persisted sessions and revoked tokens, as Keycloak's docs say. Users re-sign in after a move.
+
+### Memory: what it depends on
+
+The question changed from "does 1.4 GB hold?" to "what does Keycloak's memory depend on, and what bounds it?" Passing one test at 1.4 GB would not show that production fits.
+
+| Configuration | Limit | Peak container | Heap retained after full GC: 200 → 10k → 20k sessions | Not tracked by the JVM | Sign-ins/s, 25 at a time |
+|---|---|---|---|---|---|
+| Image default (heap 70% of the limit) | 1400 MiB | 934 MiB | 138 → 168 → 169 MiB | about 260 MiB | 201 |
+| Image default | 2000 MiB | 1074 MiB | 133 → 168 MiB | 258 MiB | 223 |
+| `-Xmx512m`, `MALLOC_ARENA_MAX=2` | 1400 MiB | 757 MiB | 141 → 165 MiB | 40 MiB | 204 |
+
+No OOM kills and no failed sign-ins in any run.
+
+- **Sessions are bounded.** The retained heap grows about 3 KB per session up to about 10,000 sessions, then stays flat. In local mode the sessions cache appears capped at about 10,000 entries. (Keycloak's `--cache-embedded-sessions-max-count` options say they apply only to clustered caches, so the cap is inferred from the plateau.)
+- **Concurrency costs time, not memory.** At 1400 MiB, with 10, 25, 50 and 100 sign-ins at once, the median was 71, 163, 333 and 627 ms and the p95 110, 267, 650 and 976 ms. Throughput stayed at about 130–150 sign-ins a second, since Argon2 is CPU-bound, and peak heap stayed at 180–210 MiB at every level.
+- **The risk is the default heap sizing, at either limit.** Native memory tracking at 2000 MiB counted about 386 MB outside the heap (metaspace 144, symbols 53, code 74, GC 63, class 24, threads 8) and about 260 MiB more outside the JVM's accounting. Together that is about 650 MiB on top of the heap. The image's heap maximum is 70% of the limit, 980 MiB at 1400 and 1400 MiB at 2000, so in both cases heap maximum plus overhead exceeds the limit. The limit only holds while the heap stays small, which it did here; G1 committed only 300–371 MiB. A bigger limit doesn't fix this, because the heap maximum grows with it.
+- **The fix is to bound memory in configuration.** With `JAVA_OPTS_KC_HEAP=-Xms256m -Xmx512m` (about 3 times the retained heap at the session cap) and `MALLOC_ARENA_MAX=2`, the untracked memory fell from about 260 MiB to 40 MiB, and throughput and latency were unchanged. The worst case is then about 920 MiB (512 heap + about 370 JVM overhead + about 40 other), about 480 MiB under a 1400 MiB limit, however busy Keycloak gets.
+
+**Not measured, so not yet known for production:**
+- Many users: this realm has one, and the users cache has its own cap.
+- More clients or realms, stored events, identity brokering.
+- The VM's shape. The Mac gives the container 10 CPUs, and production's A1 VM has 4, which means fewer threads and arenas but slower Argon2 per burst. Step 8 runs on namurim, the same shape.
+
+**For ADR 0004:**
+- Cap the heap explicitly and set `MALLOC_ARENA_MAX=2`.
+- Set the container limit to the heap cap plus about 700 MiB, plus margin.
+- Phase 1 watches the retained heap (`jvm_gc_live_data_size_bytes`), anonymous memory against the limit, OOM kills and GC pause time.
+
+### Runtime user (open question 2)
+
+`compose.runtime-user.yaml` signs in as `svc_keycloak_app` (CREATE SESSION only, plus the owner's 23ai schema privileges). It runs with `--db-schema=svc_keycloak` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, on a schema the owner has already created.
+
+- **It works.** `v$session` shows only `SVC_KEYCLOAK_APP`. All checks, a 1,000-sign-in burst and a restart pass, with sessions never above 5.
+- **One rough edge.** Keycloak's index checker reports 125 indexes as missing at every start, but all 125 exist. It looks in the session's own schema, since `--db-schema` qualifies table names without switching the session's schema. The warning would hide a real missing index. A fix to try: a logon trigger that sets `CURRENT_SCHEMA` for that user.
+- **Upgrades.** Each Keycloak upgrade needs one run as the owner with `migration-strategy=update`. Alternatively, `manual` writes the SQL to a file, which our migration runner could apply, keeping all DDL in one tool (ADR 0003).
+
+### Smaller findings
+
+- **Users imported from a realm file get no default roles.** The first import gave the test user no role mappings, so its token had no `account` audience and the account API returned 401. Listing `"realmRoles": ["default-roles-namuroh"]` fixed it. Any user import, including a future migration, has to grant roles explicitly.
+- **My first healthcheck was wrong.** A `DOWN` body from `/health/ready` still contains `"UP"` for sub-checks, so grepping the body passed too early. Now it checks the HTTP status.
+- **Liquibase warns 75 times** on a first start that it can't read `DBA_RECYCLEBIN`. It is harmless here. A `select` grant on `sys.dba_recyclebin` for the owner would probably silence it (not tried).
+- **An `ORA-17008` warning** appears after an export, from a background index check running after the pool closed. It is harmless.
+- **Realm import only creates.** A realm that exists is skipped, so changing clients or groups later needs another route (open question 3, for Phase 1).
+
+## Not yet done
+
+- **Step 8: the cloud database.** Steps 2–6 and a short ladder against namuroh-dev, run from namurim (A1, San Jose, the same shape as production).
+  - This creates `svc_keycloak` and `svc_keycloak_app` on namuroh-dev, as ADMIN.
+  - It needs S2's files on namurim and a `.env.cloud` there, holding ADMIN from S1's `.env.cloud` plus S2's new passwords and secrets.
+  - Production credentials still never go on namurim.
+- Open question 3, changes to a realm after its first start: Phase 1.
+- ADR 0004.
