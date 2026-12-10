@@ -31,7 +31,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | Repo is `namuroh` (private on GitHub); the v1 `namu` repo stays as a reference | Mark, 2026-12-07 |
 | OCI home region is San Jose (confirmed 2026-12-10; it is the tenancy's only subscribed region) | Mark, 2026-12-07 |
 | namuroh runs in its own OCI tenancy, `namuroh`, apart from namurim's `qweezy` | Mark, 2026-12-10 |
-| Phase 0's cloud resources go in a `phase0` compartment, deleted when Phase 0 ends | Mark, 2026-12-10 |
+| The `namuroh` tenancy holds production only. Development databases, Phase 0's included, go in the `qweezy` tenancy beside namurim (compartment `namuroh-dev`). Production data never leaves `namuroh` (see ADR 0001) | Mark, 2026-12-10 |
 | A $1 monthly budget on the whole tenancy (`namuroh-any-spend`) emails the tenancy's sign-in address on any actual spend (1%, about a cent) and on a forecast of $1. Created in the console; Phase 1's Terraform takes it over | Mark, 2026-12-10 |
 | VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | Mark, 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
@@ -89,6 +89,11 @@ From the `namuroh` tenancy's console: Resource Explorer, the Always Free create 
 - **Images and backups were not the cost.** The custom image (about 11 GB) is billed on its own line, Compute / Custom Image Storage, not as block storage. No volume backups appear in the usage at all.
 - **A1 at 4 OCPU / 24 GB was billed $0.** One VM ran 4 OCPUs and 24 GB around the clock from April to the teardown (2,976 OCPU-hours and 17,856 GB-hours in each 31-day month), and A1 cost $0.00 every month. The tenancy is pay-as-you-go: it was billed for storage. This supports the price-list reading above over the Always Free page's 2 / 12.
 
+**Where Phase 0's database lives:**
+- S0 first created `namuroh-p0` in a `phase0` compartment of the `namuroh` tenancy. The same day, development moved to `qweezy`: `namuroh-dev` (26ai, 23.26.4.1.0, Transaction Processing) in its compartment `namuroh-dev`. `namuroh-p0` and `phase0` were then deleted, leaving `namuroh` with only the IAM defaults and its budget.
+- `qweezy` is also in San Jose. Before this, it held only namurim and its budget, with no databases.
+- Both tenancies' allow lists hold the Mac and namurim for Phase 0. In Phase 1, production's list drops namurim.
+
 ---
 
 ## Proposed stack for Phase 0
@@ -145,7 +150,7 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **If 26ai is not offered:** options include 19c in the cloud with 26ai locally (plus a test job against a cloud dev database to catch version differences). Bring this to Mark; do not choose silently.
 
-**Note:** Phase 0 data is disposable. The database stops after 7 days without activity; restart it when work resumes.
+**Note:** Phase 0 data is disposable, and its database is `namuroh-dev` in the `qweezy` tenancy. The database stops after 7 days without activity; restart it when work resumes.
 
 **Output:** ADR on the database version and connection mode.
 
@@ -230,8 +235,9 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **Steps:**
 1. Export one service schema and the Keycloak schema with Data Pump, run from SQL, and copy the files to OCI Object Storage.
-2. Restore them into the second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak.
+2. Restore them into `qweezy`'s second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak. Phase 0's data is disposable, so `qweezy` is fine here. Production's restore drills stay inside `namuroh`: its second Always Free slot, created for the drill and deleted afterward, or a local database on the Mac.
 3. Decide how backups are scheduled (cron on the VM, or a scheduled job in the database).
+4. Check whether Data Pump can encrypt its files on Always Free. Encrypted files could keep a copy of production's backups outside `namuroh`, as long as the key stays out of `qweezy` and off namurim.
 
 **Pass:** the restore produces identical data and a working sign-in. Record the time taken and the file sizes.
 
