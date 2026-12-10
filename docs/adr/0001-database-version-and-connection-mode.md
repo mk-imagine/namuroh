@@ -46,12 +46,16 @@ Autonomous Database offers two ways to connect:
 - **The list filters by IP only.** Database passwords remain the real protection, so each service gets its own user and password (ADR 0002).
 - **go-ora needs its `SSL` option.** It ignores the descriptor's protocol when deciding on TLS. The other drivers follow the descriptor.
 - **mTLS stays available as a fallback.** Turning it on is a console switch plus a wallet download, and the migration runner already accepts a wallet (`TNS_ADMIN`).
+- **Every database gets a daily keep-alive.** Always Free stops a database after 7 days without activity, and may permanently delete one that stays stopped for 90 days. Oracle's docs say a connection that runs SQL resets the count.
+  - The keep-alive signs in once a day as `keepalive`, a user that can only sign in, and runs one query.
+  - Oracle's 4 Always Free warning events (stop and termination reminders, and the stop or termination itself) are emailed through an Events rule and a Notifications topic.
+  - `namuroh-dev`'s keep-alive runs on namurim (namurim decision 59). Production's runs on production's own server, with its own rule and topic in `namuroh` (Phase 1).
 
 ## Not yet verified
 
 - That a connection from an address off the list is refused.
 - mTLS with a wallet, for any of the three drivers.
-- A database that has stopped. Always Free stops a database after 7 days without activity, which `namuroh-dev` will hit between bursts of work. Pre-production checks should start it first, or fail with a clear message.
+- That Oracle's warning emails arrive. The events have not fired yet, and the email subscription is Pending until confirmed.
 
 ## Open, for Phase 1
 
