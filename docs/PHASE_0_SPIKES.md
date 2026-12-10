@@ -1,6 +1,6 @@
 # namuroh — Phase 0: Spikes
 
-**Status:** Draft, last updated 2026-12-07
+**Status:** Draft, last updated 2026-12-10
 **Goal:** Prove the risky assumptions with small, throwaway experiments before writing any product code. Each spike ends in a written decision (ADR). Spike code is not carried into Phase 1.
 
 ---
@@ -29,7 +29,11 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | The sign-in provider is Keycloak, storing its data in its own Oracle schema | Mark, 2026-12-07 |
 | Prefer lightweight tools and libraries; avoid heavy frameworks and runtimes. Keycloak is a deliberate exception (see below) | Mark, 2026-12-07 |
 | Repo is `namuroh` (private on GitHub); the v1 `namu` repo stays as a reference | Mark, 2026-12-07 |
-| OCI home region is San Jose (to confirm in S0) | Mark, 2026-12-07 |
+| OCI home region is San Jose (confirmed 2026-12-10; it is the tenancy's only subscribed region) | Mark, 2026-12-07 |
+| namuroh runs in its own OCI tenancy, `namuroh`, apart from namurim's `qweezy` | Mark, 2026-12-10 |
+| Phase 0's cloud resources go in a `phase0` compartment, deleted when Phase 0 ends | Mark, 2026-12-10 |
+| A $1 monthly budget on the whole tenancy (`namuroh-any-spend`) emails the tenancy's sign-in address on any actual spend (1%, about a cent) and on a forecast of $1. Created in the console; Phase 1's Terraform takes it over | Mark, 2026-12-10 |
+| VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | Mark, 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
 | The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
 | Services identify a user by a namuroh user ID carried in a custom token claim, never by the sign-in provider's internal ID | Proposed, 2026-12-07 |
@@ -55,7 +59,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 **Compute:**
 - Oracle's Always Free docs now give "all tenancies" 1,500 OCPU-hours and 9,000 GB-hours of Ampere A1 a month, which is 2 OCPUs and 12 GB (half the old 4 / 24). Oracle never announced the cut.
 - Oracle's price list says something different for paid tenancies: it still bills A1 at $0 up to 3,000 OCPU-hours and 18,000 GB-hours a month (parts B93297 and B93298), enough for 4 OCPUs and 24 GB around the clock.
-- Mark's account is pay-as-you-go, so he will run a 4 OCPU / 24 GB VM and watch his billing to settle which applies. If Oracle charges for the amount above 2 / 12, it costs about $28 a month; scale back to 2 / 12.
+- Mark's account is pay-as-you-go, so he will run a 4 OCPU / 24 GB VM and watch his billing to settle which applies. If Oracle charges for the amount above 2 / 12, it costs about $28 a month; scale back to 2 / 12. v1's bill has since answered this for April to December 2026 (see the next section).
 
 **Drivers and local database:**
 - Oracle Database Free container images have native arm64 builds (`gvenzl/oracle-free`, and Oracle's own `container-registry.oracle.com/database/free`).
@@ -66,6 +70,24 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 - **Keycloak** (chosen) supports Oracle (19c and 23ai/26ai) and runs on the JVM. Its sizing guide plans about 1,250 MB of memory per instance (about 1,000 MB idle), roughly 10% of a 12 GB VM. The Oracle JDBC driver is not bundled, so it needs a small custom image.
 - **Rauthy** (fallback): Rust, about 35–65 MB of memory for small setups, embedded storage by default, admin UI, passkeys, encrypted backups to S3-compatible storage. It cannot use Oracle.
 - **Pocket ID** (Go): passkey-only sign-in, single binary, SQLite by default.
+
+---
+
+## Facts checked on 2026-12-10
+
+From the `namuroh` tenancy's console: Resource Explorer, the Always Free create dialog, and Cost Analysis for Mar 1 to Dec 10, 2026.
+
+**The tenancy before S0:**
+- Created 2026-03-22. San Jose is its only subscribed region, and root was its only compartment.
+- Nothing was active: only the IAM defaults from sign-up, plus v1's custom image `namu-forge-baseline-2026-03-31`, already deleted. There was no budget.
+- The Always Free create dialog in San Jose offers 26ai (the default) and 19c. The form otherwise defaults to a paid database (2 ECPUs, 1 TB), so check the Always Free switch.
+
+**v1's bill, from sign-up to the Dec 7 teardown:**
+- **$45.57 in all.** $45.40 was one 150 GB block volume at Balanced performance (10 performance units per GB): $27.24 for storage at $0.0255 per GB-month, and $18.16 for performance units at $0.0017 per unit per GB-month. It existed from the end of April until the teardown, about $6.20–6.40 a month. The other $0.17 was custom image storage.
+- **Boot volumes were free.** The two VMs' boot volumes, about 94 GB together, were billed under "Block Volume - Free" at $0. That includes the boot volume of the VM that was stopped for most or all of the period.
+- **The block volume was billed in full,** although 94 + 150 = 244 GB is only 44 GB over the 200 GB of boot and block storage that Oracle's Always Free page describes. See open question 5.
+- **Images and backups were not the cost.** The custom image (about 11 GB) is billed on its own line, Compute / Custom Image Storage, not as block storage. No volume backups appear in the usage at all.
+- **A1 at 4 OCPU / 24 GB was billed $0.** One VM ran 4 OCPUs and 24 GB around the clock from April to the teardown (2,976 OCPU-hours and 17,856 GB-hours in each 31-day month), and A1 cost $0.00 every month. The tenancy is pay-as-you-go: it was billed for storage. This supports the price-list reading above over the Always Free page's 2 / 12.
 
 ---
 
@@ -249,10 +271,12 @@ The cloud database allows 30 concurrent sessions. Keycloak takes about 5. Reserv
 
 ## Open questions
 
-1. Whether San Jose offers Always Free 26ai (S0).
-2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
+1. **Answered 2026-12-10:** San Jose offers Always Free 26ai, and 19c (S0).
+2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). **Answered for April to December 2026:** v1 ran a 4 / 24 VM in the `namuroh` tenancy at $0 (see Facts checked on 2026-12-10). Oracle cut its documented allowance without announcing it, so the budget alert keeps watching. A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
 3. Staging, for Phase 1 with deployment and CI. If agents on namurim are to check the deployed site in a browser, it needs a public HTTPS address (their browser refuses private addresses, the VCN and WireGuard included) and a test account made for staging (personal sign-ins stay off namurim). CI deploys it, not an agent, so production credentials never reach namurim, which runs in its own tenancy for that reason (namurim decision 3). Browser tests during development don't need staging: Hurl and Playwright run in containers next to the app.
 4. Where CI runs, for Phase 1. Not on the production VM: CI runs every pushed branch, including the agents' unreviewed ones, so a runner there would let namurim's agents run code beside production's credentials, and a heavy run would compete with production for memory. The working plan: tests and image builds on GitHub's hosted runners (check arm64 availability for private repos, or cross-build); images released after a merge to `main`, to GitHub's container registry, by digest with build attestations; and pull-based deployment, where a small service on the VM verifies and pulls each new release, holding only a read-only registry token. If hosted runners become too slow, a separate small CI VM, apart from both namurim and production.
+5. Block storage, before Phase 1 sizes the VM's disks. v1's 150 GB block volume was billed in full, although the boot volumes used only about 94 GB of the 200 GB that Oracle's Always Free page describes (see Facts checked on 2026-12-10). Find out why. Until then, assume only boot volumes are free, and add no block volumes.
+6. VM backups, for Phase 1. Decided: rotating volume backups within Always Free's 5 (Oracle's Always Free page gives 5 volume backups in total), always leaving at least 1 slot free. To settle: whether a backup policy's retention can do the rotation by itself, or a scheduled job must delete the oldest backup first; which volumes to back up, including the boot volume of any stopped VM; whether custom images count against the 5 (v1's bill shows them on a separate line); and a restore drill. VM backups bring a machine back quickly. They don't replace S5: all data still lives in Oracle and is backed up there. The limit is per tenancy, so namurim's backups in `qweezy` don't count against it.
 
 ---
 
