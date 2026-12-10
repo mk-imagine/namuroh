@@ -2,7 +2,7 @@
 
 See `docs/PHASE_0_SPIKES.md`, S2. Not carried into Phase 1. Builds on S1: same database targets, same migration runner.
 
-**Status (2026-12-10):** steps 1–7 pass locally. Step 8, the cloud database, is not done yet.
+**Status (2026-12-10):** steps 1–7 pass locally, and step 8 (steps 2–6 against namuroh-dev, from namurim) passes.
 
 ## Run (local target)
 
@@ -91,7 +91,7 @@ No OOM kills and no failed sign-ins in any run.
 **Not measured, so not yet known for production:**
 - Many users: this realm has one, and the users cache has its own cap.
 - More clients or realms, stored events, identity brokering.
-- The VM's shape. The Mac gives the container 10 CPUs, and production's A1 VM has 4, which means fewer threads and arenas but slower Argon2 per burst. Step 8 runs on namurim, the same shape.
+- (The VM's shape is measured in step 8, below.)
 
 **For ADR 0004:**
 - Cap the heap explicitly and set `MALLOC_ARENA_MAX=2`.
@@ -114,11 +114,35 @@ No OOM kills and no failed sign-ins in any run.
 - **An `ORA-17008` warning** appears after an export, from a background index check running after the pool closed. It is harmless.
 - **Realm import only creates.** A realm that exists is skipped, so changing clients or groups later needs another route (open question 3, for Phase 1).
 
+## Results, cloud (step 8, 2026-12-10, namuroh-dev from namurim)
+
+namurim is an A1 VM in San Jose with 4 OCPUs, the same shape as production's. It reaches namuroh-dev over TLS without a wallet (JDBC thin with the JDK's trust store, no extra setup), as the agent user in rootless Docker.
+- **Setup:** `.env.cloud` was made on namurim: ADMIN, `DATA_TS` and `DB_DSN` came from S1's `.env.cloud`, and S2's passwords were generated there. No secret crossed the network.
+- **Run:** with `COMPOSE_FILE=compose.yaml:compose.cloud.yaml COMPOSE_ENV_FILES=.env.cloud`, the same commands as locally.
+- **Afterward:** the stack was stopped, so only namurim's keep-alive timer connects to namuroh-dev.
+
+| Step | Result |
+|---|---|
+| Migrations | `_admin/004`, `005` as ADMIN (S1's 001–003 skipped), then `svc_keycloak/001` as the owner: pass |
+| Character set | AL32UTF8 / AL16UTF16: pass |
+| First start | **106 s** to ready, about 85 s of it creating the schema (about 36 s locally); the same 75 `DBA_RECYCLEBIN` warnings |
+| Restart | 12 s to ready, import skipped, the session from before still works: pass |
+| Checks | Realm, groups, claims, read-only `namuroh_uid`, restart: all pass; 102 tables (Keycloak's 101 plus the runner's), 10.5 MiB; 4 database sessions when idle |
+| Image on namurim | 774 MB |
+
+**Memory and throughput on the VM's shape** (no failed sign-ins, no OOM kills):
+
+| Configuration | Sign-ins at once: median latency | Sign-ins/s | Peak container | Heap retained after full GC (200 → 10.8k sessions) |
+|---|---|---|---|---|
+| Image default, 1400 MiB | 10: 316 ms; 25: 449–610 ms; 50: 1281 ms; 100: 2127 ms | 31–56 | 744 MiB | 97 → 121 MiB |
+| `-Xmx512m`, `MALLOC_ARENA_MAX=2`, 1400 MiB | 25: 486 ms; 100: 2700 ms | 34–51 | 687 MiB | 96 → 113 MiB |
+
+- **Throughput is CPU-bound** (Argon2), not limited by the 5-connection pool: during the 6,000-sign-in step Keycloak used about 360% of 400% CPU, and sessions never went above 5.
+  - At about 50 sign-ins a second, a burst of 100 users signing in at once waits about 2–3 s.
+  - If that ever matters, the levers are more CPU or cheaper Argon2 parameters, not more connections.
+- **Memory is a little lower than on the Mac**, with fewer CPUs and so fewer threads. With the heap cap, the JVM's native memory tracking committed 629 MB (256 of it heap), and the untracked rest was about 30 MiB. So the bounded worst case is about 915 MiB, the same as the Mac's.
+
 ## Not yet done
 
-- **Step 8: the cloud database.** Steps 2–6 and a short ladder against namuroh-dev, run from namurim (A1, San Jose, the same shape as production).
-  - This creates `svc_keycloak` and `svc_keycloak_app` on namuroh-dev, as ADMIN.
-  - It needs S2's files on namurim and a `.env.cloud` there, holding ADMIN from S1's `.env.cloud` plus S2's new passwords and secrets.
-  - Production credentials still never go on namurim.
 - Open question 3, changes to a realm after its first start: Phase 1.
-- ADR 0004.
+- ADR 0004, with the sizing above.
