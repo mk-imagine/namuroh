@@ -14,7 +14,7 @@ docker compose run --rm check
 
 ## Run (cloud target, step 5)
 
-Needs S0's database. `.env.cloud` (gitignored) holds `ADMIN_USER=admin`, `ADMIN_PASSWORD` (the database's ADMIN password), `DATA_TS=DATA`, new `SVC_GO_PASSWORD` and `SVC_RUST_PASSWORD`, and `DB_DSN`, the TLS connection string for the `_tp` service. Run from an address on the database's allow list.
+Needs S0's database: `namuroh-dev` in the `qweezy` tenancy (compartment `namuroh-dev`). `.env.cloud` (gitignored) holds `ADMIN_USER=admin`, `ADMIN_PASSWORD` (the database's ADMIN password), `DATA_TS=DATA`, new `SVC_GO_PASSWORD` and `SVC_RUST_PASSWORD`, and `DB_DSN`, the TLS connection string for the `_tp` service. Run from an address on the database's allow list.
 
 ```sh
 docker compose -f compose.yaml -f compose.cloud.yaml --env-file .env.cloud run --rm --build migrate
@@ -82,6 +82,29 @@ Added as `002` migration files on databases where `001` had already run; the run
 
 No sequence grant is needed for identity columns. Runtime users add no sessions: owners connect only while migrations run.
 
+## Moved to `qweezy` (2026-12-10)
+
+The `namuroh` tenancy now holds production only, so S0's database moved: `namuroh-dev` in the `qweezy` tenancy replaces `namuroh-p0`, which was deleted. Same release (23.26.4.1.0), same TLS-without-a-wallet setup, same allow list (Mac and namurim).
+
+| Step | Result |
+|---|---|
+| All migrations (`_admin` `001`–`002`, each service `001`–`002`) on the empty database | Pass, applied in order |
+| The 8 checks (as `SVC_*_APP`: insert and read back, the other schema refused, DDL refused) | All pass |
+| Future-table probe: insert and select with no new grant; drop refused | Pass |
+| 200 roundtrips each, on fresh connections | 0 failures. Go: median 35 ms, p95 47 ms. Rust: median 36 ms, p95 47 ms |
+
+### Latency from the Mac varies per connection
+
+A long-lived connection from the Mac sits at about 8 ms per round trip or about 45 ms, and keeps it until it reconnects. For a while that made the services look slow as runtime users (about 90 ms per statement, against 20 ms for a fresh owner connection). Ruled out, in order:
+
+- **The runtime user.** The Go service restarted 4 times as each user: 15–17 ms every time.
+- **Parsing as the runtime user.** Python with its statement cache off: 8 ms as either user.
+- **The database.** Server statistics for the slow sessions: 2 round trips and 1 execute per health check, no errors, no server-side waits.
+- **The drivers.** The same services against the local container: 0–3 ms. Recreating the slow containers brought them to 17 ms.
+
+Python's own connections showed the same split. The cause is somewhere between the Mac and the database: Docker Desktop's network layer, the home connection, or the cloud's front end. Latency that matters for production should be measured from a VM in San Jose, such as namurim.
+
 ## Not yet done
 
 - Oracle DDL commits implicitly, so a migration file that fails halfway is left partly applied and unrecorded. Rule for the ADR: one DDL change per file.
+- Latency from inside the region: run the services and the burst on namurim against `namuroh-dev`.
