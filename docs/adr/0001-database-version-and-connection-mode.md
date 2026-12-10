@@ -7,7 +7,9 @@
 
 All data lives on Autonomous Database, Always Free, in the `namuroh` tenancy's home region, San Jose. S0 had to settle which database version to use and how clients connect.
 
-In San Jose, the Always Free create dialog offers 26ai (the default) and 19c. Oracle Database Free, the local container, exists only for the 23ai/26ai line, so 19c in the cloud would mean developing against a different version locally.
+Production runs only on that cloud database. Development and tests also use a local container, Oracle Database Free: a disposable copy that never holds real data. Tests need databases they can create, fill and throw away, many at once (CI runs, agents working in parallel). Always Free can't provide that: 2 databases per tenancy, 30 sessions each, and an IP allow list that CI's hosted runners can't get onto.
+
+In San Jose, the Always Free create dialog offers 26ai (the default) and 19c. Oracle Database Free exists only for the 23ai/26ai line, so 19c in the cloud would mean testing against a different version than production runs.
 
 Autonomous Database offers two ways to connect:
 - **Mutual TLS (mTLS):** each client holds a wallet, port 1522. Required when access is open to everywhere.
@@ -15,7 +17,7 @@ Autonomous Database offers two ways to connect:
 
 ## Decision
 
-1. **26ai, in the cloud and locally.** On 2026-12-10 the cloud database ran 23.26.4.1.0, the same release as the local `gvenzl/oracle-free:23.26.4-slim-faststart` image.
+1. **26ai.** Production runs only on Always Free 26ai in the cloud. Development and tests use the local container on the same release: on 2026-12-10 both ran 23.26.4.1.0 (`gvenzl/oracle-free:23.26.4-slim-faststart` locally).
 2. **TLS without a wallet, with an IP allow list, and mTLS not required.** Every client connects with a full connect descriptor (`DB_DSN`) using `protocol=tcps` on port 1521.
 
 ## Evidence
@@ -29,7 +31,7 @@ Autonomous Database offers two ways to connect:
 - **Every client's public IP must be on the list.** Always Free offers neither the VCN option nor private endpoints, so this includes the production VM in Phase 1. Give it a reserved public IP so its entry doesn't go stale.
   - The Mac's home IP can change; update the list when it does.
   - GitHub's hosted runners have no fixed addresses, so CI can't reach the cloud database. CI tests run against the local container instead, which the plan already assumes (open question 4).
-- **namurim is on the Phase 0 list only.** Leave it off production's list, matching the rule that production credentials never reach namurim (open question 3).
+- **namurim is on the Phase 0 list only.** Phase 0 data is disposable, so its credentials can live on namurim for always-on development. Production credentials never reach namurim, and its IP stays off production's list. Its agents run unreviewed code and read untrusted text (web pages, issues, dependencies), so any secret on that machine should be treated as one prompt injection or bad dependency away from exposure. That is why namurim has its own tenancy (namurim decision 3, and open question 3 in the plan).
 - **The list filters by IP only.** Database passwords remain the real protection, so each service gets its own user and password (ADR 0002).
 - **go-ora needs its `SSL` option.** It ignores the descriptor's protocol when deciding on TLS. The other drivers follow the descriptor.
 - **mTLS stays available as a fallback.** Turning it on is a console switch plus a wallet download, and the migration runner already accepts a wallet (`TNS_ADMIN`).
@@ -39,3 +41,7 @@ Autonomous Database offers two ways to connect:
 - That a connection from an address off the list is refused.
 - mTLS with a wallet, for any of the three drivers.
 - namurim as a client. Its IP is on the list, but the password isn't there.
+
+## Open, for Phase 1
+
+- **A cloud database for development.** If namurim's agents need one after Phase 0, it would be the tenancy's second Always Free database, alongside production. S5's restore drills would then go to the local container instead.
