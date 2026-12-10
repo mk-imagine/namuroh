@@ -37,7 +37,9 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | Every Always Free database gets a daily keep-alive query, as a user that can only sign in, plus Oracle's stop and deletion warnings by email. Always Free stops a database after 7 days without activity, and may delete one that stays stopped for 90 days. `namuroh-dev`'s runs on namurim (namurim decision 59). Production's runs on production's own server (Phase 1) | Mark, 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
 | The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
-| Services identify a user by a namuroh user ID carried in a custom token claim, never by the sign-in provider's internal ID | Proposed, 2026-12-07 |
+| Services identify a user by `namuroh_uid`, a custom token claim. They read only the claims in S3's claims contract, never `sub` or provider-specific claims such as `realm_access` | Mark, 2026-12-10 (proposed 2026-12-07) |
+| `namuroh_uid` is Keycloak's user ID, a random UUID that Keycloak's built-in User Property mapper puts into the claim. Every user has one in their first token, however they arrived (password, an outside provider such as LinkedIn, an admin, an import). Exports and imports keep it (checked 2026-12-10). Our own sign-in provider, if we build one, adopts these IDs as its user keys and issues new ones in Oracle with `UUID()`. A separate registry of IDs is needed only for a third-party provider that can't keep them, and would be seeded with the existing IDs | Mark, 2026-12-10 |
+| Each service takes the token issuer and its key URL as configuration, so changing sign-in providers changes settings, not code | Mark, 2026-12-10 |
 
 ## Assumptions to confirm
 
@@ -127,10 +129,11 @@ Keycloak is the one deliberate exception to the lightweight rule. Its weight buy
 **The cost:** about 1.25 GB of memory, a Java runtime, a custom image to add the Oracle JDBC driver, about 5 of the database's 30 sessions, and a larger admin model to learn.
 
 **Keeping a later switch cheap.** Whether we move to our own provider or back to a lighter one, no service should have to change. That holds if:
-1. services use the namuroh user ID from a custom claim (decided above), not Keycloak's internal ID;
-2. realms, clients and groups are defined as code (a realm file imported at startup), so they can be recreated in any provider;
-3. user exports include password hashes (S2 checks this);
-4. we accept that users re-register passkeys, since most providers cannot import them.
+1. services read only the claims in the claims contract, `namuroh_uid` above all, never `sub` or Keycloak-specific claims (decided above). A new provider then has to reproduce just that list, and keep each user's `namuroh_uid`;
+2. services take the issuer and its key URL as configuration (decided above);
+3. realms, clients and groups are defined as code (a realm file imported at startup), so they can be recreated in any provider;
+4. user exports include IDs and password hashes. S2 found Argon2id with standard parameters, which another provider, or our own, can verify as they are;
+5. we accept that users re-register passkeys, since most providers cannot import them. Our own provider might keep them, since a passkey belongs to the sign-in domain rather than the software, if it keeps the domain and imports the public keys (not verified).
 
 ---
 
@@ -202,18 +205,21 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **Steps:**
 1. The Rust gateway signs users in with Keycloak (authorization code flow with PKCE). It keeps the session in Redis, gives the browser an httpOnly cookie, and forwards an access token to services.
-2. Two hello services, one in Go and one in Python, check each token's signature, issuer, audience, expiry and group claim against Keycloak's published keys. They identify the user by `namuroh_uid`.
+2. Two hello services, one in Go and one in Python, check each token's signature, issuer, audience, expiry and group claim against Keycloak's published keys. They identify the user by `namuroh_uid`, which the realm now fills from Keycloak's user ID instead of S2's hand-set attribute. Both take the issuer and key URL as configuration.
 3. Add a third service the test user is not allowed to use.
 4. Decide how the gateway gets a token each service accepts: one token for all services, or one per service.
+5. Add a stand-in for an outside sign-in provider such as LinkedIn: a second Keycloak realm that the `namuroh` realm uses as an OpenID Connect identity provider. A user who exists only in the stand-in signs in to namuroh through it for the first time. Tests can't sign in to LinkedIn itself, and personal sign-ins stay off namurim, so this is how automated tests cover outside providers.
 
 **Pass:** an automated test shows that:
 - the user signs in once, opens service A, then opens service B without signing in again;
 - service C refuses the user;
 - calling a service directly without the gateway, or with a forged or expired token, fails;
 - after signing out, A and B both require sign-in again;
-- after Keycloak's signing key is rotated, services keep working without a restart.
+- after Keycloak's signing key is rotated, services keep working without a restart;
+- a user's first sign-in through the stand-in provider yields a token that already carries a `namuroh_uid`, which A and B accept, and signing in again yields the same `namuroh_uid`;
+- a service refuses a token that has no `namuroh_uid`.
 
-**Output:** ADRs on token contents (the claims contract), gateway responsibilities, and the per-service auth checklist.
+**Output:** ADRs on token contents (the claims contract: exactly which claims services may read, and where `namuroh_uid` comes from), gateway responsibilities, and the per-service auth checklist.
 
 ### S4 — Contracts and generated types
 
