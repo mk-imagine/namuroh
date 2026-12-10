@@ -27,6 +27,8 @@ Autonomous Database offers two ways to connect:
 
 - S0: python-oracledb 26.2.0 (thin), in Docker on the Mac, connected as ADMIN over TLS without a wallet. The session reported `tcps` and the client IP on the allow list.
 - S1 step 5: the migration runner (Python), the Go service (go-ora) and the Rust service (Oracle's `oracledb` crate) all worked over the same TLS descriptor on the first try. 200 roundtrips per service with 0 failures, median about 38 ms from the Mac.
+- Both ran on two databases: first `namuroh-p0` in the `namuroh` tenancy, then `namuroh-dev` in `qweezy` (the same release), where all S1 checks passed again.
+- **Latency from the Mac varies per connection.** A long-lived connection sits at about 8 ms or about 45 ms per round trip until it reconnects, in every driver. The database showed no server-side waits, so the cause lies between the Mac and the database. These figures don't predict production's.
 
 ## Consequences
 
@@ -44,7 +46,8 @@ Autonomous Database offers two ways to connect:
 
 - That a connection from an address off the list is refused.
 - mTLS with a wallet, for any of the three drivers.
-- namurim as a client. Its IP is on the list, but the password isn't there.
+- namurim as a client. Its IP is on the list, but the password isn't there yet. Its credentials for `namuroh-dev` may now go there.
+- Latency from inside the region, which is what production will see. Measure it from namurim, which runs in San Jose.
 
 ## Open, for Phase 1
 
