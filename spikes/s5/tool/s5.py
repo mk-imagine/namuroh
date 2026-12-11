@@ -428,10 +428,15 @@ def cmd_probe(args: argparse.Namespace) -> None:
         q("my Data Pump roles", "select granted_role, admin_option from user_role_privs where granted_role like '%DATAPUMP%' order by 1")
         q("my grantable system privileges", "select privilege from user_sys_privs where admin_option = 'YES' and privilege in "
           "('CREATE SESSION', 'CREATE JOB', 'CREATE TABLE', 'CREATE PROCEDURE') order by 1")
+        for role in ("DATAPUMP_CLOUD_EXP", "DATAPUMP_CLOUD_IMP", "DATAPUMP_EXP_FULL_DATABASE"):
+            q(f"{role} holds roles", f"select granted_role from dba_role_privs where grantee = '{role}' order by 1")
+            q(f"{role} holds privileges", f"select privilege from dba_sys_privs where grantee = '{role}' order by 1")
+            q(f"{role} object grants", f"select owner || '.' || table_name || ' ' || privilege from dba_tab_privs where grantee = '{role}' order by 1")
+        q("my grants on DATA_PUMP_DIR", "select privilege, grantable from user_tab_privs where table_name = 'DATA_PUMP_DIR'")
+        q("DBMS_CLOUD grants to me or PUBLIC", "select grantee, privilege, grantable from dba_tab_privs where table_name = 'DBMS_CLOUD' and grantee in ('ADMIN', 'PUBLIC')")
         q("directories", "select directory_name from dba_directories where directory_name like 'DATA_PUMP%'")
         q("credentials", "select owner, credential_name from dba_credentials order by 1, 2")
         q("schema MB", "select owner, round(sum(bytes) / 1048576, 1) from dba_segments where owner like 'SVC%' group by owner order by 1")
-        q("all segments GB", "select round(sum(bytes) / 1073741824, 2) from dba_segments")
         q("files in DATA_PUMP_DIR", "select object_name, bytes from dbms_cloud.list_files('DATA_PUMP_DIR') order by 1")
 
 
