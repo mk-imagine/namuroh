@@ -37,7 +37,7 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - no admin password sits in a job or on a VM;
   - no secret is stored for Object Storage;
   - the data never passes through a VM.
-- **The cost:** a failed job is silent. Something outside the database must check that the newest backup is recent.
+- **The cost:** a failed job is silent, and so is a late one: a job due while all 30 sessions are taken waits about 10 minutes, unrecorded, before it starts (ADR 0010). Something outside the database must check that the newest backup is recent.
 
 **Every dump is encrypted and compressed** (`ENCRYPTION=ALL`, `ENCRYPTION_MODE=PASSWORD`, `COMPRESSION=ALL`), not only copies kept outside `namuroh`.
 - A dump holds every password verifier, and Keycloak's client secrets and signing keys. Unencrypted, it undoes the database's encrypted storage: Data Pump warns `ORA-39173: Encrypted data has been stored unencrypted in dump file set`.
@@ -87,6 +87,7 @@ The plan's pass criterion: the restore produces identical data and a working sig
   3. Point the services and Keycloak at it. Its address is new, so each connection string changes. The passwords don't: the service and Keycloak accounts come back from the backup with their old ones. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
   4. Keep the old database, if it still exists, until the new one is checked. It may still hold data written since the last backup, which can be copied out, and it shows what went wrong.
   5. Then delete it. Always Free allows 2 databases, so while both exist, there is no slot for drills.
+  6. Recreate what the dump doesn't carry: `db_backup` with its job and the dump password's table, the keep-alive user, and ADMIN's record of the admin folder's migrations (ADR 0003). Without that record, the next deploy's runner would apply the admin folder again and fail at its first `create user`. How to bring it back is open (below).
 
 **Restore drills** go into the environment's second Always Free slot, created for the drill and deleted afterward.
 - The drill database reads the bucket through a dynamic group of its own, with `OBJECT_INSPECT` and `OBJECT_READ` only.
@@ -131,14 +132,14 @@ The times are mostly Data Pump's fixed cost of starting a job.
 - **A copy outside `namuroh` is now possible, since dumps can be encrypted, but restoring from it is not.** It could only be restored into a new database in `namuroh`, since production data never leaves that tenancy.
 - **Storage is small:** about 210 MB for 30 nights at today's size, against a free 10 GB of Standard storage.
 - **Up to a day of data can be lost:** whatever was written after the last nightly backup. Backing up more often costs little at today's size: each export takes about 70 s and 7 MB.
-- **The nightly job takes database sessions.** S5 didn't count them; the connection-budget ADR has to.
+- **The nightly job takes 3 of the database's 30 sessions** for about 85 s: the scheduler's, and Data Pump's master and worker. A profile can't cap them, so the connection budget reserves them (ADR 0010).
 
 ## Open for Phase 1
 
 - **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested.
 - **The outside check** that the newest backup is recent: what runs it, and how it alerts.
 - **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate.
-- **Sessions used by the nightly job,** for the connection-budget ADR.
+- **ADMIN's record of the admin folder after a restore into a fresh database:** export it with the nightly dump, keep it in a schema the dump carries, or make the admin folder's files safe to apply again.
 - **Whether `db_backup` can be locked** (`ACCOUNT LOCK`) while its job still runs. Untested.
 - **An in-place restore on Autonomous Database.** S5 tested it on Oracle Free only.
 - **Keeping the old addresses after a restore into a fresh database,** for example with the console's "Rename database". Untested.
