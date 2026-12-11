@@ -1,5 +1,7 @@
 # S0 — Cloud database setup (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-s0` (`git checkout archive/spike-s0`), and isn't reused in v2. The Run steps below need that checkout.
+
 See `docs/PHASE_0_SPIKES.md`, S0. Not carried into Phase 1.
 
 ## The database

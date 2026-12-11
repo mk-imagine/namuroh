@@ -1,0 +1,6 @@
+# Secrets and local output. The spikes' own ignore rules went with their code (tags archive/spike-*).
+.env
+.env.*
+wallet/
+out/
+target/
