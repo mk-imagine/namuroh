@@ -173,6 +173,10 @@ def cmd_import(args: argparse.Namespace) -> None:
               dbms_datapump.add_file(h, :logfile, :d, filetype => dbms_datapump.ku$_file_type_log_file, reusefile => 1);
               dbms_datapump.metadata_filter(h, 'SCHEMA_LIST', :schemas);
               if :replace = 1 then dbms_datapump.set_parameter(h, 'TABLE_EXISTS_ACTION', 'REPLACE'); end if;
+              -- Autonomous Database's tablespace is DATA; Oracle Free's is USERS.
+              if :remap is not null then
+                dbms_datapump.metadata_remap(h, 'REMAP_TABLESPACE', regexp_substr(:remap, '[^:]+', 1, 1), regexp_substr(:remap, '[^:]+', 1, 2));
+              end if;
               if :password is not null then
                 dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', :password);
               end if;
@@ -195,6 +199,7 @@ def cmd_import(args: argparse.Namespace) -> None:
             end;""", job=job, dumpfile=args.file, logfile=args.file + ".imp.log", d=DIR,
                     schemas=",".join(f"'{x}'" for x in args.only.split(",")) if args.only else schema_list(),
                     replace=1 if args.replace else 0,
+                    remap=args.remap_tablespace,
                     password=args.password_env and os.environ[args.password_env], state=state, err=err)
         if err.getvalue():
             print(f"import {args.file}: FAILED:\n  " + err.getvalue().replace(chr(10), chr(10) + "  "))
@@ -211,7 +216,8 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     with open(path, "wb") as f:
         f.write(data)
     print(f"fetch {args.file}: {len(data)} bytes in {time.monotonic() - start:.1f} s, "
-          f"sha256 {hashlib.sha256(data).hexdigest()[:16]}…, marker in plain text: {MARKER.encode() in data}")
+          f"sha256 {hashlib.sha256(data).hexdigest()[:16]}…, in plain text: "
+          + ", ".join(f"{w.decode()} {data.count(w)}" for w in (MARKER.encode(), b"alice", b"USER_ENTITY", b"CREATE TABLE")))
 
 
 def cmd_put(args: argparse.Namespace) -> None:
@@ -259,6 +265,10 @@ def snapshot(which: str) -> dict:
 
 def cmd_compare(args: argparse.Namespace) -> None:
     a, b = snapshot("source"), snapshot("target")
+    if args.remap_tablespace:
+        old_ts, new_ts = args.remap_tablespace.split(":")
+        for name in ("users", "quotas"):
+            a[name] = [tuple(new_ts if v == old_ts else v for v in row) for row in a[name]]
     if args.only:
         for snap in (a, b):
             snap["tables"] = {t: v for t, v in snap["tables"].items() if t.split(".")[0] in args.only.split(",")}
@@ -448,10 +458,12 @@ def main() -> None:
     s.add_argument("--compress", action="store_true"); s.set_defaults(f=cmd_export)
     s = sub.add_parser("import"); s.add_argument("file"); s.add_argument("--password-env")
     s.add_argument("--only"); s.add_argument("--replace", action="store_true")
+    s.add_argument("--remap-tablespace", help="FROM:TO")
     s.set_defaults(f=cmd_import)
     s = sub.add_parser("fetch"); s.add_argument("file"); s.set_defaults(f=cmd_fetch)
     s = sub.add_parser("put"); s.add_argument("file"); s.set_defaults(f=cmd_put)
-    s = sub.add_parser("compare"); s.add_argument("--only"); s.set_defaults(f=cmd_compare)
+    s = sub.add_parser("compare"); s.add_argument("--only"); s.add_argument("--remap-tablespace", help="FROM:TO")
+    s.set_defaults(f=cmd_compare)
     s = sub.add_parser("app-check"); s.set_defaults(f=cmd_app_check)
     s = sub.add_parser("writer"); s.add_argument("seconds", type=int); s.set_defaults(f=cmd_writer)
     s = sub.add_parser("consistent"); s.add_argument("scn"); s.set_defaults(f=cmd_consistent)
