@@ -1,0 +1,193 @@
+{
+  "realm": "namuroh",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "groups": [
+    { "name": "svc-a" },
+    { "name": "svc-b" },
+    { "name": "svc-c" }
+  ],
+  "clients": [
+    {
+      "clientId": "gateway",
+      "name": "namuroh gateway",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${S3_GATEWAY_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://gateway:8000/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "standard.token.exchange.enabled": "true"
+      },
+      "protocolMappers": [
+        {
+          "name": "namuroh_uid",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "id",
+            "claim.name": "namuroh_uid",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "aud svc-a",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-a", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "aud svc-b",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-b", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "aud svc-c",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-c", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    },
+    { "clientId": "svc-a", "name": "service A (audience only)", "enabled": true, "bearerOnly": true },
+    { "clientId": "svc-b", "name": "service B (audience only)", "enabled": true, "bearerOnly": true },
+    { "clientId": "svc-c", "name": "service C (audience only)", "enabled": true, "bearerOnly": true },
+    {
+      "clientId": "s3-check",
+      "name": "S3 test only: direct grants, 10-second access tokens. Never in a real realm file",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${S3_CHECK_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "attributes": { "access.token.lifespan": "10", "standard.token.exchange.enabled": "true" },
+      "protocolMappers": [
+        {
+          "name": "namuroh_uid",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": { "user.attribute": "id", "claim.name": "namuroh_uid", "jsonType.label": "String", "access.token.claim": "true", "id.token.claim": "true" }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true" }
+        },
+        {
+          "name": "aud svc-a",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-a", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "aud svc-b",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-b", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    },
+    {
+      "clientId": "s3-check-nouid",
+      "name": "S3 test only: tokens without namuroh_uid. Never in a real realm file",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${S3_CHECK_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true" }
+        },
+        {
+          "name": "aud svc-a",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "svc-a", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.invalid",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Test",
+      "credentials": [{ "type": "password", "value": "${S3_TEST_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-namuroh"],
+      "groups": ["/svc-a", "/svc-b"]
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "standin",
+      "displayName": "Stand-in provider (plays LinkedIn)",
+      "providerId": "oidc",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "firstBrokerLoginFlowAlias": "first broker login",
+      "config": {
+        "issuer": "http://keycloak:8080/realms/standin",
+        "authorizationUrl": "http://keycloak:8080/realms/standin/protocol/openid-connect/auth",
+        "tokenUrl": "http://keycloak:8080/realms/standin/protocol/openid-connect/token",
+        "userInfoUrl": "http://keycloak:8080/realms/standin/protocol/openid-connect/userinfo",
+        "jwksUrl": "http://keycloak:8080/realms/standin/protocol/openid-connect/certs",
+        "logoutUrl": "http://keycloak:8080/realms/standin/protocol/openid-connect/logout",
+        "useJwksUrl": "true",
+        "validateSignature": "true",
+        "clientId": "namuroh-broker",
+        "clientSecret": "${S3_BROKER_SECRET}",
+        "clientAuthMethod": "client_secret_post",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "defaultScope": "openid profile email",
+        "syncMode": "IMPORT"
+      }
+    }
+  ],
+  "identityProviderMappers": [
+    {
+      "name": "may use svc-a",
+      "identityProviderAlias": "standin",
+      "identityProviderMapper": "oidc-hardcoded-group-idp-mapper",
+      "config": { "group": "/svc-a", "syncMode": "INHERIT" }
+    },
+    {
+      "name": "may use svc-b",
+      "identityProviderAlias": "standin",
+      "identityProviderMapper": "oidc-hardcoded-group-idp-mapper",
+      "config": { "group": "/svc-b", "syncMode": "INHERIT" }
+    }
+  ]
+}

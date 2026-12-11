@@ -1,0 +1,31 @@
+{
+  "realm": "standin",
+  "displayName": "Stand-in for an outside sign-in provider (plays LinkedIn). S3 test only",
+  "enabled": true,
+  "sslRequired": "external",
+  "clients": [
+    {
+      "clientId": "namuroh-broker",
+      "name": "the namuroh realm, signing users in through this provider",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${S3_BROKER_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://keycloak:8080/realms/namuroh/broker/standin/endpoint"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    }
+  ],
+  "users": [
+    {
+      "username": "carol",
+      "enabled": true,
+      "email": "carol@example.invalid",
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Outside",
+      "credentials": [{ "type": "password", "value": "${S3_STANDIN_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-standin"]
+    }
+  ]
+}

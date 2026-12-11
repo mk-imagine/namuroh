@@ -1,0 +1,152 @@
+# S3 spike: single sign-on through the gateway. Local only; see README.md.
+# Everything talks by compose service name, the test included, so the URLs a
+# browser sees (Keycloak's issuer, the gateway's callback) resolve the same
+# for every container. Nothing is published to the host.
+name: namuroh-s3
+
+x-kc-db: &kc-db
+  KC_DB_URL: "jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))"
+  KC_DB_USERNAME: svc_keycloak
+  KC_DB_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+  KC_DB_POOL_INITIAL_SIZE: "1"
+  KC_DB_POOL_MIN_SIZE: "1"
+  KC_DB_POOL_MAX_SIZE: "5"
+
+x-admin-db: &admin-db
+  DB_DSN: "(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))"
+  DB_USER: system
+  DB_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+
+# What every service needs to check tokens itself (ADR 0004's issuer).
+x-verify: &verify
+  ISSUER: http://keycloak:8080/realms/namuroh
+  JWKS_URL: http://keycloak:8080/realms/namuroh/protocol/openid-connect/certs
+  LEEWAY_SECONDS: "5"
+  JWKS_REFRESH_SECONDS: "900"
+  JWKS_MIN_REFRESH_SECONDS: ${JWKS_MIN_REFRESH_SECONDS:-10}
+
+services:
+  db:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  # S2's users and grants, with S1's runner.
+  migrate:
+    build: ../s1/migrate
+    profiles: [tools]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: ["../s2/migrations:/migrations:ro"]
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        python /app/migrate.py /migrations/_admin &&
+        DB_USER=svc_keycloak DB_PASSWORD="$$MIG_SVC_KEYCLOAK_PASSWORD"
+        python /app/migrate.py /migrations/svc_keycloak
+    environment:
+      <<: *admin-db
+      MIG_DATA_TS: USERS
+      MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+      MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}
+
+  # S2's image and ADR 0004's memory settings. It signs in as its owner here:
+  # S3 is about tokens, and ADR 0004's runtime user was checked in S2.
+  keycloak:
+    build: ../s2/keycloak
+    depends_on: { db: { condition: service_healthy } }
+    command: ["start", "--optimized", "--import-realm"]
+    mem_limit: 1400m
+    volumes: ["./realm:/opt/keycloak/data/import:ro"]
+    environment:
+      <<: *kc-db
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx512m
+      MALLOC_ARENA_MAX: "2"
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: http://keycloak:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set in .env}
+      # Placeholders in realm/*.json.
+      S3_TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}
+      S3_STANDIN_PASSWORD: ${S3_STANDIN_PASSWORD:?set in .env}
+      S3_GATEWAY_SECRET: ${S3_GATEWAY_SECRET:?set in .env}
+      S3_CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
+      S3_BROKER_SECRET: ${S3_BROKER_SECRET:?set in .env}
+    healthcheck:
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && read -r status <&3 && [[ $$status == *" 200 "* ]]']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  gateway:
+    build: ./gateway
+    depends_on:
+      redis: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    environment:
+      ISSUER: http://keycloak:8080/realms/namuroh
+      PUBLIC_URL: http://gateway:8000
+      CLIENT_ID: gateway
+      CLIENT_SECRET: ${S3_GATEWAY_SECRET:?set in .env}
+      REDIS_URL: redis://redis:6379
+      SERVICES: a=svc-a@http://svc-a:8000,b=svc-b@http://svc-b:8000,c=svc-c@http://svc-c:8000
+      TOKEN_MODE: ${TOKEN_MODE:-shared}
+      JWKS_MIN_REFRESH_SECONDS: ${JWKS_MIN_REFRESH_SECONDS:-10}
+
+  svc-a:
+    build: ./svc-go
+    image: namuroh-s3-svc-go
+    environment:
+      <<: *verify
+      SERVICE_NAME: svc-a
+      AUDIENCE: svc-a
+      REQUIRED_GROUP: svc-a
+
+  svc-b:
+    build: ./svc-py
+    image: namuroh-s3-svc-py
+    environment:
+      <<: *verify
+      SERVICE_NAME: svc-b
+      AUDIENCE: svc-b
+      REQUIRED_GROUP: svc-b
+
+  # The same Go service, for a group the test user isn't in.
+  svc-c:
+    build: ./svc-go
+    image: namuroh-s3-svc-go
+    environment:
+      <<: *verify
+      SERVICE_NAME: svc-c
+      AUDIENCE: svc-c
+      REQUIRED_GROUP: svc-c
+
+  # Plays the browser. Reuses B's image for PyJWT and cryptography.
+  test:
+    image: namuroh-s3-svc-py
+    profiles: [tools]
+    entrypoint: ["python", "/test/sso_test.py"]
+    volumes: ["./test:/test:ro"]
+    environment:
+      KC_ADMIN_USER: bootstrap-admin
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set in .env}
+      S3_TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}
+      S3_STANDIN_PASSWORD: ${S3_STANDIN_PASSWORD:?set in .env}
+      S3_CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
+      JWKS_MIN_REFRESH_SECONDS: ${JWKS_MIN_REFRESH_SECONDS:-10}
