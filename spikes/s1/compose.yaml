@@ -1,0 +1,64 @@
+# S1 spike. Local target by default; see README.md for the order of steps.
+# The cloud target (step 5) adds compose.cloud.yaml and .env.cloud, which set
+# DB_DSN, ADMIN_USER and DATA_TS and drop the local database.
+name: namuroh-s1
+
+x-db: &db-env
+  # A full connect descriptor, used the same way by all three components.
+  DB_DSN: ${DB_DSN:-(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))}
+
+services:
+  db:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:1521:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  migrate:
+    build: ./migrate
+    profiles: [tools]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: ["./migrations:/migrations:ro"]
+    environment:
+      <<: *db-env
+      ADMIN_USER: ${ADMIN_USER:-system}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      MIG_DATA_TS: ${DATA_TS:-USERS}
+      MIG_SVC_GO_PASSWORD: ${SVC_GO_PASSWORD:?set in .env}
+      MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
+      MIG_SVC_GO_APP_PASSWORD: ${SVC_GO_APP_PASSWORD:?set in .env}
+      MIG_SVC_RUST_APP_PASSWORD: ${SVC_RUST_APP_PASSWORD:?set in .env}
+      MIG_KEEPALIVE_PASSWORD: ${KEEPALIVE_PASSWORD:?set in .env}
+
+  # Services sign in as their runtime users, never as the schema owners.
+  svc-go:
+    build: ./svc-go
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      <<: *db-env
+      DB_USER: svc_go_app
+      DB_PASSWORD: ${SVC_GO_APP_PASSWORD}
+      SCHEMA: svc_go
+      OTHER_SCHEMA: svc_rust
+
+  svc-rust:
+    build: ./svc-rust
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      <<: *db-env
+      DB_USER: svc_rust_app
+      DB_PASSWORD: ${SVC_RUST_APP_PASSWORD}
+      SCHEMA: svc_rust
+      OTHER_SCHEMA: svc_go
+
+  check:
+    image: python:3.14-slim-trixie
+    profiles: [tools]
+    volumes: ["./check:/check:ro"]
+    command: ["python", "/check/check.py"]
