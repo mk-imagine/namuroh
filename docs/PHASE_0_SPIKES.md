@@ -275,7 +275,7 @@ The cloud database allows 30 concurrent sessions. Keycloak takes at most 5 (S2, 
   - contracts and code generation;
   - backups and restore drills;
   - connection budget.
-- Spike code archived, not reused in v2.
+- Spike code archived, not reused in v2. Done: each spike's code is under a tag (`archive/spike-s0` to `-s5`, `archive/spike-drcp`); `main` keeps the READMEs.
 - Phase 1 plan drafted from the ADRs.
 
 ## Out of scope

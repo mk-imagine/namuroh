@@ -1,7 +1,7 @@
 # ADR 0003: Migrations
 
 **Status:** Proposed (2026-12-10), awaiting review
-**Spike:** S1. The runner is `spikes/s1/migrate/`.
+**Spike:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`.
 
 ## Context
 

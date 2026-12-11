@@ -1,7 +1,7 @@
 # ADR 0008: Contract format and generated types
 
 **Status:** Proposed (2026-12-10), awaiting review
-**Spike:** S4. Results in `spikes/s4/README.md`.
+**Spike:** S4. Results in `spikes/s4/README.md`. Its code, `rust/gen/` and `check-generated.sh` included, is under the tag `archive/spike-s4`.
 
 ## Context
 

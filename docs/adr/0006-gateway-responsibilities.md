@@ -1,7 +1,7 @@
 # ADR 0006: Gateway responsibilities
 
 **Status:** Proposed (2026-12-10), awaiting review
-**Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway is `spikes/s3/gateway/`.
+**Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
 
