@@ -15,4 +15,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Proposed |
 | [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Proposed |
 | [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Proposed |
-| [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5 | Proposed |
+| [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Proposed |

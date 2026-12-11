@@ -24,7 +24,7 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 - **The owner, `svc_keycloak`,** has S1's owner privileges. That is enough for Keycloak's Liquibase to create its 101 tables.
 - **Keycloak runs as the runtime user `svc_keycloak_app`.** It uses `--db-schema=svc_keycloak` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, with the owner's 23ai schema privileges granted in `svc_keycloak/001`. It cannot change its schema.
 - **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service.
-- **Its pool is 1/1/5** (initial, minimum, maximum; `KC_DB_POOL_*`), so it holds at most 5 of the database's 30 sessions.
+- **Its pool is 5/5/5, pinned** (initial, minimum, maximum; `KC_DB_POOL_*`): it always holds 5 of the database's 30 sessions, so nothing else can take them (ADR 0010). S2 measured it at 1/1/5, where it held 3–5.
 
 **Memory is bounded by configuration, not by the container limit.**
 - `JAVA_OPTS_KC_HEAP=-Xms256m -Xmx512m` and `MALLOC_ARENA_MAX=2`.

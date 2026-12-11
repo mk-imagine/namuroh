@@ -1,56 +1,78 @@
 # ADR 0010: The connection budget
 
-**Status:** Proposed (2026-12-10), awaiting review
-**Spikes:** S1, S2 and S5. S5's session checks are in `spikes/s5/README.md`.
+**Status:** Proposed (2026-12-11), awaiting review
+**Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
 
 ## Context
 
 An Always Free database allows 30 sessions at once (plan, "Facts checked on 2026-12-07"; its `sessions` parameter is 30). Every service, Keycloak, the migration runner, the nightly backup, admin tools and Oracle's own jobs share them. The gateway keeps its state in Redis (ADR 0006), so it takes none.
 
 Measured so far:
-- **S1:** each service held 1 session through 200 sequential round trips, with its pool capped at 2 (ADR 0002).
+- **S1:** each service held 1 session through 200 sequential round trips (ADR 0002).
 - **S2:** Keycloak held 3–5 sessions with its pool at 1/1/5, never above 5, even with 100 sign-ins at once (ADR 0004).
-- **S5:** the nightly backup takes 3 sessions for about 85 s (ADR 0009). S5 also checked what the limit counts, what happens at it, and whether the database can cap one user.
+- **S5:**
+  - the nightly backup takes 3 sessions for about 85 s (ADR 0009);
+  - the limit counts every session, and a full database fails quietly;
+  - a profile can cap each user's sessions.
+- **The DRCP spike:** Oracle's server-side pool, which this ADR rejects (below).
+
+Decided: the goal is sessions allocated on demand, not a way around the 30. Sessions fall into four kinds:
+- **time and function critical:** Keycloak;
+- **function critical only:** the backup, which can wait;
+- **time critical only:** services;
+- **spares.**
 
 ## Decision
 
-**The budget.** Each row gets a share of the 30, and every user that can be capped gets a cap matching its share:
+**The 30 sessions:**
 
-| Who | Sessions | Database user, and its cap |
+| Kind | Who | Sessions | How |
+|---|---|---|---|
+| Time and function critical | Keycloak | **5, pinned** | Its pool holds all 5 at all times (`KC_DB_POOL_INITIAL_SIZE`, `KC_DB_POOL_MIN_SIZE` and `KC_DB_POOL_MAX_SIZE` all 5), so nothing else can take them. Its users' profiles cap them at 5 |
+| Emergency access | ADMIN | **1, kept free** | By the budget: the services' caps leave it free |
+| Oracle's own jobs | SYS | **2, kept free** | By the budget. S5 saw one at a time |
+| Time critical only | Services | **22, shared on demand** | Each service's pool opens connections when a request needs one and closes them after 60 s idle. Its runtime user's profile caps it at its pool's maximum. **The services' caps add up to 22 or less.** Default cap: 2 |
+| Function critical only | The backup, migrations, the keep-alive, restores | **Borrowed** | From the part of the 22 that services aren't using; they wait when there isn't enough |
+| Spares | | | Whatever part of the 22 is unused at the moment |
+
+- **On demand, not reserved.** A quiet service holds no sessions, so its share is free for the backup and migrations. A busy service waits in its own pool once it reaches its cap, without taking another service's share.
+- **Why the caps add up to 22 or less.** A profile caps one user; nothing caps a group of users. If the services' caps added up to more, a surge could take ADMIN's and Oracle's seats. Keycloak would still be safe, since it holds its 5.
+- **Caps are enforced by the database, not only by each pool.** Each user is created with a profile whose `SESSIONS_PER_USER` is its cap, in the admin folder's migration that creates it (ADR 0003). A pool set higher than its cap gets `ORA-02391` on its extra sessions, instead of taking others' sessions. Profiles: one per service cap in use (for example `svc_app_2`), `svc_owner` (1), `svc_keycloak` (5) and `one_session` (1, for `keepalive` and `db_backup`'s own sign-ins).
+
+**Operations borrow and wait:**
+- **The backup** runs at the quietest hour. It starts only when at least 6 sessions are free: its 3, plus the 3 kept free for ADMIN and Oracle. Otherwise it tries again 15 minutes later. If no backup has succeeded for about 6 hours past its time, the outside freshness check alerts (ADR 0009). A surge of half an hour only delays it.
+- Its 3 sessions (the scheduler's, and Data Pump's master and worker) can't be capped by a profile, which is why the job checks first rather than relying on a cap.
+- **Migrations** (1 session, at deploy) and **the keep-alive** (1, a second a day) retry when refused.
+- **Restores** (ADMIN, with Data Pump's 2) run when the database is quiet.
+
+**A refused connection means "wait and retry".** At 30 the database drops a new connection without an Oracle error (`DPY-4011`). Every pool retries with backoff for a few seconds, and a service then answers 503.
+
+**Pools:**
+
+| Component | Pool | Settings |
 |---|---|---|
-| Oracle's own jobs | 2 | Reserved. They run as SYS, which is Oracle's to manage. S5 saw one at a time |
-| The nightly backup, or an in-place restore | 3 | Reserved: the scheduler's session and Data Pump's master and worker. A profile doesn't count Data Pump's sessions. `db_backup` itself: 1, for its own sign-ins |
-| The migration runner | 1 | One run at a time (ADR 0003), one connection at a time: ADMIN for the admin folder, then each owner. Each owner (`svc_x`): 1 |
-| ADMIN (console tools, the runner's admin folder, restores) and the keep-alive | 2 | `keepalive`: 1. ADMIN can't be capped, so this row is by agreement |
-| Keycloak | 5 | `svc_keycloak_app` and `svc_keycloak`: 5 each. Keycloak's upgrade runs as the owner while the runtime Keycloak is stopped, so they never hold 5 each at once |
-| Services | 16 | Each runtime user (`svc_x_app`): 2. At 2 each, that is room for 8 services |
-| Spare | 1 | |
-| **Total** | **30** | |
+| Go (go-ora through `database/sql`) | 0 to its cap, idle connections closed after 60 s | `SetMaxOpenConns(cap)`, `SetMaxIdleConns(cap)`, `SetConnMaxIdleTime(60 * time.Second)` |
+| Python (python-oracledb) | 0 to its cap, idle connections closed after 60 s | `create_pool(min=0, max=cap, increment=1, timeout=60)`, waiting for a free connection when all are busy |
+| TypeScript (node-oracledb) | 0 to its cap, idle connections closed after 60 s | `poolMin: 0`, `poolMax: cap`, `poolTimeout: 60` |
+| Rust (the `oracledb` crate) | 0 to its cap | `set_min_connections(0)`, `set_max_connections(cap)`; its idle timeout is untested |
+| Keycloak | 5, pinned | 5/5/5 (`KC_DB_POOL_*`) |
 
-**Caps are enforced by the database, not only by each pool.**
-- Each user is created with a profile whose `SESSIONS_PER_USER` is its cap, in the admin folder's migration that creates it (ADR 0003). The profiles are created there first: for example `svc_app` (2), `svc_owner` (1), `svc_keycloak` (5) and `one_session` (1, for `db_backup` and `keepalive`).
-- A service whose pool is set too high gets `ORA-02391` on its extra sessions, instead of taking sessions that Keycloak or the backup needs.
-- Without caps, one misconfigured pool can fill the database. A full database drops new connections without an Oracle error, and a backup due then starts about 10 minutes late, unrecorded (Evidence).
-- Two rows can't be enforced: Oracle's own jobs and the backup's Data Pump sessions. They are reserved instead, which is why every cap that can be set is set.
+- At about 1 ms per query inside the region (ADR 0001), one connection serves hundreds of queries a second, so a cap of 2 fits most services.
+- The first request after a quiet minute pays for a new connection, about 60 ms inside the region (ADR 0001).
 
-**Pools match the caps.**
+**Deploys stop a service before starting its new version** (Docker Compose's default), one service at a time.
 
-| Component | Pool | Setting |
-|---|---|---|
-| Go (go-ora through `database/sql`) | at most 2, 1 kept idle | `SetMaxOpenConns(2)`, `SetMaxIdleConns(1)` |
-| Python (python-oracledb) | 1 to 2 | `create_pool(min=1, max=2, increment=1)`, waiting for a free connection when both are busy |
-| TypeScript (node-oracledb) | 1 to 2 | `poolMin: 1`, `poolMax: 2` |
-| Rust (the `oracledb` crate) | 1 to 2 | Its pool type is untested (ADR 0002) |
-| Keycloak | 1/1/5 | `KC_DB_POOL_*` (ADR 0004) |
+**DRCP isn't used.** Oracle's server-side pool is on in Always Free, but the DRCP spike rejected it:
+- **Its benefit reaches only some languages.** Rust's and Go's idle pools hand their sessions back. Python's and Node's keep them, even with implicit pooling.
+- **It rests on undocumented behavior.** Pooled sessions aren't counted against the 30, but they share an undocumented ceiling of about 59 with dedicated sessions.
+- **That ceiling fails badly.** At it, the database refused every dedicated sign-in for about 2 minutes and closed a session that was already open.
+- **ADMIN can't configure it,** and its listed maximum (40) wasn't enforced.
 
-- At about 1 ms per query inside the region (ADR 0001), one connection serves hundreds of queries a second, so 2 is enough for this platform's traffic. A request that finds both busy waits; it doesn't open a third.
-- One idle connection per service avoids the 60 ms of a new connection on the first request after a quiet period.
-
-**Deploys stop a service before starting its new version** (Docker Compose's default), one service at a time. With a cap of 2, a new version started beside the old one would be refused once the old one holds both. Each deploy costs a few seconds of downtime per service.
+It could be revisited for Rust services alone.
 
 ## Evidence
 
-S5, on namuroh-dev (Always Free, 26ai), 2026-12-10, from the Mac:
+**S5,** on namuroh-dev (Always Free, 26ai), 2026-12-10, from the Mac:
 
 | Check | Result |
 |---|---|
@@ -61,19 +83,31 @@ S5, on namuroh-dev (Always Free, 26ai), 2026-12-10, from the Mac:
 | A per-user cap (`SESSIONS_PER_USER 2` in a profile; `resource_limit` is `TRUE`) | 2 sessions, then `ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit` |
 | `db_backup` capped at 2, then 1 | The export job succeeded both times, with Data Pump's 2 sessions under `db_backup`: profiles count sign-ins, not Data Pump's sessions |
 
+
+**The DRCP spike,** on namuroh-dev from the Mac, 2026-12-11 (details in its README):
+
+| Check | Result |
+|---|---|
+| Pooled sessions and the 30 | 60 pooled requests ran at once beside dedicated sessions; 25 busy pooled sessions sat beside a full 30 dedicated, with every session working |
+| The shared ceiling | With 40 pooled sessions cached, the 20th dedicated sign-in was refused and an open session was closed. With 60 cached, every dedicated sign-in was refused for about 2 minutes |
+| A profile's cap on pooled sessions | Refused at once past the cap (`ORA-02391`), not queued |
+| Drivers' idle pools | Rust and Go hold no sessions; python-oracledb and node-oracledb hold theirs, even with `POOL_BOUNDARY` |
+| Cost from the Mac | A query on a held connection 8 ms; over DRCP 8–16 ms; a new dedicated connection 138 ms; a new DRCP connection 94 ms |
+
 ## Consequences
 
-- **8 services at most, at 2 sessions each.** A ninth needs a smaller pool for some services, or a second database. The second Always Free slot is the restore-drill database (ADR 0009), so a second production database would take it.
-- **Adding a service means adding its users with their profiles** in the admin folder. The budget table is the place to check that the total stays at 30.
-- **A full database is quiet.** New connections are dropped without an Oracle error, and a backup due then starts late, unrecorded. The outside check that the newest backup is recent (ADR 0009) catches a backup that never runs, not one that is 10 minutes late.
-- **Deploys aren't zero-downtime.** A few seconds per service per deploy.
-- **ADMIN is the one user with no cap.** Its row holds by agreement only: one console tool or one restore at a time, and no restore while the nightly job runs.
+- **Room for 11 services at a cap of 2,** or fewer with bigger caps. A quiet service costs no sessions.
+- **Keycloak always holds 5 sessions,** even when nobody is signing in. That is the price of its guarantee.
+- **ADMIN's and Oracle's seats hold by the budget, not by the database.** Someone has to keep the services' caps at 22 or less. Overcommitting them would make sharing between services more dynamic, at the cost of those two seats.
+- **A full database is quiet.** New connections are dropped without an Oracle error, and a job due then starts late, unrecorded. Pools retry, the backup checks for room first, and the outside freshness check (ADR 0009) catches a backup that never runs.
+- **Deploys aren't zero-downtime:** a few seconds per service per deploy.
 
 ## Open for Phase 1
 
-- **The Rust driver's pool** (ADR 0002) and node-oracledb's, with their caps.
-- **Zero-downtime deploys,** if wanted: the new version would need room beside the old, such as a cap of twice the pool during the deploy, or a pool of 1 with a cap of 2.
+- **The backup's check for room:** `db_backup` needs to read the session count (a grant on `v$session`), and the job needs its retry loop.
+- **A CI check that the services' caps add up to 22 or less,** read from the admin folder's profiles.
+- **The Rust crate's idle timeout,** and each language's pool tested against its profile cap.
+- **The retry on a refused connection** in each language: which error each driver raises, and for how long to retry.
 - **Database Actions and other console tools:** whether they take sessions from the 30. Untested.
 - **An alert before the database fills,** for example the keep-alive reporting the session count.
-- **A ninth service:** smaller pools for quiet services, or a second database.
-- **A backup that starts with only 1 or 2 sessions free:** whether Data Pump fails or waits. S5's check stopped before the delayed job retried with 2 free.
+- **Overlapping deploys:** an idle old version holds nothing, so old and new might share the cap with retries. Untested.

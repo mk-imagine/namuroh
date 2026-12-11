@@ -132,7 +132,7 @@ The times are mostly Data Pump's fixed cost of starting a job.
 - **A copy outside `namuroh` is now possible, since dumps can be encrypted, but restoring from it is not.** It could only be restored into a new database in `namuroh`, since production data never leaves that tenancy.
 - **Storage is small:** about 210 MB for 30 nights at today's size, against a free 10 GB of Standard storage.
 - **Up to a day of data can be lost:** whatever was written after the last nightly backup. Backing up more often costs little at today's size: each export takes about 70 s and 7 MB.
-- **The nightly job takes 3 of the database's 30 sessions** for about 85 s: the scheduler's, and Data Pump's master and worker. A profile can't cap them, so the connection budget reserves them (ADR 0010).
+- **The nightly job takes 3 of the database's 30 sessions** for about 85 s: the scheduler's, and Data Pump's master and worker. A profile can't cap them. They come out of the services' shared sessions, so the job starts only when enough are free and tries again 15 minutes later otherwise (ADR 0010).
 
 ## Open for Phase 1
 
