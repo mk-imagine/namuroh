@@ -2,17 +2,39 @@
 
 See `docs/PHASE_0_SPIKES.md`, S5. Not carried into Phase 1.
 
-**Status (2026-12-10):** the local half passes; the cloud half is not done.
-- Data Pump, run from SQL alone, backs up a service schema and Keycloak's, users and grants included. The restore into an empty database is identical, and the test user signs in through the restored Keycloak with the same user ID and the same signing keys.
+**Status (2026-12-10):** passes locally and on Always Free, except one step: the restore of a cloud backup with a sign-in through it.
+- Data Pump, run from SQL alone, backs up a service schema and Keycloak's, users and grants included. Locally, the restore into an empty database is identical, and the test user signs in through the restored Keycloak with the same user ID and the same signing keys.
 - An export taken while a service writes holds exactly the rows committed at one moment.
-- A scheduled job in the database takes the backup as a backup-only user, so no admin password sits in the job.
-- One service can be restored in place while Keycloak keeps running on the same database.
-- **Encryption and compression can't be tested locally:** Oracle Free has neither (`ORA-00439: feature not enabled`). Both need the Always Free database (step 4), as does the copy to Object Storage (step 1).
+- **On Always Free, the whole nightly job runs inside the database** as a backup-only user, in 71 s:
+  - it exports encrypted and compressed;
+  - it uploads to Object Storage through the database's resource principal, so no secret is stored anywhere;
+  - it deletes its local copy.
 
-## Run (local only)
+  The database can't delete what it uploaded.
+- **Step 4: Always Free encrypts and compresses Data Pump files.** Compression takes 34.6 MB to 7.0 MB. The encrypted file shows nothing in plain text, and it restores only with its password.
+- One service can be restored in place while Keycloak keeps running on the same database.
+- **Open: a cloud backup can't be restored into Oracle Free.** Always Free's time zone file is version 47, and the newest Oracle Free image (23.26.4) has 46, so Data Pump refuses the import (`ORA-39405`). The restore has to go into a second Always Free database, which needs another console sign-in.
+
+## Run
+
+Locally:
 
 ```sh
 ./run.sh   # everything, in Docker, from empty databases; results in out/results.txt (about 7 minutes)
+```
+
+The cloud half runs on namurim, whose address is on namuroh-dev's access list, and which holds S1's and S2's `.env.cloud`. As the `agent` user, in `spikes/s5`:
+
+```sh
+./cloud-env.sh            # once: writes .env and .env.cloud from S1's and S2's, printing key names only
+./run-cloud.sh            # exports, the backup user's job, encryption, restores into Oracle Free (about 13 minutes)
+./run-cloud-storage.sh    # the nightly job with Object Storage (about 4 minutes)
+```
+
+Object Storage also needs, in `qweezy`: the bucket `namuroh-dev-backups` (compartment `namuroh-dev`); the dynamic group `namuroh-dev-db`, whose rule matches namuroh-dev's OCID; and the policy `namuroh-dev-db-backups`, in `namuroh-dev`:
+
+```
+Allow dynamic-group 'Default'/'namuroh-dev-db' to {OBJECT_INSPECT, OBJECT_READ, OBJECT_CREATE} in compartment namuroh-dev where target.bucket.name = 'namuroh-dev-backups'
 ```
 
 `.env` holds every password, generated and never committed. `run.sh` needs these keys: `ADMIN_PASSWORD`, `SVC_GO_PASSWORD`, `SVC_RUST_PASSWORD`, `SVC_GO_APP_PASSWORD`, `SVC_RUST_APP_PASSWORD`, `KEEPALIVE_PASSWORD`, `SVC_KEYCLOAK_PASSWORD`, `SVC_KEYCLOAK_APP_PASSWORD`, `DB_BACKUP_PASSWORD`, `KC_ADMIN_PASSWORD`, `S3_TEST_PASSWORD`, `S3_STANDIN_PASSWORD`, `S3_GATEWAY_SECRET`, `S3_CHECK_SECRET`, `S3_BROKER_SECRET` and `DUMP_PASSWORD`.
@@ -32,8 +54,21 @@ See `docs/PHASE_0_SPIKES.md`, S5. Not carried into Phase 1.
   - `schedule`: the export as a scheduled job owned by `db_backup`, three ways.
   - `damage`: deletes half of `svc_go`'s rows in the target, as a bad migration would.
 - `run.sh`: every check, in order.
+- The cloud half:
+  - `compose.cloud.yaml` makes namuroh-dev the source (over TLS without a wallet), with ADMIN in place of SYSTEM, and S2's client and test user for the sign-in check.
+  - `cloud-env.sh` writes its env files.
+  - `migrations/_admin_cloud/`: `008` grants `DBMS_CLOUD` to `db_backup`; `009` enables the resource principal for ADMIN and `db_backup`. On the cloud, `006` grants `DATAPUMP_CLOUD_EXP` in place of `DATAPUMP_EXP_FULL_DATABASE`.
+  - More `tool/s5.py` commands:
+    - `probe`: what the database offers;
+    - `set-dump-password`: stores the dump password in `db_backup.backup_secret`;
+    - `backup-job`: the nightly job, run once;
+    - `objects`, `delete-object` and `download`: the bucket;
+    - `cleanup`: empties `DATA_PUMP_DIR`.
 
-## Results (2026-12-10, Mac arm64, Docker)
+    `import` and `compare` take `--remap-tablespace DATA:USERS`.
+  - `run-cloud.sh` and `run-cloud-storage.sh` run the checks.
+
+## Results, local (2026-12-10, Mac arm64, Docker)
 
 From `out/results.txt`, one run from empty databases. The source holds `svc_go` (10,000 rows to start) and Keycloak's schema with S3's realm, 104 tables in all. Each restore goes into a new, empty database.
 
@@ -60,6 +95,23 @@ From `out/results.txt`, one run from empty databases. The source holds `svc_go` 
 
 The times are almost all Data Pump's fixed cost of starting a job; the data itself is small. The Always Free database will give its own numbers.
 
+## Results, cloud (2026-12-10, namuroh-dev from namurim)
+
+From `out/results-cloud.txt` and `out/results-cloud-storage.txt` on namurim. namuroh-dev holds S1's `svc_go` and S2's Keycloak schema: 104 tables, 36,754 rows, 68 MB of segments, almost all Keycloak's (S2's sessions).
+
+| Check | Result |
+|---|---|
+| Exports as ADMIN | Plain 34.6 MB; with a password 34.7 MB; compressed 7.0 MB; both 7.0 MB. Each about 73 s (Data Pump's log: 69 s); the first plain export of the session took 123 s |
+| Plain export's log | `ORA-39173: Encrypted data has been stored unencrypted in dump file set`: the database's storage is encrypted, and the dump isn't |
+| Plain text in each file | Plain: `alice` 2 times, `USER_ENTITY` 36, `CREATE TABLE` 6. Encrypted and compressed: none of them |
+| Scheduled job as `db_backup` with `DATAPUMP_CLOUD_EXP` | An anonymous block and an invoker-rights procedure succeed in 72 s, the same size as ADMIN's export. A definer-rights procedure fails: `ORA-31631` |
+| Import of the encrypted file | Without the password: `ORA-39174: Encryption password must be supplied`. With a wrong one: `ORA-39176: Encryption password is incorrect` |
+| Import into Oracle Free with the password | Refused: `ORA-39405: Oracle Data Pump does not support importing from a source database with TSTZ version 47 into a target database with TSTZ version 46`. The same for the backup user's file |
+| The nightly job (export encrypted and compressed, upload, delete the local copy), as `db_backup`, scheduled | `SUCCEEDED` in 71 s. 7.0 MB object plus its 9.8 KB log in the bucket; nothing left in `DATA_PUMP_DIR` |
+| The database deletes the object | Refused: `ORA-20404: Object not found` (OCI answers 404 to a refusal); the object is still there |
+| Download from the bucket | 0.4 s; its MD5 matches the bucket's checksum |
+| Copy out over SQL, to namurim | 34.6 MB in 4.3 s, about 8 MB/s |
+
 ## Findings
 
 1. **Nothing needs the database's file system.** Data Pump runs from `DBMS_DATAPUMP`, and files go in and out of `DATA_PUMP_DIR` through SQL. That is all Autonomous Database allows, so the same calls should work there; only the copy to Object Storage changes (`DBMS_CLOUD`).
@@ -71,22 +123,40 @@ The times are almost all Data Pump's fixed cost of starting a job; the data itse
    - `DBMS_FLASHBACK` isn't granted to `PUBLIC`, and `SYSTEM` can't grant it (`ORA-01031`), so the job asks for `FLASHBACK_TIME => SYSTIMESTAMP` instead, which needs no grant.
    - Oracle turns roles off inside definer-rights procedures, so the job must be an anonymous block or an `AUTHID CURRENT_USER` procedure.
 7. **One service can be restored without touching the others.** Importing only its schema with `TABLE_EXISTS_ACTION=REPLACE` puts its tables back, keeps its runtime user's grants (the user isn't dropped), and leaves Keycloak running. A drill script must treat `ORA-31684` (the user already exists) as expected and any other error as a failure: Data Pump reports the job as "completed with 1 error(s)" either way.
-8. **Oracle Free has no Data Pump encryption or compression.** Both are paid options on other editions; Autonomous Database includes them, so step 4 has to be checked there.
+8. **Oracle Free has no Data Pump encryption or compression.** Both are paid options on other editions. Autonomous Database includes them, and Always Free allows both (finding 9).
+9. **Always Free encrypts and compresses its dumps.** Compression cuts the file to a fifth, and encryption adds no measurable time. With a password, the file shows nothing in plain text and won't import without it.
+10. **On Autonomous Database, "backup-only" means a separate account, not a narrow one.** ADMIN can't grant `DATAPUMP_EXP_FULL_DATABASE`, only `DATAPUMP_CLOUD_EXP`, which carries `SELECT ANY TABLE`, `FLASHBACK ANY TABLE` and `EXECUTE ANY PROCEDURE`, among others. The account also needs `EXECUTE` on `DBMS_CLOUD`. Its password still never sits in a job or on a VM.
+11. **The resource principal needs no stored secret,** and the policy can keep the database from destroying its backups. A dynamic group matches the one database's OCID, and the policy grants only inspect, read and create, in one bucket. So deleting old backups is for the bucket's lifecycle rules, not for the job.
+12. **A restore target's time zone file must be at least as new as the source's.** Autonomous Database updates its own (version 47 now); the newest Oracle Free image (23.26.4) ships 46, and Data Pump refuses the import. So no local Oracle Free can restore Always Free's backups today, and restore drills go into an Autonomous Database: the plan's second Always Free slot.
+13. **The job needs the dump password inside the database.** It's in a table that `db_backup` owns, which ADMIN can read too, and anyone who can read it can read the data directly. The password protects the files outside the database; it must also be kept outside (KeePassXC), since a lost database takes the table with it.
+14. **The times are fixed costs:** about 70 s per export of 68 MB of schemas, of which the data is a small part.
 
 ## For the ADR (backups and restore drills)
 
-Proposed, for review; the cloud half may change it:
-- **One nightly Data Pump export of every schema,** each service's and Keycloak's with their runtime users, in one job, at one moment (`FLASHBACK_TIME`). One file restores everything or any one schema (finding 7), so there is no need for a file per service.
-- **Run it as a scheduled job in the database (`DBMS_SCHEDULER`), owned by a backup-only user,** rather than cron on the VM. No admin password sits in a job or on a VM, the data never passes through a VM, and the database itself uploads the file to Object Storage. The cost: a failed job is silent, so something outside the database has to check that the newest backup is recent.
-- **Treat every dump as secret** (finding 2). Unencrypted copies stay inside `namuroh`. A copy outside it, if step 4 shows encryption works, is encrypted with a key kept out of `qweezy` and off namurim.
-- **Restore drills use this spike's checks:** every table's rows, users and grants compared with the source, the runtime user writing a row, and the test user signing in through the restored Keycloak with the same ID. Restores go into an empty database (production: its second Always Free slot, created for the drill and deleted afterward, or a local database), and one-service restores use `TABLE_EXISTS_ACTION=REPLACE`.
+Proposed, for review:
+- **One nightly scheduled job in the database (`DBMS_SCHEDULER`), owned by a backup user,** rather than cron on the VM. It runs as an anonymous block, and:
+  - exports every schema (each service's and Keycloak's, with their runtime users) in one job, at one moment (`FLASHBACK_TIME`), encrypted and compressed;
+  - uploads the file to Object Storage through the database's resource principal;
+  - deletes its local copy.
+
+  One file restores everything or any one schema (finding 7). No admin password sits in a job or on a VM, no secret is stored for Object Storage, and the data never passes through a VM.
+- **Encrypt every dump, not only copies outside `namuroh`.** A dump holds every password verifier and Keycloak's keys (finding 2), and encrypting costs nothing measurable (finding 9). The password is kept in the backup user's table, for the job, and in KeePassXC, for restores.
+- **The policy lets the database create and read its backups, never delete them.** The bucket's lifecycle rules delete old ones.
+- **Something outside the database checks that the newest backup is recent,** since a failed job is silent.
+- **Restore drills go into an Autonomous Database** (production: its second Always Free slot, created for the drill and deleted afterward), not a local Oracle Free, which can't import a newer time zone file (finding 12). They use this spike's checks:
+  - every table's rows, users and grants compared with the source;
+  - the runtime user writing a row;
+  - the test user signing in through the restored Keycloak with the same ID.
+
+  One-service restores use `TABLE_EXISTS_ACTION=REPLACE`.
 
 ## Not yet done
 
-The cloud half, which needs the Always Free database, a storage bucket and a credential for it (OCI console sign-ins):
-1. Data Pump on the Always Free database, run as a backup-only user from a scheduled job. Its grants may differ from Oracle Free's.
-2. The copy to Object Storage with `DBMS_CLOUD.PUT_OBJECT`, and the restore from it. Ideally through a resource principal, so no stored secret is needed.
-3. Step 4: whether Data Pump can encrypt and compress its files there.
-4. Times and sizes there, and a restore into the second Always Free database or the local container.
-5. How many backups to keep. Files in `DATA_PUMP_DIR` count against the database's 20 GB, so the job deletes its copy after uploading.
-6. The outside check that the newest backup is recent.
+1. **Restore a cloud backup into a second Always Free database** in `qweezy`, compare it with namuroh-dev, and sign in as S2's alice through Keycloak on it. This needs the console:
+   - create the database, allowing namurim's address;
+   - give it read access to the one object (a pre-authenticated request, or a second rule in the dynamic group);
+   - delete the database afterward.
+
+   This is the last part of the pass criterion for cloud backups; the local run covers it for Oracle Free's own backups.
+2. A lifecycle rule for retention, and a check that the database can't overwrite an object either (`OBJECT_OVERWRITE` isn't granted).
+3. The outside check that the newest backup is recent.
