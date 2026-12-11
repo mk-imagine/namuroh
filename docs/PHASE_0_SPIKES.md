@@ -257,6 +257,8 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 The cloud database allows 30 concurrent sessions. Keycloak takes at most 5 (S2, ADR 0004). Reserve a few for admin tools, migrations and backups, then divide the rest among services (for example, at most 2 connections per service).
 
+**Result (ADR 0010):** 2 sessions per service, capped by its pool and by a database profile, which leaves room for 8 services. Oracle's own jobs and the nightly backup (S5) get 5 reserved sessions, since profiles can't cap them.
+
 **Output:** ADR on per-service connection pool limits.
 
 ---

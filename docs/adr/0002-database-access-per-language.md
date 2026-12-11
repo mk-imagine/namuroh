@@ -26,7 +26,7 @@ Services in several languages each own one schema on the same database. Each nee
 
 **Shared conventions:**
 - Every component takes one `DB_DSN`, a full connect descriptor: plain TCP to the local container, TLS to the cloud.
-- Pools are capped at 2 connections per service. The connection budget ADR sets the final number.
+- Pools are capped at 2 connections per service, and each runtime user's sign-ins at 2 by a database profile (ADR 0010).
 
 ## Evidence
 
