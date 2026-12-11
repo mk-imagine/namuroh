@@ -2,8 +2,9 @@
 
 See `docs/PHASE_0_SPIKES.md`, S5. Not carried into Phase 1.
 
-**Status (2026-12-10):** passes locally and on Always Free, except one step: the restore of a cloud backup with a sign-in through it.
-- Data Pump, run from SQL alone, backs up a service schema and Keycloak's, users and grants included. Locally, the restore into an empty database is identical, and the test user signs in through the restored Keycloak with the same user ID and the same signing keys.
+**Status (2026-12-10):** passes, locally and on Always Free.
+- Data Pump, run from SQL alone, backs up a service schema and Keycloak's, users and grants included.
+- **A restore drill passes on Always Free, in 94 s.** A second Always Free database fetched the nightly backup from Object Storage through a read-only resource principal and imported it with its password. It is identical to the source, and the test user signs in through Keycloak running on it with the same `namuroh_uid`. The same holds locally on Oracle Free, which also checked that the signing keys survive.
 - An export taken while a service writes holds exactly the rows committed at one moment.
 - **On Always Free, the whole nightly job runs inside the database** as a backup-only user, in 71 s:
   - it exports encrypted and compressed;
@@ -13,7 +14,7 @@ See `docs/PHASE_0_SPIKES.md`, S5. Not carried into Phase 1.
   The database can't delete what it uploaded.
 - **Step 4: Always Free encrypts and compresses Data Pump files.** Compression takes 34.6 MB to 7.0 MB. The encrypted file shows nothing in plain text, and it restores only with its password.
 - One service can be restored in place while Keycloak keeps running on the same database.
-- **Open: a cloud backup can't be restored into Oracle Free.** Always Free's time zone file is version 47, and the newest Oracle Free image (23.26.4) has 46, so Data Pump refuses the import (`ORA-39405`). The restore has to go into a second Always Free database, which needs another console sign-in.
+- **A cloud backup can't be restored into Oracle Free:** Always Free's time zone file is version 47, the newest Oracle Free image (23.26.4) has 46, and Data Pump refuses the import (`ORA-39405`). Restore drills go into an Autonomous Database.
 
 ## Run
 
@@ -29,12 +30,21 @@ The cloud half runs on namurim, whose address is on namuroh-dev's access list, a
 ./cloud-env.sh            # once: writes .env and .env.cloud from S1's and S2's, printing key names only
 ./run-cloud.sh            # exports, the backup user's job, encryption, restores into Oracle Free (about 13 minutes)
 ./run-cloud-storage.sh    # the nightly job with Object Storage (about 4 minutes)
+./run-drill.sh <object>   # the restore drill into a second Always Free database (about 2 minutes)
 ```
+
+The drill needs that database first. It was created in the console as `namuroh-drill` (Always Free, Transaction Processing, 26ai, compartment `namuroh-dev`), allowing only namurim's and the Mac's addresses, without mTLS. Its ADMIN password went to namurim over ssh stdin, into `.env.drill` with `DRILL_DSN` (namuroh-dev's connect string with the database name swapped). After the drill, the database was terminated and `.env.drill` deleted.
 
 Object Storage also needs, in `qweezy`: the bucket `namuroh-dev-backups` (compartment `namuroh-dev`); the dynamic group `namuroh-dev-db`, whose rule matches namuroh-dev's OCID; and the policy `namuroh-dev-db-backups`, in `namuroh-dev`:
 
 ```
 Allow dynamic-group 'Default'/'namuroh-dev-db' to {OBJECT_INSPECT, OBJECT_READ, OBJECT_CREATE} in compartment namuroh-dev where target.bucket.name = 'namuroh-dev-backups'
+```
+
+The drill database reads through its own dynamic group, `namuroh-dev-drill` (its OCID), and the policy `namuroh-dev-drill-restore`:
+
+```
+Allow dynamic-group 'Default'/'namuroh-dev-drill' to {OBJECT_INSPECT, OBJECT_READ} in compartment namuroh-dev where target.bucket.name = 'namuroh-dev-backups'
 ```
 
 `.env` holds every password, generated and never committed. `run.sh` needs these keys: `ADMIN_PASSWORD`, `SVC_GO_PASSWORD`, `SVC_RUST_PASSWORD`, `SVC_GO_APP_PASSWORD`, `SVC_RUST_APP_PASSWORD`, `KEEPALIVE_PASSWORD`, `SVC_KEYCLOAK_PASSWORD`, `SVC_KEYCLOAK_APP_PASSWORD`, `DB_BACKUP_PASSWORD`, `KC_ADMIN_PASSWORD`, `S3_TEST_PASSWORD`, `S3_STANDIN_PASSWORD`, `S3_GATEWAY_SECRET`, `S3_CHECK_SECRET`, `S3_BROKER_SECRET` and `DUMP_PASSWORD`.
@@ -66,7 +76,8 @@ Allow dynamic-group 'Default'/'namuroh-dev-db' to {OBJECT_INSPECT, OBJECT_READ, 
     - `cleanup`: empties `DATA_PUMP_DIR`.
 
     `import` and `compare` take `--remap-tablespace DATA:USERS`.
-  - `run-cloud.sh` and `run-cloud-storage.sh` run the checks.
+  - `compose.drill.yaml` makes the drill database the target, and runs the restored Keycloak on it; `target-download` has the target fetch a backup through its own resource principal.
+  - `run-cloud.sh`, `run-cloud-storage.sh` and `run-drill.sh` run the checks.
 
 ## Results, local (2026-12-10, Mac arm64, Docker)
 
@@ -112,6 +123,17 @@ From `out/results-cloud.txt` and `out/results-cloud-storage.txt` on namurim. nam
 | Download from the bucket | 0.4 s; its MD5 matches the bucket's checksum |
 | Copy out over SQL, to namurim | 34.6 MB in 4.3 s, about 8 MB/s |
 
+**The restore drill** (`out/results-drill.txt`), into `namuroh-drill`, a second Always Free database created for it, from the nightly backup in the bucket:
+
+| Step | Result |
+|---|---|
+| The drill database fetches the object through its own resource principal (read-only policy) | 7.0 MB in 1 s, on the first try, minutes after the dynamic group was created |
+| Import with the dump password (no tablespace remap: both are `DATA`) | `COMPLETED` in 69 s (log: 56 s) |
+| Compare with namuroh-dev | Every table's rows identical (104 tables, 36,754 rows); users, system grants, schema grants, quotas and objects identical |
+| The runtime user | Signs in with its old password and inserts a row (next ID: the highest plus one) |
+| Keycloak on the drill database, as its runtime user, validate only, no realm import, from namurim | Ready in 11 s; alice signs in through it with the same `namuroh_uid` |
+| The whole drill, from the download to the sign-in | 94 s |
+
 ## Findings
 
 1. **Nothing needs the database's file system.** Data Pump runs from `DBMS_DATAPUMP`, and files go in and out of `DATA_PUMP_DIR` through SQL. That is all Autonomous Database allows, so the same calls should work there; only the copy to Object Storage changes (`DBMS_CLOUD`).
@@ -130,6 +152,7 @@ From `out/results-cloud.txt` and `out/results-cloud-storage.txt` on namurim. nam
 12. **A restore target's time zone file must be at least as new as the source's.** Autonomous Database updates its own (version 47 now); the newest Oracle Free image (23.26.4) ships 46, and Data Pump refuses the import. So no local Oracle Free can restore Always Free's backups today, and restore drills go into an Autonomous Database: the plan's second Always Free slot.
 13. **The job needs the dump password inside the database.** It's in a table that `db_backup` owns, which ADMIN can read too, and anyone who can read it can read the data directly. The password protects the files outside the database; it must also be kept outside (KeePassXC), since a lost database takes the table with it.
 14. **The times are fixed costs:** about 70 s per export of 68 MB of schemas, of which the data is a small part.
+15. **A drill database needs only read access, through its own resource principal.** A dynamic group for its OCID and an inspect-and-read policy on the bucket worked at once, so the drill needs no secret beyond the new database's ADMIN password and the dump password. A new Always Free database was available about 3 minutes after the create, and the whole drill took under 2 minutes after that.
 
 ## For the ADR (backups and restore drills)
 
@@ -143,7 +166,7 @@ Proposed, for review:
 - **Encrypt every dump, not only copies outside `namuroh`.** A dump holds every password verifier and Keycloak's keys (finding 2), and encrypting costs nothing measurable (finding 9). The password is kept in the backup user's table, for the job, and in KeePassXC, for restores.
 - **The policy lets the database create and read its backups, never delete them.** The bucket's lifecycle rules delete old ones.
 - **Something outside the database checks that the newest backup is recent,** since a failed job is silent.
-- **Restore drills go into an Autonomous Database** (production: its second Always Free slot, created for the drill and deleted afterward), not a local Oracle Free, which can't import a newer time zone file (finding 12). They use this spike's checks:
+- **Restore drills go into an Autonomous Database** (production: its second Always Free slot, created for the drill and deleted afterward), not a local Oracle Free, which can't import a newer time zone file (finding 12). The drill database reads the bucket through its own dynamic group, with inspect and read only (finding 15). Drills use this spike's checks:
   - every table's rows, users and grants compared with the source;
   - the runtime user writing a row;
   - the test user signing in through the restored Keycloak with the same ID.
@@ -152,11 +175,6 @@ Proposed, for review:
 
 ## Not yet done
 
-1. **Restore a cloud backup into a second Always Free database** in `qweezy`, compare it with namuroh-dev, and sign in as S2's alice through Keycloak on it. This needs the console:
-   - create the database, allowing namurim's address;
-   - give it read access to the one object (a pre-authenticated request, or a second rule in the dynamic group);
-   - delete the database afterward.
-
-   This is the last part of the pass criterion for cloud backups; the local run covers it for Oracle Free's own backups.
-2. A lifecycle rule for retention, and a check that the database can't overwrite an object either (`OBJECT_OVERWRITE` isn't granted).
-3. The outside check that the newest backup is recent.
+1. A lifecycle rule for retention, and a check that the database can't overwrite an object either (`OBJECT_OVERWRITE` isn't granted).
+2. The outside check that the newest backup is recent.
+3. Left in `qweezy` after the drill: the bucket with one encrypted backup (7.0 MB) and its log, both dynamic groups and both policies. `namuroh-drill` was terminated, so `namuroh-dev-drill` matches nothing now.
