@@ -295,7 +295,7 @@ def cmd_signin(args: argparse.Namespace) -> None:
     with connect("source") as conn:
         cur = conn.cursor()
         # S2's realm keeps namuroh_uid as a user attribute; S3's uses the user ID.
-        cur.execute("""select coalesce((select a.value from svc_keycloak.user_attribute a
+        cur.execute("""select coalesce((select to_char(a.value) from svc_keycloak.user_attribute a
                                         where a.user_id = u.id and a.name = 'namuroh_uid'), u.id)
                        from svc_keycloak.user_entity u join svc_keycloak.realm r on r.id = u.realm_id
                        where r.name = 'namuroh' and u.username = 'alice'""")
