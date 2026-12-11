@@ -1,0 +1,427 @@
+"""S5's tool: back up and restore schemas with Data Pump, from SQL only.
+
+Every step runs over an ordinary database connection, as it must on
+Autonomous Database, which gives no access to its file system:
+  export   DBMS_DATAPUMP, schema mode, into DATA_PUMP_DIR, at one SCN
+  fetch    read a file out of DATA_PUMP_DIR through a BFILE
+  put      write a file into a database's DATA_PUMP_DIR with UTL_FILE
+  import   DBMS_DATAPUMP, from a file in DATA_PUMP_DIR
+  compare  every table's rows, plus users, grants and identity columns
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+import oracledb
+
+oracledb.defaults.fetch_lobs = False
+oracledb.defaults.fetch_decimals = True
+
+SCHEMAS = ["SVC_GO", "SVC_GO_APP", "SVC_KEYCLOAK", "SVC_KEYCLOAK_APP"]
+DATA_SCHEMAS = ["SVC_GO", "SVC_KEYCLOAK"]
+DIR = "DATA_PUMP_DIR"
+CHUNK = 32767
+MARKER = "s5 plaintext marker 7f3a9c"
+
+
+def connect(which: str, user: str = "system", password: str | None = None) -> oracledb.Connection:
+    dsn = os.environ["SOURCE_DSN" if which == "source" else "TARGET_DSN"]
+    return oracledb.connect(user=user, password=password or os.environ["ADMIN_PASSWORD"], dsn=dsn)
+
+
+def schema_list() -> str:
+    return ",".join(f"'{s}'" for s in SCHEMAS)
+
+
+def file_size(cur: oracledb.Cursor, name: str) -> int | None:
+    size = cur.var(int)
+    exists = cur.var(int)
+    cur.execute("""
+        declare ex boolean; len number; bs binary_integer;
+        begin utl_file.fgetattr(:d, :f, ex, len, bs);
+              :exists := case when ex then 1 else 0 end; :len := len; end;""",
+                d=DIR, f=name, exists=exists, len=size)
+    return size.getvalue() if exists.getvalue() else None
+
+
+def read_file(cur: oracledb.Cursor, name: str) -> bytes:
+    """Reads a file from DATA_PUMP_DIR through a BFILE, a chunk per call."""
+    out = bytearray()
+    buf = cur.var(oracledb.DB_TYPE_RAW, CHUNK)
+    got = cur.var(int)
+    while True:
+        cur.execute("""
+            declare b bfile := bfilename(:d, :f); n integer := :want; r raw(32767);
+            begin
+              dbms_lob.fileopen(b, dbms_lob.file_readonly);
+              begin dbms_lob.read(b, n, :off, r); exception when no_data_found then n := 0; end;
+              dbms_lob.fileclose(b);
+              :buf := r; :got := n;
+            end;""", d=DIR, f=name, want=CHUNK, off=len(out) + 1, buf=buf, got=got)
+        n = got.getvalue() or 0
+        if n == 0:
+            return bytes(out)
+        out += buf.getvalue()[:n]
+
+
+def write_file(cur: oracledb.Cursor, name: str, data: bytes) -> None:
+    """Writes a file into DATA_PUMP_DIR with UTL_FILE, a chunk per call."""
+    for i in range(0, max(len(data), 1), CHUNK):
+        cur.execute("""
+            declare f utl_file.file_type;
+            begin f := utl_file.fopen(:d, :f, :mode, 32767);
+                  utl_file.put_raw(f, :buf, true); utl_file.fclose(f); end;""",
+                    d=DIR, f=name, mode="wb" if i == 0 else "ab", buf=data[i:i + CHUNK])
+
+
+def show_log(cur: oracledb.Cursor, name: str) -> None:
+    text = read_file(cur, name).decode(errors="replace")
+    for line in text.splitlines():
+        if "ORA-" in line or "error" in line.lower() or "completed" in line.lower():
+            print(f"  log: {line.strip()[:200]}")
+
+
+def cmd_seed(args: argparse.Namespace) -> None:
+    with connect("source", "svc_go_app", os.environ["SVC_GO_APP_PASSWORD"]) as conn:
+        cur = conn.cursor()
+        rows = [(f"item {i}",) for i in range(args.rows - 1)] + [(MARKER,)]
+        cur.executemany("insert into svc_go.items (note) values (:1)", rows, batcherrors=False)
+        conn.commit()
+        cur.execute("select count(*), max(id) from svc_go.items")
+        print(f"seeded svc_go.items: {cur.fetchone()}")
+
+
+def cmd_export(args: argparse.Namespace) -> None:
+    with connect("source") as conn:
+        cur = conn.cursor()
+        state = cur.var(str)
+        err = cur.var(str, 32767)
+        scn = cur.var(int)
+        job = f"S5_EXP_{int(time.time())}"
+        start = time.monotonic()
+        cur.execute("""
+            declare h number; st varchar2(30); s number;
+            begin
+              s := dbms_flashback.get_system_change_number;
+              h := dbms_datapump.open('EXPORT', 'SCHEMA', job_name => :job);
+              dbms_datapump.add_file(h, :dumpfile, :d, reusefile => 1);
+              dbms_datapump.add_file(h, :logfile, :d, filetype => dbms_datapump.ku$_file_type_log_file, reusefile => 1);
+              dbms_datapump.metadata_filter(h, 'SCHEMA_LIST', :schemas);
+              -- One SCN for every table, so the export is consistent while services run.
+              dbms_datapump.set_parameter(h, 'FLASHBACK_SCN', s);
+              if :password is not null then
+                dbms_datapump.set_parameter(h, 'ENCRYPTION', 'ALL');
+                dbms_datapump.set_parameter(h, 'ENCRYPTION_MODE', 'PASSWORD');
+                dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', :password);
+              end if;
+              if :compress = 1 then dbms_datapump.set_parameter(h, 'COMPRESSION', 'ALL'); end if;
+              dbms_datapump.start_job(h);
+              dbms_datapump.wait_for_job(h, st);
+              :state := st; :scn := s;
+            exception when others then
+              declare js ku$_status; le ku$_logentry; msg varchar2(32767) := sqlerrm;
+              begin
+                begin
+                  dbms_datapump.get_status(h, dbms_datapump.ku$_status_job_error, 0, st, js);
+                  le := js.error;
+                  if le is not null then
+                    for i in 1 .. le.count loop msg := msg || chr(10) || le(i).logtext; end loop;
+                  end if;
+                exception when others then null; end;
+                begin dbms_datapump.stop_job(h, 1, 0); exception when others then null; end;
+                :err := msg; :state := 'FAILED';
+              end;
+            end;""", job=job, dumpfile=args.file, logfile=args.file + ".log", d=DIR,
+                    schemas=schema_list(), password=os.environ["DUMP_PASSWORD"] if args.encrypt else None,
+                    compress=1 if args.compress else 0, state=state, scn=scn, err=err)
+        took = time.monotonic() - start
+        if err.getvalue():
+            print(f"export {args.file}: FAILED in {took:.1f} s:\n  " + err.getvalue().replace(chr(10), chr(10) + "  "))
+            sys.exit(1)
+        size = file_size(cur, args.file)
+        print(f"export {args.file}: {state.getvalue()} in {took:.1f} s at SCN {scn.getvalue()}, {size} bytes")
+        show_log(cur, args.file + ".log")
+
+
+def cmd_import(args: argparse.Namespace) -> None:
+    with connect("target") as conn:
+        cur = conn.cursor()
+        state = cur.var(str)
+        err = cur.var(str, 32767)
+        job = f"S5_IMP_{int(time.time())}"
+        start = time.monotonic()
+        cur.execute("""
+            declare h number; st varchar2(30);
+            begin
+              h := dbms_datapump.open('IMPORT', 'SCHEMA', job_name => :job);
+              dbms_datapump.add_file(h, :dumpfile, :d);
+              dbms_datapump.add_file(h, :logfile, :d, filetype => dbms_datapump.ku$_file_type_log_file, reusefile => 1);
+              dbms_datapump.metadata_filter(h, 'SCHEMA_LIST', :schemas);
+              if :replace = 1 then dbms_datapump.set_parameter(h, 'TABLE_EXISTS_ACTION', 'REPLACE'); end if;
+              if :password is not null then
+                dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', :password);
+              end if;
+              dbms_datapump.start_job(h);
+              dbms_datapump.wait_for_job(h, st);
+              :state := st;
+            exception when others then
+              declare js ku$_status; le ku$_logentry; msg varchar2(32767) := sqlerrm;
+              begin
+                begin
+                  dbms_datapump.get_status(h, dbms_datapump.ku$_status_job_error, 0, st, js);
+                  le := js.error;
+                  if le is not null then
+                    for i in 1 .. le.count loop msg := msg || chr(10) || le(i).logtext; end loop;
+                  end if;
+                exception when others then null; end;
+                begin dbms_datapump.stop_job(h, 1, 0); exception when others then null; end;
+                :err := msg; :state := 'FAILED';
+              end;
+            end;""", job=job, dumpfile=args.file, logfile=args.file + ".imp.log", d=DIR,
+                    schemas=",".join(f"'{x}'" for x in args.only.split(",")) if args.only else schema_list(),
+                    replace=1 if args.replace else 0,
+                    password=args.password_env and os.environ[args.password_env], state=state, err=err)
+        if err.getvalue():
+            print(f"import {args.file}: FAILED:\n  " + err.getvalue().replace(chr(10), chr(10) + "  "))
+            sys.exit(1)
+        print(f"import {args.file}: {state.getvalue()} in {time.monotonic() - start:.1f} s")
+        show_log(cur, args.file + ".imp.log")
+
+
+def cmd_fetch(args: argparse.Namespace) -> None:
+    with connect("source") as conn:
+        start = time.monotonic()
+        data = read_file(conn.cursor(), args.file)
+    path = os.path.join("/out", args.file)
+    with open(path, "wb") as f:
+        f.write(data)
+    print(f"fetch {args.file}: {len(data)} bytes in {time.monotonic() - start:.1f} s, "
+          f"sha256 {hashlib.sha256(data).hexdigest()[:16]}…, marker in plain text: {MARKER.encode() in data}")
+
+
+def cmd_put(args: argparse.Namespace) -> None:
+    data = open(os.path.join("/out", args.file), "rb").read()
+    with connect("target") as conn:
+        cur = conn.cursor()
+        start = time.monotonic()
+        write_file(cur, args.file, data)
+        back = read_file(cur, args.file)
+    print(f"put {args.file}: {len(data)} bytes in {time.monotonic() - start:.1f} s, "
+          f"read back identical: {back == data}")
+
+
+def snapshot(which: str) -> dict:
+    """Everything compare checks, from one database."""
+    snap: dict = {"tables": {}}
+    with connect(which) as conn:
+        cur = conn.cursor()
+        owners = ",".join(f"'{s}'" for s in DATA_SCHEMAS)
+        cur.execute(f"select owner, table_name from dba_tables where owner in ({owners}) order by 1, 2")
+        for owner, table in cur.fetchall():
+            c2 = conn.cursor()
+            c2.arraysize = 1000
+            c2.execute(f'select * from "{owner}"."{table}"')
+            digests = sorted(hashlib.sha256(json.dumps(row, default=str).encode()).digest() for row in c2)
+            snap["tables"][f"{owner}.{table}"] = (len(digests), hashlib.sha256(b"".join(digests)).hexdigest())
+        users = ",".join(f"'{s}'" for s in SCHEMAS)
+        queries = {
+            "users": f"select username, account_status, default_tablespace from dba_users where username in ({users}) order by 1",
+            "system privileges": f"select grantee, privilege from dba_sys_privs where grantee in ({users}) order by 1, 2",
+            "schema privileges": f"select grantee, privilege, schema from dba_schema_privs where grantee in ({users}) order by 1, 2, 3",
+            "quotas": f"select username, tablespace_name, max_bytes from dba_ts_quotas where username in ({users}) order by 1, 2",
+            "objects": f"select owner, object_type, status, count(*) from dba_objects where owner in ({users}) group by owner, object_type, status order by 1, 2, 3",
+        }
+        for name, sql in queries.items():
+            cur.execute(sql)
+            snap[name] = [tuple(r) for r in cur.fetchall()]
+        cur.execute(f"""select i.owner, i.table_name, i.column_name, s.last_number
+                        from dba_tab_identity_cols i join dba_sequences s
+                          on s.sequence_owner = i.owner and s.sequence_name = i.sequence_name
+                        where i.owner in ({owners}) order by 1, 2, 3""")
+        snap["identity"] = [tuple(r) for r in cur.fetchall()]
+    return snap
+
+
+def cmd_compare(args: argparse.Namespace) -> None:
+    a, b = snapshot("source"), snapshot("target")
+    if args.only:
+        for snap in (a, b):
+            snap["tables"] = {t: v for t, v in snap["tables"].items() if t.split(".")[0] in args.only.split(",")}
+    rows = sum(n for n, _ in a["tables"].values())
+    differ = [t for t in sorted(set(a["tables"]) | set(b["tables"])) if a["tables"].get(t) != b["tables"].get(t)]
+    print(f"{len(a['tables'])} tables, {rows} rows in the source; {len(b['tables'])} tables in the target")
+    for t in differ:
+        print(f"  DIFFERS {t}: source {a['tables'].get(t)}, target {b['tables'].get(t)}")
+    print(f"{'PASS' if not differ else 'FAIL'} every table's rows identical (count and content hash)")
+    for name in ("users", "system privileges", "schema privileges", "quotas", "objects"):
+        same = a[name] == b[name]
+        print(f"{'PASS' if same else 'FAIL'} {name} identical ({len(a[name])} rows)")
+        if not same:
+            print(f"  source: {a[name]}\n  target: {b[name]}")
+    print(f"INFO identity next values: source {a['identity']}, target {b['identity']}")
+
+
+def cmd_app_check(args: argparse.Namespace) -> None:
+    with connect("source") as conn:
+        cur = conn.cursor()
+        cur.execute("select max(id) from svc_go.items")
+        source_max = cur.fetchone()[0]
+    with connect("target", "svc_go_app", os.environ["SVC_GO_APP_PASSWORD"]) as conn:
+        cur = conn.cursor()
+        new_id = cur.var(int)
+        cur.execute("insert into svc_go.items (note) values ('after restore') returning id into :id", id=new_id)
+        conn.commit()
+        got = new_id.getvalue()[0]
+    print(f"{'PASS' if got > source_max else 'FAIL'} the runtime user signs in to the restored database with its "
+          f"old password and inserts a row: new id {got}, source's highest {source_max}")
+
+
+def cmd_signin(args: argparse.Namespace) -> None:
+    with connect("source") as conn:
+        cur = conn.cursor()
+        cur.execute("""select u.id from svc_keycloak.user_entity u join svc_keycloak.realm r on r.id = u.realm_id
+                       where r.name = 'namuroh' and u.username = 'alice'""")
+        alice = cur.fetchone()[0]
+    body = urllib.parse.urlencode({
+        "grant_type": "password", "client_id": "s3-check", "client_secret": os.environ["S3_CHECK_SECRET"],
+        "username": "alice", "password": os.environ["S3_TEST_PASSWORD"], "scope": "openid"}).encode()
+    try:
+        with urllib.request.urlopen(f"{args.url}/realms/namuroh/protocol/openid-connect/token", body, timeout=10) as r:
+            token = json.load(r)["access_token"]
+    except urllib.error.HTTPError as e:
+        print(f"FAIL sign-in at {args.url}: {e.code} {e.read()[:200]!r}")
+        sys.exit(1)
+    payload = token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    ok = claims.get("namuroh_uid") == alice
+    print(f"{'PASS' if ok else 'FAIL'} alice signs in through {args.url}: namuroh_uid {claims.get('namuroh_uid')}, "
+          f"alice's ID in the source {alice}")
+
+
+def cmd_writer(args: argparse.Namespace) -> None:
+    """Inserts rows one transaction at a time for a while, as a running service would."""
+    with connect("source", "svc_go_app", os.environ["SVC_GO_APP_PASSWORD"]) as conn:
+        cur = conn.cursor()
+        end, n = time.monotonic() + args.seconds, 0
+        while time.monotonic() < end:
+            cur.execute("insert into svc_go.items (note) values ('written during the export')")
+            conn.commit()
+            n += 1
+        print(f"writer: {n} rows committed in {args.seconds} s")
+
+
+def cmd_consistent(args: argparse.Namespace) -> None:
+    with connect("source") as conn:
+        cur = conn.cursor()
+        cur.execute(f"select count(*) from svc_go.items as of scn {int(args.scn)}")
+        at_scn = cur.fetchone()[0]
+        cur.execute("select count(*) from svc_go.items")
+        now = cur.fetchone()[0]
+    with connect("target") as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from svc_go.items")
+        restored = cur.fetchone()[0]
+    print(f"{'PASS' if restored == at_scn and now > at_scn else 'FAIL'} the restore holds exactly the rows "
+          f"committed by the export's SCN: restored {restored}, source at the SCN {at_scn}, source now {now}")
+
+
+def cmd_keys(args: argparse.Namespace) -> None:
+    kids = []
+    for url in args.urls:
+        with urllib.request.urlopen(f"{url}/realms/namuroh/protocol/openid-connect/certs", timeout=10) as r:
+            kids.append(sorted((k["kid"], k.get("n", k.get("x", ""))[:24]) for k in json.load(r)["keys"]))
+    same = all(k == kids[0] for k in kids)
+    print(f"{'PASS' if same else 'FAIL'} the restored Keycloak publishes the same signing keys "
+          f"({len(kids[0])} keys), so tokens issued before the restore still verify")
+
+
+EXPORT_BLOCK = """
+declare h number; st varchar2(30);
+begin
+  h := dbms_datapump.open('EXPORT', 'SCHEMA', job_name => '{job}');
+  dbms_datapump.add_file(h, '{file}', 'DATA_PUMP_DIR', reusefile => 1);
+  dbms_datapump.add_file(h, '{file}.log', 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file, reusefile => 1);
+  dbms_datapump.metadata_filter(h, 'SCHEMA_LIST', q'[{schemas}]');
+  -- One moment for every table; FLASHBACK_TIME needs no grant beyond the Data Pump role.
+  dbms_datapump.set_parameter(h, 'FLASHBACK_TIME', 'SYSTIMESTAMP');
+  dbms_datapump.start_job(h);
+  dbms_datapump.wait_for_job(h, st);
+end;"""
+
+
+def cmd_schedule(args: argparse.Namespace) -> None:
+    """Runs the export as a scheduled job owned by db_backup, two ways."""
+    with connect("source", "db_backup", os.environ["DB_BACKUP_PASSWORD"]) as conn:
+        cur = conn.cursor()
+        block = lambda job, f: EXPORT_BLOCK.format(job=job, file=f, schemas=schema_list())
+        # A definer-rights procedure: roles are off inside it.
+        cur.execute("create or replace procedure backup_definer as begin " + block("S5_SCHED_DEF", "sched-definer.dmp").strip() + " end;")
+        cur.execute("create or replace procedure backup_invoker authid current_user as begin " + block("S5_SCHED_INV", "sched-invoker.dmp").strip() + " end;")
+        cases = [("PLSQL_BLOCK", block("S5_SCHED_BLK", "sched-block.dmp").strip(), "sched-block.dmp"),
+                 ("STORED_PROCEDURE", "BACKUP_DEFINER", "sched-definer.dmp"),
+                 ("STORED_PROCEDURE", "BACKUP_INVOKER", "sched-invoker.dmp")]
+        for i, (kind, action, f) in enumerate(cases):
+            name = f"S5_JOB_{i}"
+            cur.execute("begin begin dbms_scheduler.drop_job(:n, true); exception when others then null; end; end;", n=name)
+            cur.execute("select systimestamp from dual")
+            since = cur.fetchone()[0]
+            cur.execute("""begin dbms_scheduler.create_job(job_name => :n, job_type => :k, job_action => :a,
+                                 start_date => systimestamp, enabled => true, auto_drop => false); end;""",
+                        n=name, k=kind, a=action)
+            start = time.monotonic()
+            while True:
+                cur.execute("select status, error#, additional_info from user_scheduler_job_run_details where job_name = :n and log_date >= :t", n=name, t=since)
+                row = cur.fetchone()
+                if row or time.monotonic() - start > 300:
+                    break
+                time.sleep(2)
+            status, code, info = row or ("TIMEOUT", None, None)
+            size = file_size(cur, f) if status == "SUCCEEDED" else None
+            what = action if kind == "STORED_PROCEDURE" else "an anonymous block"
+            detail = f"{size} bytes" if size else (info or "")[:300].replace(chr(10), " ")
+            print(f"{'PASS' if status == 'SUCCEEDED' else 'INFO'} a scheduled job ({kind}, {what}) as db_backup: "
+                  f"{status} in {time.monotonic() - start:.0f} s, {detail}")
+
+
+def cmd_damage(args: argparse.Namespace) -> None:
+    """A bad migration in the target: half of svc_go's rows deleted."""
+    with connect("target") as conn:
+        cur = conn.cursor()
+        cur.execute("delete from svc_go.items where mod(id, 2) = 0")
+        n = cur.rowcount
+        conn.commit()
+    print(f"damage: deleted {n} rows from svc_go.items in the target")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(required=True)
+    s = sub.add_parser("seed"); s.add_argument("rows", type=int); s.set_defaults(f=cmd_seed)
+    s = sub.add_parser("export"); s.add_argument("file"); s.add_argument("--encrypt", action="store_true")
+    s.add_argument("--compress", action="store_true"); s.set_defaults(f=cmd_export)
+    s = sub.add_parser("import"); s.add_argument("file"); s.add_argument("--password-env")
+    s.add_argument("--only"); s.add_argument("--replace", action="store_true")
+    s.set_defaults(f=cmd_import)
+    s = sub.add_parser("fetch"); s.add_argument("file"); s.set_defaults(f=cmd_fetch)
+    s = sub.add_parser("put"); s.add_argument("file"); s.set_defaults(f=cmd_put)
+    s = sub.add_parser("compare"); s.add_argument("--only"); s.set_defaults(f=cmd_compare)
+    s = sub.add_parser("app-check"); s.set_defaults(f=cmd_app_check)
+    s = sub.add_parser("writer"); s.add_argument("seconds", type=int); s.set_defaults(f=cmd_writer)
+    s = sub.add_parser("consistent"); s.add_argument("scn"); s.set_defaults(f=cmd_consistent)
+    s = sub.add_parser("keys"); s.add_argument("urls", nargs="+"); s.set_defaults(f=cmd_keys)
+    s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)
+    s = sub.add_parser("schedule"); s.set_defaults(f=cmd_schedule)
+    s = sub.add_parser("signin"); s.add_argument("url"); s.set_defaults(f=cmd_signin)
+    args = p.parse_args()
+    args.f(args)
+
+
+if __name__ == "__main__":
+    main()

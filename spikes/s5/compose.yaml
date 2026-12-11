@@ -1,0 +1,112 @@
+# S5 spike: back up every schema, Keycloak's included, with Data Pump run from
+# SQL, and restore into an empty database. Local only; see README.md.
+# db is the source and db2 an empty target. Nothing is published to the host.
+name: namuroh-s5
+
+x-oracle: &oracle
+  image: gvenzl/oracle-free:23.26.4-slim-faststart
+  environment:
+    ORACLE_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+  healthcheck:
+    test: ["CMD", "healthcheck.sh"]
+    interval: 5s
+    timeout: 5s
+    retries: 60
+    start_period: 10s
+
+# S2's image and ADR 0004's memory settings.
+x-keycloak: &keycloak
+  build: ../s2/keycloak
+  image: namuroh-s5-keycloak
+  mem_limit: 1400m
+  healthcheck:
+    test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && read -r status <&3 && [[ $$status == *" 200 "* ]]']
+    interval: 5s
+    timeout: 5s
+    retries: 60
+    start_period: 20s
+
+x-kc-env: &kc-env
+  KC_DB_POOL_INITIAL_SIZE: "1"
+  KC_DB_POOL_MIN_SIZE: "1"
+  KC_DB_POOL_MAX_SIZE: "5"
+  JAVA_OPTS_KC_HEAP: -Xms256m -Xmx512m
+  MALLOC_ARENA_MAX: "2"
+  KC_HTTP_ENABLED: "true"
+
+services:
+  db: *oracle
+  db2: *oracle
+
+  migrate:
+    build: ../s1/migrate
+    profiles: [tools]
+    volumes: ["../s1/migrations:/s1:ro", "../s2/migrations:/s2:ro", "./migrate.sh:/s5/migrate.sh:ro", "./migrations:/s5/migrations:ro"]
+    entrypoint: ["sh", "/s5/migrate.sh"]
+    environment:
+      DB_DSN: ${MIGRATE_DSN:-db:1521/FREEPDB1}
+      DB_USER: system
+      DB_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+      KEEP_GOING: ${KEEP_GOING:-0}
+      MIG_DATA_TS: USERS
+      MIG_SVC_GO_PASSWORD: ${SVC_GO_PASSWORD:?set in .env}
+      MIG_SVC_RUST_PASSWORD: ${SVC_RUST_PASSWORD:?set in .env}
+      MIG_SVC_GO_APP_PASSWORD: ${SVC_GO_APP_PASSWORD:?set in .env}
+      MIG_SVC_RUST_APP_PASSWORD: ${SVC_RUST_APP_PASSWORD:?set in .env}
+      MIG_KEEPALIVE_PASSWORD: ${KEEPALIVE_PASSWORD:?set in .env}
+      MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+      MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}
+      MIG_DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:?set in .env}
+
+  # The source's Keycloak: as its owner, importing S3's realm (alice, s3-check).
+  keycloak:
+    <<: *keycloak
+    depends_on: { db: { condition: service_healthy } }
+    command: ["start", "--optimized", "--import-realm"]
+    volumes: ["../s3/realm:/opt/keycloak/data/import:ro"]
+    environment:
+      <<: *kc-env
+      KC_DB_URL: jdbc:oracle:thin:@//db:1521/FREEPDB1
+      KC_DB_USERNAME: svc_keycloak
+      KC_DB_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
+      KC_HOSTNAME: http://keycloak:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set in .env}
+      S3_TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}
+      S3_STANDIN_PASSWORD: ${S3_STANDIN_PASSWORD:?set in .env}
+      S3_GATEWAY_SECRET: ${S3_GATEWAY_SECRET:?set in .env}
+      S3_CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
+      S3_BROKER_SECRET: ${S3_BROKER_SECRET:?set in .env}
+
+  # The restored database's Keycloak: as ADR 0004's runtime user, validate
+  # only, no realm import. Everything it knows comes from the restore.
+  keycloak2:
+    <<: *keycloak
+    profiles: [restored]
+    depends_on: { db2: { condition: service_healthy } }
+    command:
+      - start
+      - --optimized
+      - --db-schema=svc_keycloak
+      - --spi-connections-jpa--quarkus--migration-strategy=validate
+    environment:
+      <<: *kc-env
+      KC_DB_URL: jdbc:oracle:thin:@//db2:1521/FREEPDB1
+      KC_DB_USERNAME: svc_keycloak_app
+      KC_DB_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}
+      KC_HOSTNAME: http://keycloak2:8080
+
+  tool:
+    build: tool
+    profiles: [tools]
+    volumes: ["./out:/out"]
+    environment:
+      SOURCE_DSN: db:1521/FREEPDB1
+      TARGET_DSN: db2:1521/FREEPDB1
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+      SVC_GO_APP_PASSWORD: ${SVC_GO_APP_PASSWORD:?set in .env}
+      DUMP_PASSWORD: ${DUMP_PASSWORD:?set in .env}
+      DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:?set in .env}
+      WRONG_PASSWORD: not-the-dump-password
+      S3_CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
+      S3_TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}
