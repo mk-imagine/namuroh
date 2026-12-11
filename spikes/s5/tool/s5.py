@@ -462,6 +462,105 @@ def cmd_cleanup(args: argparse.Namespace) -> None:
         print(f"cleanup: deleted {len(names)} files from DATA_PUMP_DIR; {cur.fetchone()[0]} left")
 
 
+RP = "OCI$RESOURCE_PRINCIPAL"
+
+BACKUP_JOB = """
+declare
+  h number; st varchar2(30); pw varchar2(128); f varchar2(100) := '{file}';
+begin
+  select secret into pw from backup_secret where name = 'dump';
+  h := dbms_datapump.open('EXPORT', 'SCHEMA', job_name => 'S5_BACKUP_JOB');
+  dbms_datapump.add_file(h, f, 'DATA_PUMP_DIR', reusefile => 1);
+  dbms_datapump.add_file(h, f || '.log', 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file, reusefile => 1);
+  dbms_datapump.metadata_filter(h, 'SCHEMA_LIST', q'[{schemas}]');
+  dbms_datapump.set_parameter(h, 'FLASHBACK_TIME', 'SYSTIMESTAMP');
+  dbms_datapump.set_parameter(h, 'COMPRESSION', 'ALL');
+  dbms_datapump.set_parameter(h, 'ENCRYPTION', 'ALL');
+  dbms_datapump.set_parameter(h, 'ENCRYPTION_MODE', 'PASSWORD');
+  dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', pw);
+  dbms_datapump.start_job(h);
+  dbms_datapump.wait_for_job(h, st);
+  if st != 'COMPLETED' then raise_application_error(-20001, 'export ' || st); end if;
+  dbms_cloud.put_object('{rp}', '{uri}' || f, 'DATA_PUMP_DIR', f);
+  dbms_cloud.put_object('{rp}', '{uri}' || f || '.log', 'DATA_PUMP_DIR', f || '.log');
+  dbms_cloud.delete_file('DATA_PUMP_DIR', f);
+  dbms_cloud.delete_file('DATA_PUMP_DIR', f || '.log');
+end;"""
+
+
+def backup_conn() -> oracledb.Connection:
+    return connect("source", "db_backup", os.environ["DB_BACKUP_PASSWORD"])
+
+
+def cmd_set_dump_password(args: argparse.Namespace) -> None:
+    """Keeps the dump password where only the backup user (and ADMIN) can read it."""
+    with backup_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("""begin execute immediate 'create table backup_secret (name varchar2(30) primary key, secret varchar2(128) not null)';
+                       exception when others then if sqlcode != -955 then raise; end if; end;""")
+        cur.execute("merge into backup_secret t using (select 'dump' name from dual) s on (t.name = s.name) "
+                    "when matched then update set secret = :p when not matched then insert values ('dump', :p)",
+                    p=os.environ["DUMP_PASSWORD"])
+        conn.commit()
+        print("set-dump-password: stored in db_backup.backup_secret")
+
+
+def cmd_backup_job(args: argparse.Namespace) -> None:
+    """The whole nightly job, run once as a scheduled job: export, upload, delete the local copy."""
+    with backup_conn() as conn:
+        cur = conn.cursor()
+        name = "S5_BACKUP"
+        action = BACKUP_JOB.format(file=args.file, schemas=schema_list(), rp=RP, uri=os.environ["BUCKET_URI"]).strip()
+        cur.execute("begin begin dbms_scheduler.drop_job(:n, true); exception when others then null; end; end;", n=name)
+        cur.execute("select systimestamp from dual")
+        since = cur.fetchone()[0]
+        cur.execute("""begin dbms_scheduler.create_job(job_name => :n, job_type => 'PLSQL_BLOCK', job_action => :a,
+                             start_date => systimestamp, enabled => true, auto_drop => false); end;""", n=name, a=action)
+        start = time.monotonic()
+        row = None
+        while time.monotonic() - start < 900:
+            cur.execute("select status, additional_info, run_duration from user_scheduler_job_run_details "
+                        "where job_name = :n and log_date >= :t", n=name, t=since)
+            row = cur.fetchone()
+            if row:
+                break
+            time.sleep(3)
+        status, info, took = row or ("TIMEOUT", None, None)
+        print(f"{'PASS' if status == 'SUCCEEDED' else 'FAIL'} the backup job (export encrypted and compressed, upload, "
+              f"delete the local copy) as db_backup: {status}, run {took}" + (f": {info[:400]}" if info and status != 'SUCCEEDED' else ""))
+        cur.execute("select count(*) from dbms_cloud.list_files('DATA_PUMP_DIR') where object_name like :f || '%'", f=args.file)
+        print(f"INFO files left in DATA_PUMP_DIR for {args.file}: {cur.fetchone()[0]}")
+
+
+def cmd_objects(args: argparse.Namespace) -> None:
+    with backup_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("select object_name, bytes, last_modified from dbms_cloud.list_objects(:c, :u) order by 1",
+                    c=RP, u=os.environ["BUCKET_URI"])
+        for name, size, when in cur.fetchall():
+            print(f"object {name}: {size} bytes, {when}")
+
+
+def cmd_delete_object(args: argparse.Namespace) -> None:
+    """The policy grants no delete: the database can't destroy its own backups."""
+    with backup_conn() as conn:
+        try:
+            conn.cursor().execute("begin dbms_cloud.delete_object(:c, :u); end;", c=RP, u=os.environ["BUCKET_URI"] + args.object)
+            print(f"FAIL the database deleted {args.object} from the bucket")
+        except oracledb.DatabaseError as e:
+            print(f"PASS the database can't delete {args.object} from the bucket: {str(e).splitlines()[0][:200]}")
+
+
+def cmd_download(args: argparse.Namespace) -> None:
+    """Copies an object back into DATA_PUMP_DIR, under another name."""
+    with backup_conn() as conn:
+        cur = conn.cursor()
+        start = time.monotonic()
+        cur.execute("begin dbms_cloud.get_object(:c, :u, 'DATA_PUMP_DIR', :f); end;",
+                    c=RP, u=os.environ["BUCKET_URI"] + args.object, f=args.file)
+        print(f"download {args.object} as {args.file}: {file_size(cur, args.file)} bytes in {time.monotonic() - start:.1f} s")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(required=True)
@@ -480,6 +579,11 @@ def main() -> None:
     s = sub.add_parser("writer"); s.add_argument("seconds", type=int); s.set_defaults(f=cmd_writer)
     s = sub.add_parser("consistent"); s.add_argument("scn"); s.set_defaults(f=cmd_consistent)
     s = sub.add_parser("keys"); s.add_argument("urls", nargs="+"); s.set_defaults(f=cmd_keys)
+    s = sub.add_parser("set-dump-password"); s.set_defaults(f=cmd_set_dump_password)
+    s = sub.add_parser("backup-job"); s.add_argument("file"); s.set_defaults(f=cmd_backup_job)
+    s = sub.add_parser("objects"); s.set_defaults(f=cmd_objects)
+    s = sub.add_parser("delete-object"); s.add_argument("object"); s.set_defaults(f=cmd_delete_object)
+    s = sub.add_parser("download"); s.add_argument("object"); s.add_argument("file"); s.set_defaults(f=cmd_download)
     s = sub.add_parser("cleanup"); s.set_defaults(f=cmd_cleanup)
     s = sub.add_parser("probe"); s.set_defaults(f=cmd_probe)
     s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)

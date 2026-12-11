@@ -23,6 +23,7 @@ services:
       SOURCE_ADMIN_USER: ${CLOUD_ADMIN_USER:?set in .env.cloud}
       SOURCE_ADMIN_PASSWORD: ${CLOUD_ADMIN_PASSWORD:?set in .env.cloud}
       DB_BACKUP_PASSWORD: ${CLOUD_DB_BACKUP_PASSWORD:?set in .env.cloud}
+      BUCKET_URI: https://objectstorage.us-sanjose-1.oraclecloud.com/n/ax0ybsbobwcn/b/namuroh-dev-backups/o/
       CHECK_CLIENT: s2-check
       CHECK_SECRET: ${S2_CHECK_SECRET:?set in .env.cloud}
       TEST_PASSWORD: ${S2_TEST_PASSWORD:?set in .env.cloud}
