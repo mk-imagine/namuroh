@@ -1,0 +1,14 @@
+# S2 step 8: the same Keycloak against namuroh-dev, with no local database.
+# Use with .env.cloud (ADMIN_USER=admin, ADMIN_PASSWORD, DATA_TS=DATA, DB_DSN,
+# and S2's own passwords and secrets):
+#   docker compose -f compose.yaml -f compose.cloud.yaml --env-file .env.cloud ...
+# A separate project name keeps these containers apart from the local ones.
+name: namuroh-s2-cloud
+
+services:
+  migrate:
+    depends_on: !reset {}
+  keycloak:
+    depends_on: !reset {}
+    # The checks reach Keycloak on the compose network; publish nothing.
+    ports: !reset []
