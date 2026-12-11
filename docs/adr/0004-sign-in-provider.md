@@ -1,0 +1,105 @@
+# ADR 0004: Sign-in provider, its configuration and its exit path
+
+**Status:** Proposed (AI, 2026-12-10), for Mark's review
+**Spike:** S2. Results in `spikes/s2/README.md`.
+
+## Context
+
+The plan chose Keycloak, storing its data in its own Oracle schema ("Decision: sign-in data lives on Oracle, with Keycloak"). S2 had to show three things:
+- that it runs on Oracle within its memory and session budget;
+- that the realm can be rebuilt from code;
+- that its data can be taken out again.
+
+Its fallback, Rauthy with its data on the VM, was not needed: every step passed, locally and against namuroh-dev from namurim, which has the same shape as the production VM (A1, 4 OCPUs).
+
+## Decision
+
+**The image.** Keycloak 26.8.2, pinned by index digest, plus Oracle's `ojdbc17` and `orai18n` 23.26.2.0.0, fetched with `ADD --checksum`.
+- Build options: `db=oracle`; `cache=local` (one instance, so no clustering and no `jdbc-ping` table); health and metrics.
+- It runs `start --optimized --import-realm`. Readiness is HTTP 200 from `/health/ready` on the management port (9000), not the "started" log line, which comes before the schema is created.
+- No custom code. The only addition to the stock image is the drivers. A plugin to retry colliding user IDs was tested and not adopted (S2, "Colliding user IDs").
+- Upgrades are deliberate: a new version means a new digest.
+
+**The database.** Keycloak gets the schema `svc_keycloak` and the users of ADR 0002. The admin folder creates both, as `_admin/004` and `005` in S2.
+- **The owner, `svc_keycloak`,** has S1's owner privileges. That is enough for Keycloak's Liquibase to create its 101 tables.
+- **Keycloak runs as the runtime user `svc_keycloak_app`.** It uses `--db-schema=svc_keycloak` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, with the owner's 23ai schema privileges granted in `svc_keycloak/001`. It cannot change its schema.
+- **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service.
+- **Its pool is 1/1/5** (initial, minimum, maximum; `KC_DB_POOL_*`), so it holds at most 5 of the database's 30 sessions.
+
+**Memory is bounded by configuration, not by the container limit.**
+- `JAVA_OPTS_KC_HEAP=-Xms256m -Xmx512m` and `MALLOC_ARENA_MAX=2`.
+- The container limit is 1400 MiB: the heap cap plus about 700 MiB of overhead, plus margin.
+- The image's default heap, 70% of the limit, is not used: heap maximum plus overhead exceeds the limit at 1400 or 2000 MiB.
+
+**Configuration as code.** One realm file per environment, imported at startup. In it:
+- groups that mean "may use service X";
+- clients, with their mappers on each client: `groups` (group membership, short names) and `namuroh_uid`. A `clientScopes` list is left out, since one in an import file may replace Keycloak's built-in scopes;
+- secrets as `${ENV}` placeholders, filled from the environment;
+- for any user it creates, `"realmRoles": ["default-roles-namuroh"]`. Imported users get no default roles otherwise.
+
+Test-only clients, such as S2's direct-grant `s2-check`, never go in a real environment's file.
+
+**`namuroh_uid` is Keycloak's user ID**, as the plan decides. The User Property mapper (`oidc-usermodel-property-mapper`, `user.attribute: id`) puts it into access and ID tokens. No attribute is stored, so S2's hand-set attribute and its user-profile entry go. S3 makes this change.
+
+**The exit path.** `kc.sh export --users realm_file`, with Keycloak stopped, takes about 8 seconds. It writes:
+- the realm, clients and groups;
+- each user's ID, username, email, names, groups and attributes;
+- password hashes: Argon2id v1.3, 5 iterations, 7168 KiB of memory, parallelism 1, a 32-byte hash and a 16-byte salt.
+
+These are standard parameters. Another provider, or our own, can verify the hashes as they are, after converting the encoding (to a PHC string, for example). A partial import kept a user's explicit ID (checked 2026-12-10), so each `namuroh_uid` should survive a move to another Keycloak. A full realm import was not checked. A move to our own provider is a SQL job inside one database.
+
+## Evidence
+
+| Check | Local (Mac, Oracle Free 23.26.4) | Cloud (namurim → namuroh-dev) |
+|---|---|---|
+| Image | 660 MB, arm64 | 774 MB |
+| Character set | AL32UTF8 / AL16UTF16 | Same |
+| First start, schema creation included | About 50 s (about 36 s of it creating the schema) | 106 s (about 85 s) |
+| Restart | 8 s; import skipped; a session from before still works | 12 s; the same |
+| Realm, groups, clients, user from the file | Pass; and a rebuild from an empty database | Pass |
+| Tokens carry `groups` and `namuroh_uid` | Pass | Pass |
+| The user can't change `namuroh_uid` (account API) | 400 `error-user-attribute-read-only` | Same |
+| Database sessions | 3–5; never above 5, even at 100 sign-ins at once | 4 idle; never above 5 |
+| Runtime user, `validate` | All checks, a 1,000-sign-in burst and a restart pass | Not run |
+| Export | 8 s; contents as above | Not run |
+
+Memory, with no OOM kills and no failed sign-ins in any run:
+
+| Configuration | Peak container | Heap retained after full GC | Not tracked by the JVM |
+|---|---|---|---|
+| Image default, 1400 MiB limit, local | 934 MiB | 138 → 169 MiB (200 → 20k sessions) | About 260 MiB |
+| Heap cap and `MALLOC_ARENA_MAX=2`, local | 757 MiB | 141 → 165 MiB | 40 MiB |
+| Heap cap and `MALLOC_ARENA_MAX=2`, cloud | 687 MiB | 96 → 113 MiB (200 → 10.8k sessions) | About 30 MiB |
+
+- **The worst case with the cap** is about 920 MiB: 512 of heap, about 370 of JVM overhead and about 40 of other memory.
+- **Sessions are bounded.** The retained heap stops growing at about 10,000 sessions, where the local sessions cache appears to cap.
+- **Sign-ins are CPU-bound** (Argon2), not limited by the pool. On the VM's shape, Keycloak signs in about 50 users a second, using about 360% of 400% CPU. 100 users signing in at once wait about 2–3 s.
+
+## Consequences
+
+- Keycloak reserves 1400 MiB of the VM's 24 GB and 5 of the database's 30 sessions (the connection budget ADR divides the rest).
+- **Exports and schema backups are secrets.** Both hold client secrets in plain text and every password hash (S5).
+- Every user import, including a future move, must grant roles explicitly.
+- A first start in the cloud takes almost 2 minutes, so a fresh environment's deploy waits for readiness, not a fixed delay.
+- Each Keycloak upgrade needs its owner run before the new version starts.
+- Sign-ins top out at about 50 a second. The levers are more CPU or cheaper Argon2 parameters, not more connections.
+- **Moves don't carry everything.** Exports leave out events, persisted sessions and revoked tokens, so users sign in again after a move. Passkeys probably need re-registering (the plan's "Keeping a later switch cheap").
+
+## Alternatives considered
+
+- **Keycloak signs in as its owner.** This is Keycloak's default: it creates and upgrades its own schema at every start, with one credential. Rejected for the reason in ADR 0002: owner rights let a running service drop or alter its tables, and the runtime user works.
+- **Rauthy**, the plan's fallback, with its data on the VM and encrypted backups to Object Storage. Not needed. It would also give up one backup system for all data.
+- **A plugin that retries a colliding user ID.** It works, but it sits on an interface Keycloak calls internal, for an event too rare to matter. Today's failure is already safe (S2, "Colliding user IDs").
+
+## Open, for Phase 1
+
+- **Changing a realm after its first start.** Import only creates, and skips a realm that exists. Options: scripted admin API calls, a tool such as keycloak-config-cli, or a partial import with overwrite. None tested.
+- **The runtime user's false index warnings.** Keycloak reports 125 indexes as missing at every start, but all exist. It looks in the session's own schema. Such a warning would hide a real missing index. A fix to try: a logon trigger that sets `CURRENT_SCHEMA` for `svc_keycloak_app`.
+- **`migration-strategy=manual`** writes the upgrade SQL to a file, which our runner could apply, keeping all DDL in one tool. Not tried. The runner's statement splitting may not handle it (ADR 0003).
+- **Not measured:** many users (the users cache has its own cap), more clients or realms, stored events, and identity brokering. S3 adds brokering through a stand-in provider.
+- **What to watch:**
+  - the retained heap (`jvm_gc_live_data_size_bytes`);
+  - anonymous memory against the limit;
+  - OOM kills;
+  - GC pause time.
+- **The `DBA_RECYCLEBIN` warnings** at a first start (75 of them, harmless). A `select` grant to the owner would probably silence them. Not tried.

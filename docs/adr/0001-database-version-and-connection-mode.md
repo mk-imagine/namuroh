@@ -1,7 +1,7 @@
 # ADR 0001: Database version and connection mode
 
 **Status:** Proposed (AI, 2026-12-10), for Mark's review
-**Spike:** S0, with S1 step 5. Results in `spikes/s0/README.md` (branch `spike/s0-cloud-db`) and `spikes/s1/README.md` (branch `spike/s1-schemas`).
+**Spike:** S0, with S1 step 5. Results in `spikes/s0/README.md` and `spikes/s1/README.md`.
 
 ## Context
 

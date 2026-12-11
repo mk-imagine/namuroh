@@ -1,7 +1,7 @@
 # ADR 0002: Database access per language
 
 **Status:** Proposed (AI, 2026-12-10), for Mark's review. Separate runtime users: Mark's preference, tested on both targets.
-**Spike:** S1. Results in `spikes/s1/README.md` (branch `spike/s1-schemas`).
+**Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
 
@@ -66,7 +66,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 
 This is simpler: one credential per service, and table names need no schema prefix. It is also what software needs if it changes its own schema at startup, such as an ORM's auto-migration. Rejected: owner rights let a running service drop or alter its tables, and nothing in namuroh's design needs DDL at runtime.
 
-**The likely exception is Keycloak.** By default it applies its own schema changes when it starts, so it would need owner rights. S2 should check whether Keycloak can leave its schema changes to a separate step, so it too can run as a runtime user.
+**Keycloak is not an exception** (S2, ADR 0004). By default it applies its own schema changes when it starts, which needs owner rights. With `migration-strategy=validate` it runs as a runtime user instead. One run as the owner creates the schema, and changes it on each Keycloak upgrade.
 
 ## Open
 
