@@ -1,0 +1,36 @@
+name: namuroh-s4
+# Each image generates its contract types at build time from ./contract
+# (the named build context "contract"). Nothing is published to the host.
+x-contract: &contract
+  additional_contexts:
+    contract: ./contract
+
+services:
+  svc-go:
+    build: { context: go, <<: *contract }
+    image: namuroh-s4-svc-go
+    environment:
+      EXTRA_FIELD: "${EXTRA_FIELD:-}"
+    healthcheck:
+      test: ["CMD", "/svc", "-healthcheck"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  caller-rust:
+    build: { context: rust, <<: *contract }
+    image: namuroh-s4-caller-rust
+    profiles: [callers]
+    depends_on: { svc-go: { condition: service_healthy } }
+
+  caller-ts:
+    build: { context: ts, <<: *contract }
+    image: namuroh-s4-caller-ts
+    profiles: [callers]
+    depends_on: { svc-go: { condition: service_healthy } }
+
+  caller-py:
+    build: { context: py, <<: *contract }
+    image: namuroh-s4-caller-py
+    profiles: [callers]
+    depends_on: { svc-go: { condition: service_healthy } }

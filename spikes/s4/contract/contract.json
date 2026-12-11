@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Contract",
+  "description": "Shapes shared by namuroh services (S4 spike). Every type is under $defs.",
+  "$defs": {
+    "Manifest": {
+      "description": "What a service tells the gateway about itself, from GET /manifest.",
+      "type": "object",
+      "required": ["id", "name", "version", "permissions", "components"],
+      "properties": {
+        "id": { "type": "string", "description": "Stable service ID, such as blog." },
+        "name": { "type": "string", "description": "Display name." },
+        "version": { "type": "integer", "minimum": 1, "description": "Contract version the service implements." },
+        "permissions": { "type": "array", "items": { "type": "string" }, "description": "Permissions the service defines." },
+        "components": { "type": "array", "items": { "type": "string" }, "description": "UI components the service provides." }
+      }
+    },
+    "Heartbeat": {
+      "description": "Sent by a service every interval, so the gateway knows it is alive. v1 wrote this to Redis; here it is a POST, so every language exchanges it.",
+      "type": "object",
+      "required": ["service_id", "instance_id", "base_url", "health_path", "status", "sent_at"],
+      "properties": {
+        "service_id": { "type": "string" },
+        "instance_id": { "type": "string", "format": "uuid" },
+        "base_url": { "type": "string", "format": "uri" },
+        "health_path": { "type": "string" },
+        "data_paths": { "type": "array", "items": { "type": "string" } },
+        "status": { "$ref": "#/$defs/Status" },
+        "load": { "type": "number", "minimum": 0, "maximum": 1, "description": "Share of capacity in use, if the service knows it." },
+        "sent_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Status": { "type": "string", "enum": ["starting", "ready", "draining"] },
+    "HeartbeatAck": {
+      "type": "object",
+      "required": ["service_id", "accepted", "ttl_seconds"],
+      "properties": {
+        "service_id": { "type": "string" },
+        "accepted": { "type": "boolean" },
+        "ttl_seconds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "type": "string" } }
+    }
+  }
+}
