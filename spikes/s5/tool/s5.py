@@ -450,6 +450,18 @@ def cmd_probe(args: argparse.Namespace) -> None:
         q("files in DATA_PUMP_DIR", "select object_name, bytes from dbms_cloud.list_files('DATA_PUMP_DIR') order by 1")
 
 
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    """Deletes the dump and log files from the source's DATA_PUMP_DIR."""
+    with connect("source") as conn:
+        cur = conn.cursor()
+        cur.execute("select object_name from dbms_cloud.list_files('DATA_PUMP_DIR') where object_name like '%.dmp%'")
+        names = [r[0] for r in cur.fetchall()]
+        for n in names:
+            cur.execute("begin dbms_cloud.delete_file('DATA_PUMP_DIR', :n); end;", n=n)
+        cur.execute("select count(*) from dbms_cloud.list_files('DATA_PUMP_DIR')")
+        print(f"cleanup: deleted {len(names)} files from DATA_PUMP_DIR; {cur.fetchone()[0]} left")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(required=True)
@@ -468,6 +480,7 @@ def main() -> None:
     s = sub.add_parser("writer"); s.add_argument("seconds", type=int); s.set_defaults(f=cmd_writer)
     s = sub.add_parser("consistent"); s.add_argument("scn"); s.set_defaults(f=cmd_consistent)
     s = sub.add_parser("keys"); s.add_argument("urls", nargs="+"); s.set_defaults(f=cmd_keys)
+    s = sub.add_parser("cleanup"); s.set_defaults(f=cmd_cleanup)
     s = sub.add_parser("probe"); s.set_defaults(f=cmd_probe)
     s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)
     s = sub.add_parser("schedule"); s.set_defaults(f=cmd_schedule)
