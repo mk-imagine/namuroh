@@ -13,3 +13,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Proposed |
 | [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Proposed |
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Proposed |
+| [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Proposed |

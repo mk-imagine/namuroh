@@ -114,7 +114,7 @@ From the `namuroh` tenancy's console: Resource Explorer, the Always Free create 
 | Sign-in provider | Keycloak on Oracle; fallback Rauthy | A 1400 MiB limit, about 920 MiB at worst with its heap capped (S2, ADR 0004); the one deliberate heavy component |
 | Gateway | Rust/Axum with one OpenID Connect client library | The only place that runs the full sign-in flow |
 | Token check in services | A small JWT library per language | |
-| Contracts | OpenAPI / JSON Schema files; generate types only, at build time | Adds nothing at runtime |
+| Contracts | OpenAPI / JSON Schema files; generate types only, at build time | Adds nothing at runtime beyond a JSON library (S4, ADR 0008) |
 | End-to-end tests | Hurl for HTTP flows; Playwright only where a real browser is needed | Test time only |
 
 ---

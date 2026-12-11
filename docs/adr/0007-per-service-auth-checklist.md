@@ -73,6 +73,7 @@ The other realm's token failed at the key lookup, before the issuer check, since
 
 ## Open, for Phase 1
 
-- Package S3's direct-call checks as a test every service runs in CI, every check at every service. S3 skipped two at B.
+- Package S3's direct-call checks as a test every service runs in CI, every check at every service. S3 skipped two at B. This becomes the one conformance suite for all languages that ADR 0008 proposes, with S4's body checks added.
+- A small helper package per language, shared by its services, holding the token check (items 1–10 and 12; item 11 is the network), so it's written once per language (ADR 0008).
 - Choose and check the Rust and TypeScript token libraries.
 - Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook.
