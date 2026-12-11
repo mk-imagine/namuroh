@@ -1,6 +1,6 @@
 # ADR 0001: Database version and connection mode
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review
+**Status:** Proposed (2026-12-10), awaiting review
 **Spike:** S0, with S1 step 5. Results in `spikes/s0/README.md` and `spikes/s1/README.md`.
 
 ## Context
@@ -22,7 +22,7 @@ Autonomous Database offers two ways to connect:
 
 1. **26ai everywhere.** Production runs only on Always Free 26ai in the `namuroh` tenancy. Development uses the same release: on 2026-12-10 the cloud databases and the local container (`gvenzl/oracle-free:23.26.4-slim-faststart`) all ran 23.26.4.1.0.
 2. **TLS without a wallet, with an IP allow list, and mTLS not required.** Every client connects with a full connect descriptor (`DB_DSN`) using `protocol=tcps` on port 1521.
-3. **Three stages, the same migration files in each** (Mark, 2026-12-10):
+3. **Three stages, the same migration files in each** (decided 2026-12-10):
    1. **Local**, for development and CI: disposable containers, usually rebuilt from empty.
    2. **`namuroh-dev`**, for pre-production checks against a real cloud database: TLS, the allow list, Always Free's limits, and Oracle's patch level, which moves on its own while the local image stays pinned. It is long-lived, so it is where each migration first runs against tables that already hold data. Checks run from namurim or the Mac, since CI's hosted runners can't get onto its allow list.
    3. **`namuroh`**, production.

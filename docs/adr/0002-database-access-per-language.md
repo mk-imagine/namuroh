@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review. Separate runtime users: Mark's preference, tested on both targets.
+**Status:** Proposed (2026-12-10), awaiting review. Separate runtime users were decided beforehand, then tested on both targets.
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context

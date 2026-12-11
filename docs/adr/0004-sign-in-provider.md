@@ -1,6 +1,6 @@
 # ADR 0004: Sign-in provider, its configuration and its exit path
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review
+**Status:** Proposed (2026-12-10), awaiting review
 **Spike:** S2. Results in `spikes/s2/README.md`.
 
 ## Context

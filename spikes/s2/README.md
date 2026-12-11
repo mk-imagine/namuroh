@@ -147,7 +147,7 @@ namurim is an A1 VM in San Jose with 4 OCPUs, the same shape as production's. It
 
 **The question:** `namuroh_uid` is Keycloak's user ID (plan, decisions table), a random version 4 UUID. If a new user's ID is already taken, can sign-up retry with a fresh one instead of failing?
 
-**Decision (Mark, 2026-12-10): no retry; Phase 1 runs stock Keycloak.**
+**Decided (2026-12-10): no retry; Phase 1 runs stock Keycloak.**
 - A collision is far too unlikely to matter. Even odds come only at about 2.7 × 10¹⁸ users, and with a million users the chance is about 1 in 10²⁵.
 - Today's failure is already safe, as the first case below shows. The primary key refuses the duplicate, the request rolls back, and the existing user is untouched. Trying again draws a new ID.
 - The realistic cause of repeated IDs is a broken random number generator, such as a cloned VM, not chance. The primary key covers that too, and a retry would only hide it for a few attempts.

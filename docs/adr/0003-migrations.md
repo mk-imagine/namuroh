@@ -1,6 +1,6 @@
 # ADR 0003: Migrations
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review
+**Status:** Proposed (2026-12-10), awaiting review
 **Spike:** S1. The runner is `spikes/s1/migrate/`.
 
 ## Context

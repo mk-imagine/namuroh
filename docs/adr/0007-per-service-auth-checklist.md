@@ -1,0 +1,78 @@
+# ADR 0007: The per-service auth checklist
+
+**Status:** Proposed (2026-12-10), awaiting review
+**Spike:** S3. Results in `spikes/s3/README.md`; the services are `spikes/s3/svc-go/` and `spikes/s3/svc-py/`.
+
+## Context
+
+Every service checks its own tokens (plan, decisions table), in Rust, Go, TypeScript or Python, and agents will write some of them. A service that gets one check wrong lets anyone in, and the gateway can't catch it. S3 showed that the token libraries differ in ways that matter. Two of the three it used handle an unknown key ID badly by default: one never re-fetches the keys, so a key rotation breaks it, and one re-fetches on every request, with no limit. This ADR is the list every service follows, and the tests every service must pass.
+
+## Decision
+
+**Every service:**
+
+1. **Accepts only `Authorization: Bearer <token>`.** No token: 401.
+2. **Checks the signature against the issuer's published keys, allowing RS256 only.** An allow-list of algorithms, so `alg: none` and HS256 keyed with the public key both fail.
+3. **Requires `iss`** to equal its configured issuer.
+4. **Requires its own audience in `aud`,** which may be a string or an array.
+5. **Requires `exp`,** with a leeway of at most 30 s. S3 used 5.
+6. **Requires `namuroh_uid` to be a UUID,** or answers 401. It identifies the user by `namuroh_uid` alone.
+7. **Requires its own group in `groups`,** or answers 403.
+8. **Reads no other claims** (ADR 0005).
+9. **Handles keys like this:**
+   - caches them, and refreshes them on a timer, every 15 minutes or less;
+   - on an unknown key ID, refreshes at most once a minute, counted apart from the timer's refreshes;
+   - never makes a request wait long for a refresh, so a rate-limited one fails fast.
+10. **Takes its issuer, key URL, audience and group from configuration.**
+11. **Is reachable only through the gateway,** on the network. Tokens alone don't keep direct callers out: a valid token straight from Keycloak passes every check above. Only the gateway's client can get tokens with service audiences, and test clients never go in a real realm.
+12. **Logs why it refused a request, never the token itself.**
+
+**Check the key library before trusting it.** In S3:
+
+| Library | Unknown key ID by default | Use |
+|---|---|---|
+| Go: golang-jwt v5 with keyfunc v3 | Refreshes once per 5 minutes, waiting up to a minute | Yes, with the limit and the wait set explicitly (S3: `jwkset.HTTPClientOptions`) |
+| Python: PyJWT 2.15 | `PyJWKClient` refreshes on every unknown key ID, with no limit | PyJWT yes; its key client no. Use a small cache, like S3's B |
+| Rust: `openidconnect` 4.1 (the gateway's ID tokens) | Never refreshes | The gateway re-fetches itself (ADR 0006). Rust services need a library for access tokens. Not chosen yet |
+| TypeScript | Not tested | Check before the first TypeScript service |
+
+**Every service passes the same tests** before it ships. These are S3's direct-call checks, run against the service:
+- no token;
+- four forgeries: another key under the real key ID, `alg: none`, HS256 with the public key, and a changed payload;
+- an expired token;
+- another issuer's token;
+- no `namuroh_uid`;
+- the wrong group;
+- another service's token;
+- a token under a new signing key after a rotation.
+
+**Rotating the signing key**, an operation for Phase 1:
+1. Add the new key as passive, so Keycloak publishes it without signing with it.
+2. Wait longer than the services' timer, 15 minutes.
+3. Make it active.
+4. Remove the old key once its tokens have expired.
+
+A junk key ID can use up a service's refresh allowance just before a rotation; S3 measured a 9.7 s delay with a 10 s limit. This order keeps that from mattering. That Keycloak publishes passive keys is not tested yet.
+
+## Evidence
+
+S3, locally, from an empty database. A (Go) and B (Python) answered:
+- no token, all four forgeries and an expired token: 401 at both;
+- a token without `namuroh_uid`, and one from another realm: 401 at A. These weren't tried at B;
+- a user outside C's group: 403 at C;
+- A's per-service token at B: 401;
+- after a rotation, both accepted the new key with no restart.
+
+The other realm's token failed at the key lookup, before the issuer check, since that realm signs with other keys. The issuer check still matters if a service's key URL is set wrong.
+
+## Consequences
+
+- One checklist and one test set for every language, so a new service is checked the same way, whoever writes it.
+- Python services carry a small key cache of their own, as S3's B does. Rust services may too, unless a better library turns up.
+- A Rust service library and a TypeScript one are still to be chosen and checked against this list.
+
+## Open, for Phase 1
+
+- Package S3's direct-call checks as a test every service runs in CI, every check at every service. S3 skipped two at B.
+- Choose and check the Rust and TypeScript token libraries.
+- Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook.
