@@ -8,6 +8,9 @@ Usage: check.py <command> [args]
   restart         after a restart: the saved refresh token still works
   metrics         JVM memory, GC and threads from the management port
   burst N C       N password sign-ins, C at a time; polls sessions and heap
+  alice-id        print alice's Keycloak user ID
+  collide EXPECT  create a user while the first new IDs are alice's (uid-retry
+                  add-on); EXPECT is refused, retried or exhausted
   all             db realm claims account metrics
 
 Exit 0 only if every check in the command passes.
@@ -15,6 +18,7 @@ Exit 0 only if every check in the command passes.
 import base64
 import json
 import os
+import secrets
 import statistics
 import sys
 import threading
@@ -71,12 +75,15 @@ def token_url(realm):
     return f"{KC}/realms/{realm}/protocol/openid-connect/token"
 
 
-def sign_in():
+def sign_in_as(username, password):
     return http("POST", token_url(REALM), form={
         "grant_type": "password", "client_id": "s2-check",
         "client_secret": os.environ["S2_CHECK_SECRET"],
-        "username": USER, "password": os.environ["S2_TEST_PASSWORD"],
-        "scope": "openid"})
+        "username": username, "password": password, "scope": "openid"})
+
+
+def sign_in():
+    return sign_in_as(USER, os.environ["S2_TEST_PASSWORD"])
 
 
 def admin_token():
@@ -285,6 +292,58 @@ def burst(n, c):
     show_metrics()
 
 
+def user_id(username, token):
+    status, users = http("GET", f"{KC}/admin/realms/{REALM}/users?username={username}&exact=true", token=token)
+    return users[0]["id"] if status == 200 and users else None
+
+
+def user_rows(cur, alice):
+    """The realm's user count, and the owner and credentials of alice's ID, from the database."""
+    cur.execute("""select count(*) from svc_keycloak.user_entity
+                   where realm_id = (select id from svc_keycloak.realm where name = :r)""", r=REALM)
+    count = cur.fetchone()[0]
+    cur.execute("select username from svc_keycloak.user_entity where id = :i", i=alice)
+    owner = [r[0] for r in cur]
+    cur.execute("select id, type, created_date from svc_keycloak.credential where user_id = :i order by id", i=alice)
+    return count, owner, cur.fetchall()
+
+
+def check_collide(expect):
+    """Create a user while the provider hands out alice's ID first (UID_TEST_FIRST_IDS).
+
+    refused: UID_MAX_ATTEMPTS=0, Keycloak's own behavior. retried: fewer forced
+    collisions than attempts. exhausted: every attempt collides.
+    """
+    token = admin_token()
+    alice = user_id(USER, token)
+    name = f"collide-{expect}-{int(time.time())}"
+    password = secrets.token_urlsafe(18)
+    with db() as conn:
+        cur = conn.cursor()
+        count0, owner0, creds0 = user_rows(cur, alice)
+        status, body = http("POST", f"{KC}/admin/realms/{REALM}/users", token=token, body={
+            "username": name, "enabled": True, "emailVerified": True,
+            "email": f"{name}@example.invalid", "firstName": "Collide", "lastName": "Test",
+            "credentials": [{"type": "password", "value": password, "temporary": False}]})
+        count1, owner1, creds1 = user_rows(cur, alice)
+    new_id = user_id(name, token)
+    want = {"refused": 409, "retried": 201, "exhausted": 400}[expect]
+    report(status == want, f"create {name}", f"HTTP {status} (want {want}){' ' + str(body) if body else ''}")
+    report(owner1 == owner0 == [USER] and creds1 == creds0, "alice's ID still belongs to alice, credentials unchanged",
+           f"owner {owner1}, {len(creds1)} credential(s)")
+    status, tokens = sign_in()
+    report(status == 200 and claims_of(tokens["access_token"])["sub"] == alice, "alice still signs in, sub is alice's ID")
+    if expect == "retried":
+        report(new_id not in (None, alice) and count1 == count0 + 1, "the new user got a different ID",
+               f"{new_id}; {count0} -> {count1} users")
+        status, tokens = sign_in_as(name, password)
+        report(status == 200 and claims_of(tokens["access_token"])["sub"] == new_id, "the new user signs in, sub is the new ID")
+    else:
+        report(new_id is None and count1 == count0, "no user created", f"{count0} -> {count1} users")
+    if new_id:
+        http("DELETE", f"{KC}/admin/realms/{REALM}/users/{new_id}", token=token)
+
+
 COMMANDS = {"db": check_db, "realm": check_realm, "claims": check_claims,
             "account": check_account, "restart": check_restart, "metrics": show_metrics}
 
@@ -292,6 +351,11 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
     if cmd == "burst":
         burst(int(sys.argv[2]), int(sys.argv[3]))
+    elif cmd == "alice-id":
+        print(user_id(USER, admin_token()))
+        sys.exit(0)
+    elif cmd == "collide":
+        check_collide(sys.argv[2])
     elif cmd == "all":
         for name in ("db", "realm", "claims", "account", "metrics"):
             print(f"-- {name}")

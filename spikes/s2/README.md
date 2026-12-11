@@ -45,6 +45,7 @@ docker compose stop keycloak && docker compose run --rm export && docker compose
 - `check/check.py`: the checks, plus `burst N C` (N password sign-ins, C at a time; it polls `v$session` and the heap).
 - `ladder.sh`: bursts in steps. Each step records the container's peak memory, sampled from its cgroup, and then the heap still in use after a forced full GC (`jcmd GC.run`).
 - `out/` (gitignored): the export, the ladder logs, a refresh token. **The export holds client secrets and password hashes.**
+- `uid-retry/` and `compose.uid-retry.yaml`, an add-on, **not adopted**: a Keycloak plugin that checks a new user's random ID before the insert and draws another if it is taken. `uid-retry/collide.sh` forces collisions and runs the usual checks. See "Colliding user IDs" below.
 
 ## Results, local (2026-12-10, Mac arm64, OrbStack with 10 CPUs, `gvenzl/oracle-free:23.26.4-slim-faststart`)
 
@@ -141,6 +142,50 @@ namurim is an A1 VM in San Jose with 4 OCPUs, the same shape as production's. It
   - At about 50 sign-ins a second, a burst of 100 users signing in at once waits about 2–3 s.
   - If that ever matters, the levers are more CPU or cheaper Argon2 parameters, not more connections.
 - **Memory is a little lower than on the Mac**, with fewer CPUs and so fewer threads. With the heap cap, the JVM's native memory tracking committed 629 MB (256 of it heap), and the untracked rest was about 30 MiB. So the bounded worst case is about 915 MiB, the same as the Mac's.
+
+## Colliding user IDs (add-on, 2026-12-10, local): not adopted
+
+**The question:** `namuroh_uid` is Keycloak's user ID (plan, decisions table), a random version 4 UUID. If a new user's ID is already taken, can sign-up retry with a fresh one instead of failing?
+
+**Decision (Mark, 2026-12-10): no retry; Phase 1 runs stock Keycloak.**
+- A collision is far too unlikely to matter. Even odds come only at about 2.7 × 10¹⁸ users, and with a million users the chance is about 1 in 10²⁵.
+- Today's failure is already safe, as the first case below shows. The primary key refuses the duplicate, the request rolls back, and the existing user is untouched. Trying again draws a new ID.
+- The realistic cause of repeated IDs is a broken random number generator, such as a cloned VM, not chance. The primary key covers that too, and a retry would only hide it for a few attempts.
+- The plugin would cost Java code on an interface Keycloak calls internal, checked on every upgrade.
+- If we build our own sign-in provider, it retries in its own code: catch ORA-00001 and draw again. We control its transactions, so that needs no internal interface.
+
+**The misleading message stays.** Only the admin API shows "User exists with same username or email" (409). That string is fixed in Keycloak's Java (`UsersResource`), and no setting or theme changes it, so changing it only for collisions would take the same plugin. Self-registration and sign-in through an outside provider don't catch the error (`RegistrationUserCreation`, `IdpCreateUserIfUniqueAuthenticator`). The person sees Keycloak's generic error page, and trying again works.
+
+**What Keycloak 26.8.2 does today** (from its source):
+- `JpaUserProvider.addUser` draws `UUID.randomUUID()` and inserts it with no check.
+- A taken ID fails on `USER_ENTITY`'s primary key, and Keycloak converts that into its generic duplicate error. The whole request rolls back, so nothing attaches to the existing user.
+- The admin API then answers 409 "User exists with same username or email", which is misleading. Sign-up pages show an error.
+- A retry after the failed insert is impossible: the failure marks the request's transaction for rollback.
+
+**The plugin tested** (`uid-retry/src`, about 60 lines of Java):
+- `NamurohUserProvider` extends Keycloak's `JpaUserProvider` and changes only how a new user's ID is drawn. It looks the ID up first (`em.find`, one primary-key read per new user), and draws again if it's taken, up to `max-attempts` (default 5). Then it fails with a message pointing at the random number generator.
+- An explicit ID, from a realm import for example, passes through unchanged.
+- It is selected at build time with `--spi-user--provider=namuroh`. Keycloak finds its user provider by the configured default, not by name.
+- Every way of creating a user ends in `session.users().addUser(realm, username)`, so every way goes through the plugin:
+  - the admin API and self-registration, through the user profile (`DeclarativeUserProfileProvider`);
+  - sign-in through an outside provider (`IdpCreateUserIfUniqueAuthenticator`).
+- It compiles in Docker against the jars the server ships (`uid-retry/Dockerfile`), so a changed internal API fails the image build rather than a sign-up.
+
+**Results** (`uid-retry/collide.sh`): alice's existing ID is handed out first, through the spike-only `test-first-ids` setting.
+
+| Case | Attempts | Forced collisions | Result |
+|---|---|---|---|
+| Keycloak's behavior (check off) | 0 | 1 | 409 "User exists with same username or email"; no user created |
+| Retry | 5 | 2 | 201, on the third draw, with a fresh ID. A warning is logged per taken ID. The new user signs in with `sub` = the new ID |
+| Exhausted | 3 | 3 | 400 "Could not create user"; the log says "No unused user ID after 3 attempts; is the random number generator broken?" |
+
+- In every case alice's row and credentials are unchanged, and alice still signs in with `sub` = alice's ID.
+- With the plugin at its defaults, `check.py all` passes.
+
+**Costs and limits:**
+- Keycloak warns at build: "KC-SERVICES0047: namuroh … is implementing the internal SPI user. This SPI is internal and may change without notice". The plugin depends on `JpaUserProvider`'s constructor, its `em` field and its two `addUser` methods. Rerun `collide.sh` on every Keycloak upgrade.
+- Two sign-ups drawing the same new ID at the same moment both pass the check. The primary key then refuses the second, which fails cleanly as it does today.
+- Odds, for scale: with a million users, the chance of any collision at all is about 1 in 10²⁵.
 
 ## Not yet done
 
