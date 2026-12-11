@@ -39,8 +39,8 @@ def connect(which: str, user: str | None = None, password: str | None = None) ->
         password = password or os.environ.get("SOURCE_ADMIN_PASSWORD") or os.environ["ADMIN_PASSWORD"]
     else:
         dsn = os.environ["TARGET_DSN"]
-        user = user or "system"
-        password = password or os.environ["ADMIN_PASSWORD"]
+        user = user or os.environ.get("TARGET_ADMIN_USER", "system")
+        password = password or os.environ.get("TARGET_ADMIN_PASSWORD") or os.environ["ADMIN_PASSWORD"]
     return oracledb.connect(user=user, password=password, dsn=dsn)
 
 
@@ -561,6 +561,28 @@ def cmd_download(args: argparse.Namespace) -> None:
         print(f"download {args.object} as {args.file}: {file_size(cur, args.file)} bytes in {time.monotonic() - start:.1f} s")
 
 
+def cmd_target_download(args: argparse.Namespace) -> None:
+    """The restore target (an Autonomous Database) fetches a backup from the bucket through its own resource principal."""
+    with connect("target") as conn:
+        cur = conn.cursor()
+        cur.execute("begin dbms_cloud_admin.enable_resource_principal(); end;")
+        cur.execute("select count(*) from dba_credentials where credential_name = :c", c=RP)
+        print(f"INFO the target's resource principal credential: {'present' if cur.fetchone()[0] else 'missing'}")
+        start, last = time.monotonic(), None
+        while time.monotonic() - start < 300:  # a new dynamic group can take a minute to apply
+            try:
+                cur.execute("begin dbms_cloud.get_object(:c, :u, 'DATA_PUMP_DIR', :f); end;",
+                            c=RP, u=os.environ["BUCKET_URI"] + args.object, f=args.file)
+                print(f"download {args.object} as {args.file} into the target: {file_size(cur, args.file)} bytes, "
+                      f"{time.monotonic() - start:.0f} s after the first try")
+                return
+            except oracledb.DatabaseError as e:
+                last = str(e).splitlines()[0][:200]
+                time.sleep(15)
+        print(f"FAIL the target couldn't download {args.object}: {last}")
+        sys.exit(1)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(required=True)
@@ -584,6 +606,7 @@ def main() -> None:
     s = sub.add_parser("objects"); s.set_defaults(f=cmd_objects)
     s = sub.add_parser("delete-object"); s.add_argument("object"); s.set_defaults(f=cmd_delete_object)
     s = sub.add_parser("download"); s.add_argument("object"); s.add_argument("file"); s.set_defaults(f=cmd_download)
+    s = sub.add_parser("target-download"); s.add_argument("object"); s.add_argument("file"); s.set_defaults(f=cmd_target_download)
     s = sub.add_parser("cleanup"); s.set_defaults(f=cmd_cleanup)
     s = sub.add_parser("probe"); s.set_defaults(f=cmd_probe)
     s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)

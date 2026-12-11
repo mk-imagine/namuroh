@@ -1,0 +1,15 @@
+# S5's restore drill, on namurim: a second Always Free database
+# (namuroh-drill, in qweezy's namuroh-dev compartment) is the target in place
+# of db2, and the restored Keycloak runs on it. .env.drill holds DRILL_DSN and
+# DRILL_ADMIN_PASSWORD.
+# Use: docker compose -f compose.yaml -f compose.cloud.yaml -f compose.drill.yaml --env-file .env --env-file .env.cloud --env-file .env.drill ...
+services:
+  tool:
+    environment:
+      TARGET_DSN: ${DRILL_DSN:?set in .env.drill}
+      TARGET_ADMIN_USER: admin
+      TARGET_ADMIN_PASSWORD: ${DRILL_ADMIN_PASSWORD:?set in .env.drill}
+  keycloak2:
+    depends_on: !reset {}
+    environment:
+      KC_DB_URL: jdbc:oracle:thin:@${DRILL_DSN:?set in .env.drill}
