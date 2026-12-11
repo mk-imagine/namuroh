@@ -1,0 +1,53 @@
+# ADR 0003: Migrations
+
+**Status:** Proposed (AI, 2026-12-10), for Mark's review
+**Spike:** S1. The runner is `spikes/s1/migrate/` (branch `spike/s1-schemas`).
+
+## Context
+
+Each service owns a schema (ADR 0002), and its tables change over time. The tool that applies those changes must work locally and on Always Free. The plan rules out Java tools such as Flyway and Liquibase, and prefers v1's Python runner, generalized.
+
+## Decision
+
+A small Python runner (python-oracledb, thin mode), run in Docker:
+
+- **One folder per schema, applied as that schema's owner,** so a migration can change only its own schema.
+- **An admin folder** runs as SYSTEM locally and ADMIN in the cloud. It creates each service's owner and runtime user with their minimal grants (ADR 0002).
+- **Each service folder's first migrations** create its tables and grant the runtime user its schema privilege, once.
+- **Tracking:** applied files are recorded in a `SCHEMA_MIGRATIONS` table in each schema, with a SHA-256 of each file. Applied files are skipped. An applied file whose contents changed is an error.
+- **Forward only.** There are no down migrations; a fix is a new file.
+- **Placeholders:** `{{NAME}}` is filled from the environment variable `MIG_NAME`. Passwords and per-environment values stay out of the SQL files, such as the tablespace (`USERS` locally, `DATA` in the cloud). The checksum covers the unfilled text.
+- **One DDL change per file.** Oracle commits DDL immediately, so a file that fails halfway stays partly applied and unrecorded.
+
+Phase 1 rebuilds the runner from this design; the spike code is not carried over.
+
+## Evidence
+
+- Locally: applied per schema, a rerun skipped everything, and an edited applied file was refused.
+- In the cloud: applied as ADMIN, then as each owner, into tablespace `DATA`, in about 3 seconds. A rerun skipped everything.
+- On both: the runtime-user files, added later as `002`, applied on top of `001` while `001` was skipped.
+
+## Consequences
+
+- No JVM, and one small tool every language shares. The runner image (302 MB, Python slim) is only used for running migrations, never by a running service.
+- Each schema's history lives in its own schema, so a Data Pump backup of a schema (S5) carries its migration history with it.
+- Running the admin folder needs the ADMIN password, so keep its use to whatever applies migrations in Phase 1.
+
+## Where this will cause friction
+
+Most likely first. The fixes are proposals for Phase 1.
+
+1. **Parallel branches.** Always-on agents will open migration PRs in parallel. Two branches can each add a `003_…` file, or one can merge a file that sorts before one already applied. The runner applies any unapplied file in name order without noticing, so environments can end up applying the same files in different orders. *Fix:* the runner refuses an unapplied file that sorts before the newest applied one. CI refuses a PR whose new files don't sort after everything on `main`, so the later branch renumbers when it rebases.
+2. **Edits to deployed files go unnoticed until deploy.** The checksum check only fires where a file was already applied. CI starts from a fresh database, so a PR that edits an old migration passes CI and fails in production. *Fix:* a CI check that migration files already on `main` are unchanged.
+3. **Two runs at once.** Two deploys, or a deploy and a manual run, can apply the same file twice. The second fails partway, because DDL commits immediately. A table lock wouldn't help, since each DDL statement's commit releases it. *Fix:* one runner at a time, through a deploy queue or a database lock that survives commits.
+4. **The runner holds every owner's password, plus ADMIN's.** With runtime users, owners exist only for migrations. *Fix to test:* make owners schema-only accounts (no password) and let one migrator user sign in through them (proxy authentication). That leaves one secret instead of one per service.
+5. **Restoring a schema (S5).** A schema's backup carries its own migration history but not the admin folder's: that lives in ADMIN's schema, along with the users. A restore into a fresh database must run the admin folder first. And if the backup doesn't carry the schema-privilege grant, the runner skips the recorded grant file and the runtime user has no access. *S5 checks this.*
+6. **Rolling back a service.** Forward-only means older code must keep working against the newer schema. Renames and drops take two releases: add the new form, move the code over, then remove the old form.
+7. **Keycloak manages its own schema** at startup (ADR 0002). Its schema sits outside this runner, apart from the admin folder creating its users.
+8. **Statement splitting.** A statement ends at a line ending in `;`. PL/SQL is recognized only by a block's first line (`BEGIN`, `DECLARE`, `CREATE … PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE`). JavaScript modules (`CREATE MLE MODULE`) would be cut at their first `;`, as would a statement with a comment line ending in `;`. Rare while namuroh avoids PL/SQL.
+9. **Deleted or renamed files** that were already applied aren't reported. *Fix:* the runner lists recorded files missing from disk.
+
+## Open, for Phase 1
+
+- What applies migrations: a deploy step before new service versions start, or each service at startup. A deploy step keeps DDL rights and every migration secret out of running services, and runtime users (ADR 0002) assume it.
+- Whether to add a check that fails when a migration file has more than one DDL statement.
