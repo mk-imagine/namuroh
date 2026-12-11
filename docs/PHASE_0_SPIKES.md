@@ -1,6 +1,6 @@
 # namuroh — Phase 0: Spikes
 
-**Status:** Draft, last updated 2026-12-07
+**Status:** Draft, last updated 2026-12-10
 **Goal:** Prove the risky assumptions with small, throwaway experiments before writing any product code. Each spike ends in a written decision (ADR). Spike code is not carried into Phase 1.
 
 ---
@@ -29,10 +29,17 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | The sign-in provider is Keycloak, storing its data in its own Oracle schema | Mark, 2026-12-07 |
 | Prefer lightweight tools and libraries; avoid heavy frameworks and runtimes. Keycloak is a deliberate exception (see below) | Mark, 2026-12-07 |
 | Repo is `namuroh` (private on GitHub); the v1 `namu` repo stays as a reference | Mark, 2026-12-07 |
-| OCI home region is San Jose (to confirm in S0) | Mark, 2026-12-07 |
+| OCI home region is San Jose (confirmed 2026-12-10; it is the tenancy's only subscribed region) | Mark, 2026-12-07 |
+| namuroh runs in its own OCI tenancy, `namuroh`, apart from namurim's `qweezy` | Mark, 2026-12-10 |
+| The `namuroh` tenancy holds production only. Development databases, Phase 0's included, go in the `qweezy` tenancy beside namurim (compartment `namuroh-dev`). Production data never leaves `namuroh` (see ADR 0001) | Mark, 2026-12-10 |
+| A $1 monthly budget on the whole tenancy (`namuroh-any-spend`) emails the tenancy's sign-in address on any actual spend (1%, about a cent) and on a forecast of $1. Created in the console; Phase 1's Terraform takes it over | Mark, 2026-12-10 |
+| VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | Mark, 2026-12-10 |
+| Every Always Free database gets a daily keep-alive query, as a user that can only sign in, plus Oracle's stop and deletion warnings by email. Always Free stops a database after 7 days without activity, and may delete one that stays stopped for 90 days. `namuroh-dev`'s runs on namurim (namurim decision 59). Production's runs on production's own server (Phase 1) | Mark, 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
 | The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
-| Services identify a user by a namuroh user ID carried in a custom token claim, never by the sign-in provider's internal ID | Proposed, 2026-12-07 |
+| Services identify a user by `namuroh_uid`, a custom token claim. They read only the claims in S3's claims contract, never `sub` or provider-specific claims such as `realm_access` | Mark, 2026-12-10 (proposed 2026-12-07) |
+| `namuroh_uid` is Keycloak's user ID, a random UUID that Keycloak's built-in User Property mapper puts into the claim. Every user has one in their first token, however they arrived (password, an outside provider such as LinkedIn, an admin, an import). Exports and imports keep it (checked 2026-12-10). Our own sign-in provider, if we build one, adopts these IDs as its user keys and issues new ones in Oracle with `UUID()`. A separate registry of IDs is needed only for a third-party provider that can't keep them, and would be seeded with the existing IDs. Wherever `namuroh_uid` is stored as a user's identity, it is a primary key or unique column, so the database refuses a duplicate rather than letting two users share an ID. Keycloak's `USER_ENTITY.ID` already is one | Mark, 2026-12-10 |
+| Each service takes the token issuer and its key URL as configuration, so changing sign-in providers changes settings, not code | Mark, 2026-12-10 |
 
 ## Assumptions to confirm
 
@@ -55,7 +62,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 **Compute:**
 - Oracle's Always Free docs now give "all tenancies" 1,500 OCPU-hours and 9,000 GB-hours of Ampere A1 a month, which is 2 OCPUs and 12 GB (half the old 4 / 24). Oracle never announced the cut.
 - Oracle's price list says something different for paid tenancies: it still bills A1 at $0 up to 3,000 OCPU-hours and 18,000 GB-hours a month (parts B93297 and B93298), enough for 4 OCPUs and 24 GB around the clock.
-- Mark's account is pay-as-you-go, so he will run a 4 OCPU / 24 GB VM and watch his billing to settle which applies. If Oracle charges for the amount above 2 / 12, it costs about $28 a month; scale back to 2 / 12.
+- Mark's account is pay-as-you-go, so he will run a 4 OCPU / 24 GB VM and watch his billing to settle which applies. If Oracle charges for the amount above 2 / 12, it costs about $28 a month; scale back to 2 / 12. v1's bill has since answered this for April to December 2026 (see the next section).
 
 **Drivers and local database:**
 - Oracle Database Free container images have native arm64 builds (`gvenzl/oracle-free`, and Oracle's own `container-registry.oracle.com/database/free`).
@@ -66,6 +73,29 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 - **Keycloak** (chosen) supports Oracle (19c and 23ai/26ai) and runs on the JVM. Its sizing guide plans about 1,250 MB of memory per instance (about 1,000 MB idle), roughly 10% of a 12 GB VM. The Oracle JDBC driver is not bundled, so it needs a small custom image.
 - **Rauthy** (fallback): Rust, about 35–65 MB of memory for small setups, embedded storage by default, admin UI, passkeys, encrypted backups to S3-compatible storage. It cannot use Oracle.
 - **Pocket ID** (Go): passkey-only sign-in, single binary, SQLite by default.
+
+---
+
+## Facts checked on 2026-12-10
+
+From the `namuroh` tenancy's console: Resource Explorer, the Always Free create dialog, and Cost Analysis for Mar 1 to Dec 10, 2026.
+
+**The tenancy before S0:**
+- Created 2026-03-22. San Jose is its only subscribed region, and root was its only compartment.
+- Nothing was active: only the IAM defaults from sign-up, plus v1's custom image `namu-forge-baseline-2026-03-31`, already deleted. There was no budget.
+- The Always Free create dialog in San Jose offers 26ai (the default) and 19c. The form otherwise defaults to a paid database (2 ECPUs, 1 TB), so check the Always Free switch.
+
+**v1's bill, from sign-up to the Dec 7 teardown:**
+- **$45.57 in all.** $45.40 was one 150 GB block volume at Balanced performance (10 performance units per GB): $27.24 for storage at $0.0255 per GB-month, and $18.16 for performance units at $0.0017 per unit per GB-month. It existed from the end of April until the teardown, about $6.20–6.40 a month. The other $0.17 was custom image storage.
+- **Boot volumes were free.** The two VMs' boot volumes, about 94 GB together, were billed under "Block Volume - Free" at $0. That includes the boot volume of the VM that was stopped for most or all of the period.
+- **The block volume was billed in full,** although 94 + 150 = 244 GB is only 44 GB over the 200 GB of boot and block storage that Oracle's Always Free page describes. See open question 5.
+- **Images and backups were not the cost.** The custom image (about 11 GB) is billed on its own line, Compute / Custom Image Storage, not as block storage. No volume backups appear in the usage at all.
+- **A1 at 4 OCPU / 24 GB was billed $0.** One VM ran 4 OCPUs and 24 GB around the clock from April to the teardown (2,976 OCPU-hours and 17,856 GB-hours in each 31-day month), and A1 cost $0.00 every month. The tenancy is pay-as-you-go: it was billed for storage. This supports the price-list reading above over the Always Free page's 2 / 12.
+
+**Where Phase 0's database lives:**
+- S0 first created `namuroh-p0` in a `phase0` compartment of the `namuroh` tenancy. The same day, development moved to `qweezy`: `namuroh-dev` (26ai, 23.26.4.1.0, Transaction Processing) in its compartment `namuroh-dev`. `namuroh-p0` and `phase0` were then deleted, leaving `namuroh` with only the IAM defaults and its budget.
+- `qweezy` is also in San Jose. Before this, it held only namurim and its budget, with no databases.
+- Both tenancies' allow lists hold the Mac and namurim for Phase 0. In Phase 1, production's list drops namurim.
 
 ---
 
@@ -99,10 +129,11 @@ Keycloak is the one deliberate exception to the lightweight rule. Its weight buy
 **The cost:** about 1.25 GB of memory, a Java runtime, a custom image to add the Oracle JDBC driver, about 5 of the database's 30 sessions, and a larger admin model to learn.
 
 **Keeping a later switch cheap.** Whether we move to our own provider or back to a lighter one, no service should have to change. That holds if:
-1. services use the namuroh user ID from a custom claim (decided above), not Keycloak's internal ID;
-2. realms, clients and groups are defined as code (a realm file imported at startup), so they can be recreated in any provider;
-3. user exports include password hashes (S2 checks this);
-4. we accept that users re-register passkeys, since most providers cannot import them.
+1. services read only the claims in the claims contract, `namuroh_uid` above all, never `sub` or Keycloak-specific claims (decided above). A new provider then has to reproduce just that list, and keep each user's `namuroh_uid`;
+2. services take the issuer and its key URL as configuration (decided above);
+3. realms, clients and groups are defined as code (a realm file imported at startup), so they can be recreated in any provider;
+4. user exports include IDs and password hashes. S2 found Argon2id with standard parameters, which another provider, or our own, can verify as they are;
+5. we accept that users re-register passkeys, since most providers cannot import them. Our own provider might keep them, since a passkey belongs to the sign-in domain rather than the software, if it keeps the domain and imports the public keys (not verified).
 
 ---
 
@@ -123,7 +154,7 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **If 26ai is not offered:** options include 19c in the cloud with 26ai locally (plus a test job against a cloud dev database to catch version differences). Bring this to Mark; do not choose silently.
 
-**Note:** Phase 0 data is disposable. The database stops after 7 days without activity; restart it when work resumes.
+**Note:** Phase 0 data is disposable, and its database is `namuroh-dev` in the `qweezy` tenancy. Always Free stops a database after 7 days without activity, so a daily query from namurim keeps it running, and Oracle emails a warning before any stop. If it stops anyway, start it in the `qweezy` console.
 
 **Output:** ADR on the database version and connection mode.
 
@@ -174,18 +205,21 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **Steps:**
 1. The Rust gateway signs users in with Keycloak (authorization code flow with PKCE). It keeps the session in Redis, gives the browser an httpOnly cookie, and forwards an access token to services.
-2. Two hello services, one in Go and one in Python, check each token's signature, issuer, audience, expiry and group claim against Keycloak's published keys. They identify the user by `namuroh_uid`.
+2. Two hello services, one in Go and one in Python, check each token's signature, issuer, audience, expiry and group claim against Keycloak's published keys. They identify the user by `namuroh_uid`, which the realm now fills from Keycloak's user ID instead of S2's hand-set attribute. Both take the issuer and key URL as configuration.
 3. Add a third service the test user is not allowed to use.
 4. Decide how the gateway gets a token each service accepts: one token for all services, or one per service.
+5. Add a stand-in for an outside sign-in provider such as LinkedIn: a second Keycloak realm that the `namuroh` realm uses as an OpenID Connect identity provider. A user who exists only in the stand-in signs in to namuroh through it for the first time. Tests can't sign in to LinkedIn itself, and personal sign-ins stay off namurim, so this is how automated tests cover outside providers.
 
 **Pass:** an automated test shows that:
 - the user signs in once, opens service A, then opens service B without signing in again;
 - service C refuses the user;
 - calling a service directly without the gateway, or with a forged or expired token, fails;
 - after signing out, A and B both require sign-in again;
-- after Keycloak's signing key is rotated, services keep working without a restart.
+- after Keycloak's signing key is rotated, services keep working without a restart;
+- a user's first sign-in through the stand-in provider yields a token that already carries a `namuroh_uid`, which A and B accept, and signing in again yields the same `namuroh_uid`;
+- a service refuses a token that has no `namuroh_uid`.
 
-**Output:** ADRs on token contents (the claims contract), gateway responsibilities, and the per-service auth checklist.
+**Output:** ADRs on token contents (the claims contract: exactly which claims services may read, and where `namuroh_uid` comes from), gateway responsibilities, and the per-service auth checklist.
 
 ### S4 — Contracts and generated types
 
@@ -208,8 +242,9 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **Steps:**
 1. Export one service schema and the Keycloak schema with Data Pump, run from SQL, and copy the files to OCI Object Storage.
-2. Restore them into the second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak.
+2. Restore them into `qweezy`'s second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak. Phase 0's data is disposable, so `qweezy` is fine here. Production's restore drills stay inside `namuroh`: its second Always Free slot, created for the drill and deleted afterward, or a local database on the Mac.
 3. Decide how backups are scheduled (cron on the VM, or a scheduled job in the database).
+4. Check whether Data Pump can encrypt its files on Always Free. Encrypted files could keep a copy of production's backups outside `namuroh`, as long as the key stays out of `qweezy` and off namurim.
 
 **Pass:** the restore produces identical data and a working sign-in. Record the time taken and the file sizes.
 
@@ -249,10 +284,12 @@ The cloud database allows 30 concurrent sessions. Keycloak takes about 5. Reserv
 
 ## Open questions
 
-1. Whether San Jose offers Always Free 26ai (S0).
-2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
+1. **Answered 2026-12-10:** San Jose offers Always Free 26ai, and 19c (S0).
+2. Whether the pay-as-you-go account gets 4 OCPU / 24 GB free (Mark's billing test). **Answered for April to December 2026:** v1 ran a 4 / 24 VM in the `namuroh` tenancy at $0 (see Facts checked on 2026-12-10). Oracle cut its documented allowance without announcing it, so the budget alert keeps watching. A December 2026 comparison found no other provider with a permanently free VM larger than Oracle's.
 3. Staging, for Phase 1 with deployment and CI. If agents on namurim are to check the deployed site in a browser, it needs a public HTTPS address (their browser refuses private addresses, the VCN and WireGuard included) and a test account made for staging (personal sign-ins stay off namurim). CI deploys it, not an agent, so production credentials never reach namurim, which runs in its own tenancy for that reason (namurim decision 3). Browser tests during development don't need staging: Hurl and Playwright run in containers next to the app.
 4. Where CI runs, for Phase 1. Not on the production VM: CI runs every pushed branch, including the agents' unreviewed ones, so a runner there would let namurim's agents run code beside production's credentials, and a heavy run would compete with production for memory. The working plan: tests and image builds on GitHub's hosted runners (check arm64 availability for private repos, or cross-build); images released after a merge to `main`, to GitHub's container registry, by digest with build attestations; and pull-based deployment, where a small service on the VM verifies and pulls each new release, holding only a read-only registry token. If hosted runners become too slow, a separate small CI VM, apart from both namurim and production.
+5. Block storage, before Phase 1 sizes the VM's disks. v1's 150 GB block volume was billed in full, although the boot volumes used only about 94 GB of the 200 GB that Oracle's Always Free page describes (see Facts checked on 2026-12-10). Find out why. Until then, assume only boot volumes are free, and add no block volumes.
+6. VM backups, for Phase 1. Decided: rotating volume backups within Always Free's 5 (Oracle's Always Free page gives 5 volume backups in total), always leaving at least 1 slot free. To settle: whether a backup policy's retention can do the rotation by itself, or a scheduled job must delete the oldest backup first; which volumes to back up, including the boot volume of any stopped VM; whether custom images count against the 5 (v1's bill shows them on a separate line); and a restore drill. VM backups bring a machine back quickly. They don't replace S5: all data still lives in Oracle and is backed up there. The limit is per tenancy, so namurim's backups in `qweezy` don't count against it.
 
 ---
 
