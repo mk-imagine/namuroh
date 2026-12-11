@@ -134,6 +134,17 @@ From `out/results-cloud.txt` and `out/results-cloud-storage.txt` on namurim. nam
 | Keycloak on the drill database, as its runtime user, validate only, no realm import, from namurim | Ready in 11 s; alice signs in through it with the same `namuroh_uid` |
 | The whole drill, from the download to the sign-in | 94 s |
 
+**Sessions,** for the connection budget, on namuroh-dev from the Mac (`measure-sessions`, `session-limit`, `profile-limit`, `backup-cap`):
+
+| Check | Result |
+|---|---|
+| The limit | `sessions` is 30. With 30 open, the 31st connection was closed by the database: `DPY-4011: the database or network closed the connection`, with no Oracle error |
+| What counts | Every user session: client connections, a scheduler job's session, Data Pump's master and worker, and Oracle's own scheduler jobs (one, as SYS, in three of the runs) |
+| The nightly job | 3 sessions more than before, for 84 s: the scheduler job (under the job's creator), Data Pump's master and its worker (under `db_backup`) |
+| An export job due while all 30 are taken | Doesn't start, and nothing records it: `SCHEDULED`, no run, no failure. Once sessions were free it started about 10.5 minutes after it was due, and succeeded. A first run, stopped 9 minutes after the job was due, had seen it still waiting. The same job with sessions free ran at once (83 s) |
+| A profile with `SESSIONS_PER_USER 2` (`resource_limit` is `TRUE`) | A throwaway user opened 2 sessions; the third got `ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit` |
+| `db_backup` capped at 2, then 1, by a profile | The export job still succeeded both times (71 s), with Data Pump's 2 sessions under `db_backup`: a profile limits sign-ins, not Data Pump's sessions |
+
 ## Findings
 
 1. **Nothing needs the database's file system.** Data Pump runs from `DBMS_DATAPUMP`, and files go in and out of `DATA_PUMP_DIR` through SQL. That is all Autonomous Database allows, so the same calls should work there; only the copy to Object Storage changes (`DBMS_CLOUD`).
@@ -153,6 +164,8 @@ From `out/results-cloud.txt` and `out/results-cloud-storage.txt` on namurim. nam
 13. **The job needs the dump password inside the database.** It's in a table that `db_backup` owns, which ADMIN can read too, and anyone who can read it can read the data directly. The password protects the files outside the database; it must also be kept outside (KeePassXC), since a lost database takes the table with it.
 14. **The times are fixed costs:** about 70 s per export of 68 MB of schemas, of which the data is a small part.
 15. **A drill database needs only read access, through its own resource principal.** A dynamic group for its OCID and an inspect-and-read policy on the bucket worked at once, so the drill needs no secret beyond the new database's ADMIN password and the dump password. A new Always Free database was available about 3 minutes after the create, and the whole drill took under 2 minutes after that.
+16. **The 30 sessions are shared with the backup and with Oracle's own jobs,** and a full database fails quietly. A connection past the limit is dropped without an Oracle error, and a job due then waits about 10 minutes, unrecorded, before it starts. So each component's sessions need a cap, and something outside the database must notice a backup that is late.
+17. **A profile can cap each user's sign-ins** (`SESSIONS_PER_USER`), so a pool set too high is refused (`ORA-02391`) instead of taking other services' sessions. It doesn't cap Data Pump's sessions, so the backup's 3 are reserved, not enforced.
 
 ## For the ADR (backups and restore drills)
 
@@ -177,4 +190,5 @@ Proposed, for review:
 
 1. A lifecycle rule for retention, and a check that the database can't overwrite an object either (`OBJECT_OVERWRITE` isn't granted).
 2. The outside check that the newest backup is recent.
-3. Left in `qweezy` after the drill: the bucket with one encrypted backup (7.0 MB) and its log, both dynamic groups and both policies. `namuroh-drill` was terminated, so `namuroh-dev-drill` matches nothing now.
+3. Whether a backup that starts with only 1 or 2 sessions free fails or waits: the session check stopped before the delayed job retried with 2 free.
+4. Left in `qweezy` after the drill: the bucket with two encrypted backups (7.0 MB each, the second from `measure-sessions`) and their logs, both dynamic groups and both policies. `namuroh-drill` was terminated, so `namuroh-dev-drill` matches nothing now.

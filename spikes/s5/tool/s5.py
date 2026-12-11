@@ -583,6 +583,209 @@ def cmd_target_download(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+SESSION_SAMPLE = """
+select s.type, nvl(s.username, '-') username,
+       case when s.program like '%(DM%' then 'Data Pump master'
+            when s.program like '%(DW%' then 'Data Pump worker'
+            when s.program like '%(J0%' then 'scheduler job'
+            when s.type = 'BACKGROUND' then 'background'
+            else 'client' end kind,
+       count(*)
+from v$session s
+group by s.type, nvl(s.username, '-'),
+         case when s.program like '%(DM%' then 'Data Pump master'
+              when s.program like '%(DW%' then 'Data Pump worker'
+              when s.program like '%(J0%' then 'scheduler job'
+              when s.type = 'BACKGROUND' then 'background'
+              else 'client' end"""
+
+
+def cmd_measure_sessions(args: argparse.Namespace) -> None:
+    """Counts the source's sessions while the nightly job runs. ADMIN creates the job in db_backup's schema."""
+    with connect("source") as conn:
+        cur = conn.cursor()
+        def sample() -> dict:
+            cur.execute(SESSION_SAMPLE)
+            return {(t, u, k): n for t, u, k, n in cur.fetchall()}
+        def users(snap: dict) -> int:
+            return sum(n for (t, _, _), n in snap.items() if t == "USER")
+        for q in ("select name, value from v$parameter where name in ('sessions', 'processes', 'parallel_max_servers') order by 1",
+                  "select resource_name, current_utilization, max_utilization, limit_value from v$resource_limit "
+                  "where resource_name in ('sessions', 'processes') order by 1"):
+            try:
+                cur.execute(q)
+                print(f"INFO {[tuple(r) for r in cur.fetchall()]}")
+            except oracledb.DatabaseError as e:
+                print(f"INFO {q.split()[3]}: {str(e).splitlines()[0]}")
+        base = sample()
+        print(f"INFO before the job: {users(base)} user sessions (this one included): "
+              + ", ".join(f"{u}/{k} {n}" for (t, u, k), n in sorted(base.items()) if t == "USER"))
+        name = "DB_BACKUP.S5_SESSIONS"
+        action = BACKUP_JOB.format(file=args.file, schemas=schema_list(), rp=RP, uri=os.environ["BUCKET_URI"]).strip()
+        action = action.replace("'S5_BACKUP_JOB'", "'S5_SESSIONS_JOB'")
+        cur.execute("begin begin dbms_scheduler.drop_job(:n, true); exception when others then null; end; end;", n=name)
+        cur.execute("select systimestamp from dual")
+        since = cur.fetchone()[0]
+        cur.execute("""begin dbms_scheduler.create_job(job_name => :n, job_type => 'PLSQL_BLOCK', job_action => :a,
+                             start_date => systimestamp, enabled => true, auto_drop => false); end;""", n=name, a=action)
+        peak, peak_snap, samples, start = 0, base, 0, time.monotonic()
+        while time.monotonic() - start < 900:
+            snap = sample()
+            samples += 1
+            if users(snap) > peak:
+                peak, peak_snap = users(snap), snap
+            cur.execute("select status, run_duration from dba_scheduler_job_run_details "
+                        "where owner = 'DB_BACKUP' and job_name = 'S5_SESSIONS' and log_date >= :t", t=since)
+            row = cur.fetchone()
+            if row:
+                break
+            time.sleep(0.5)
+        status, took = row or ("TIMEOUT", None)
+        print(f"{'PASS' if status == 'SUCCEEDED' else 'FAIL'} the nightly job as db_backup: {status}, run {took}, {samples} samples")
+        print(f"INFO peak during the job: {peak} user sessions, {peak - users(base)} more than before: "
+              + ", ".join(f"{u}/{k} {n}" for (t, u, k), n in sorted(peak_snap.items()) if t == "USER"))
+        print(f"INFO after the job: {users(sample())} user sessions")
+
+
+def cmd_session_limit(args: argparse.Namespace) -> None:
+    """Opens sessions until the source refuses one, then runs an export job with none free and with 2 free."""
+    mon = connect("source")
+    cur = mon.cursor()
+    def users() -> dict:
+        cur.execute(SESSION_SAMPLE)
+        return {(u, k): n for t, u, k, n in cur.fetchall() if t == "USER"}
+    def show(snap: dict) -> str:
+        return f"{sum(snap.values())} user sessions: " + ", ".join(f"{u}/{k} {n}" for (u, k), n in sorted(snap.items()))
+    print(f"INFO before: {show(users())}")
+    cur.execute("select name, value from v$parameter where name in ('job_queue_processes') order by 1")
+    print(f"INFO {[tuple(r) for r in cur.fetchall()]}")
+    held, err, start = [], None, time.monotonic()
+    while len(held) < (0 if args.control else 45):
+        try:
+            held.append(connect("source"))
+        except oracledb.DatabaseError as e:
+            err = str(e).splitlines()[0]
+            break
+    print(f"INFO opened {len(held)} more sessions in {time.monotonic() - start:.0f} s, then: {err or 'no refusal by 45'}")
+    print(f"INFO at the limit: {show(users())}")
+    name, f = "DB_BACKUP.S5_LIMIT", "limit.dmp"
+    action = EXPORT_BLOCK.format(job="S5_LIMIT_DP", file=f, schemas=schema_list()).strip()
+    cur.execute("begin begin dbms_scheduler.drop_job(:n, true); exception when others then null; end; end;", n=name)
+    cur.execute("select systimestamp from dual")
+    since = cur.fetchone()[0]
+    cur.execute("""begin dbms_scheduler.create_job(job_name => :n, job_type => 'PLSQL_BLOCK', job_action => :a,
+                         start_date => systimestamp, enabled => true, auto_drop => false); end;""", n=name, a=action)
+    def job() -> tuple:
+        cur.execute("select state, run_count, failure_count from dba_scheduler_jobs where owner = 'DB_BACKUP' and job_name = 'S5_LIMIT'")
+        state = cur.fetchone()
+        cur.execute("select status, error#, substr(additional_info, 1, 300) from dba_scheduler_job_run_details "
+                    "where owner = 'DB_BACKUP' and job_name = 'S5_LIMIT' and log_date >= :t order by log_date", t=since)
+        return state, cur.fetchall()
+    phases = ((("control", 0, 240),) if args.control else
+              (("none free", 0, 60), ("all free", len(held), args.wait_after)) if args.wait_after else
+              (("none free", 0, 60), ("2 free", 2, 240), ("all free", len(held), 240)))
+    for phase, free, wait in phases:
+        for c in held[:free]:
+            c.close()
+        held = held[free:]
+        t0 = time.monotonic()
+        peak = {}
+        while time.monotonic() - t0 < wait:
+            snap = users()
+            if sum(snap.values()) > sum(peak.values()):
+                peak = snap
+            state, runs = job()
+            if runs:
+                break
+            time.sleep(1 if wait <= 240 else 10)
+        print(f"INFO job, {phase}: state {state}, runs {[(r[0], r[1], (r[2] or '').replace(chr(10), ' ')) for r in runs]} "
+              f"after {time.monotonic() - t0:.0f} s; peak {show(peak)}")
+        if runs:
+            break
+    cur.execute("select count(*) from dba_datapump_jobs where job_name = 'S5_LIMIT_DP'")
+    print(f"INFO Data Pump jobs left named S5_LIMIT_DP: {cur.fetchone()[0]}")
+    for c in held:
+        c.close()
+    cur.execute("begin begin dbms_scheduler.drop_job(:n, true); exception when others then null; end; end;", n=name)
+    for n in (f, f + ".log"):
+        cur.execute("begin dbms_cloud.delete_file('DATA_PUMP_DIR', :n); exception when others then null; end;", n=n)
+    print(f"INFO after: {show(users())}")
+    mon.close()
+
+
+def cmd_profile_limit(args: argparse.Namespace) -> None:
+    """Checks that a profile's SESSIONS_PER_USER caps one user's sessions, with a throwaway user."""
+    import secrets
+    pw = "S5a" + secrets.token_hex(8) + "x9Z"
+    with connect("source") as conn:
+        cur = conn.cursor()
+        cur.execute("select value from v$parameter where name = 'resource_limit'")
+        print(f"INFO resource_limit = {cur.fetchone()[0]}")
+        for q in ("drop user s5_limit cascade", "drop profile s5_two cascade"):
+            try:
+                cur.execute(q)
+            except oracledb.DatabaseError:
+                pass
+        cur.execute("create profile s5_two limit sessions_per_user 2")
+        cur.execute(f'create user s5_limit identified by "{pw}" profile s5_two')
+        cur.execute("grant create session to s5_limit")
+        held, err = [], None
+        while len(held) < 5:
+            try:
+                held.append(connect("source", "s5_limit", pw))
+            except oracledb.DatabaseError as e:
+                err = str(e).splitlines()[0]
+                break
+        print(f"{'PASS' if len(held) == 2 and err else 'FAIL'} a profile with SESSIONS_PER_USER 2: "
+              f"{len(held)} sessions opened, then {err or 'no refusal by 5'}")
+        for c in held:
+            c.close()
+        cur.execute("drop user s5_limit cascade")
+        cur.execute("drop profile s5_two cascade")
+        print("INFO dropped the user and the profile")
+
+
+def cmd_backup_cap(args: argparse.Namespace) -> None:
+    """Caps db_backup's sessions with a profile, then runs an export job in its schema (created by ADMIN)."""
+    mon = connect("source")
+    cur = mon.cursor()
+    cur.execute("select profile from dba_users where username = 'DB_BACKUP'")
+    before = cur.fetchone()[0]
+    f = "cap.dmp"
+    try:
+        cur.execute(f"create profile s5_backup_cap limit sessions_per_user {int(args.cap)}")
+        cur.execute("alter user db_backup profile s5_backup_cap")
+        action = EXPORT_BLOCK.format(job="S5_CAP_DP", file=f, schemas=schema_list()).strip()
+        cur.execute("select systimestamp from dual")
+        since = cur.fetchone()[0]
+        cur.execute("""begin dbms_scheduler.create_job(job_name => 'DB_BACKUP.S5_CAP', job_type => 'PLSQL_BLOCK', job_action => :a,
+                             start_date => systimestamp, enabled => true, auto_drop => false); end;""", a=action)
+        peak, row, t0 = {}, None, time.monotonic()
+        while time.monotonic() - t0 < 300:
+            cur.execute(SESSION_SAMPLE)
+            snap = {(u, k): n for t, u, k, n in cur.fetchall() if t == "USER"}
+            if sum(snap.values()) > sum(peak.values()):
+                peak = snap
+            cur.execute("select status, error#, substr(additional_info, 1, 400) from dba_scheduler_job_run_details "
+                        "where owner = 'DB_BACKUP' and job_name = 'S5_CAP' and log_date >= :t", t=since)
+            row = cur.fetchone()
+            if row:
+                break
+            time.sleep(0.5)
+        status, code, info = row or ("TIMEOUT", None, None)
+        print(f"INFO db_backup capped at {args.cap}: job {status} (error {code}) after {time.monotonic() - t0:.0f} s; "
+              f"{(info or '').replace(chr(10), ' ')}")
+        print("INFO peak: " + ", ".join(f"{u}/{k} {n}" for (u, k), n in sorted(peak.items())))
+    finally:
+        cur.execute("begin begin dbms_scheduler.drop_job('DB_BACKUP.S5_CAP', true); exception when others then null; end; end;")
+        cur.execute(f"alter user db_backup profile {before}")
+        cur.execute("begin execute immediate 'drop profile s5_backup_cap cascade'; exception when others then null; end;")
+        for n in (f, f + ".log"):
+            cur.execute("begin dbms_cloud.delete_file('DATA_PUMP_DIR', :n); exception when others then null; end;", n=n)
+        cur.execute("select profile from dba_users where username = 'DB_BACKUP'")
+        print(f"INFO db_backup's profile back to {cur.fetchone()[0]}")
+        mon.close()
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(required=True)
@@ -607,6 +810,10 @@ def main() -> None:
     s = sub.add_parser("delete-object"); s.add_argument("object"); s.set_defaults(f=cmd_delete_object)
     s = sub.add_parser("download"); s.add_argument("object"); s.add_argument("file"); s.set_defaults(f=cmd_download)
     s = sub.add_parser("target-download"); s.add_argument("object"); s.add_argument("file"); s.set_defaults(f=cmd_target_download)
+    s = sub.add_parser("measure-sessions"); s.add_argument("file"); s.set_defaults(f=cmd_measure_sessions)
+    s = sub.add_parser("session-limit"); s.add_argument("--control", action="store_true"); s.add_argument("--wait-after", type=int, default=0); s.set_defaults(f=cmd_session_limit)
+    s = sub.add_parser("profile-limit"); s.set_defaults(f=cmd_profile_limit)
+    s = sub.add_parser("backup-cap"); s.add_argument("cap"); s.set_defaults(f=cmd_backup_cap)
     s = sub.add_parser("cleanup"); s.set_defaults(f=cmd_cleanup)
     s = sub.add_parser("probe"); s.set_defaults(f=cmd_probe)
     s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)
