@@ -108,5 +108,7 @@ services:
       DUMP_PASSWORD: ${DUMP_PASSWORD:?set in .env}
       DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:?set in .env}
       WRONG_PASSWORD: not-the-dump-password
-      S3_CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
-      S3_TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}
+      # The sign-in check: S3's realm here, S2's in the cloud half.
+      CHECK_CLIENT: s3-check
+      CHECK_SECRET: ${S3_CHECK_SECRET:?set in .env}
+      TEST_PASSWORD: ${S3_TEST_PASSWORD:?set in .env}

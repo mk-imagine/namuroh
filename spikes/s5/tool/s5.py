@@ -31,9 +31,17 @@ CHUNK = 32767
 MARKER = "s5 plaintext marker 7f3a9c"
 
 
-def connect(which: str, user: str = "system", password: str | None = None) -> oracledb.Connection:
-    dsn = os.environ["SOURCE_DSN" if which == "source" else "TARGET_DSN"]
-    return oracledb.connect(user=user, password=password or os.environ["ADMIN_PASSWORD"], dsn=dsn)
+def connect(which: str, user: str | None = None, password: str | None = None) -> oracledb.Connection:
+    """The source's admin is ADMIN on Autonomous Database, SYSTEM locally."""
+    if which == "source":
+        dsn = os.environ["SOURCE_DSN"]
+        user = user or os.environ.get("SOURCE_ADMIN_USER", "system")
+        password = password or os.environ.get("SOURCE_ADMIN_PASSWORD") or os.environ["ADMIN_PASSWORD"]
+    else:
+        dsn = os.environ["TARGET_DSN"]
+        user = user or "system"
+        password = password or os.environ["ADMIN_PASSWORD"]
+    return oracledb.connect(user=user, password=password, dsn=dsn)
 
 
 def schema_list() -> str:
@@ -286,12 +294,15 @@ def cmd_app_check(args: argparse.Namespace) -> None:
 def cmd_signin(args: argparse.Namespace) -> None:
     with connect("source") as conn:
         cur = conn.cursor()
-        cur.execute("""select u.id from svc_keycloak.user_entity u join svc_keycloak.realm r on r.id = u.realm_id
+        # S2's realm keeps namuroh_uid as a user attribute; S3's uses the user ID.
+        cur.execute("""select coalesce((select a.value from svc_keycloak.user_attribute a
+                                        where a.user_id = u.id and a.name = 'namuroh_uid'), u.id)
+                       from svc_keycloak.user_entity u join svc_keycloak.realm r on r.id = u.realm_id
                        where r.name = 'namuroh' and u.username = 'alice'""")
         alice = cur.fetchone()[0]
     body = urllib.parse.urlencode({
-        "grant_type": "password", "client_id": "s3-check", "client_secret": os.environ["S3_CHECK_SECRET"],
-        "username": "alice", "password": os.environ["S3_TEST_PASSWORD"], "scope": "openid"}).encode()
+        "grant_type": "password", "client_id": os.environ["CHECK_CLIENT"], "client_secret": os.environ["CHECK_SECRET"],
+        "username": "alice", "password": os.environ["TEST_PASSWORD"], "scope": "openid"}).encode()
     try:
         with urllib.request.urlopen(f"{args.url}/realms/namuroh/protocol/openid-connect/token", body, timeout=10) as r:
             token = json.load(r)["access_token"]
@@ -302,7 +313,7 @@ def cmd_signin(args: argparse.Namespace) -> None:
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     ok = claims.get("namuroh_uid") == alice
     print(f"{'PASS' if ok else 'FAIL'} alice signs in through {args.url}: namuroh_uid {claims.get('namuroh_uid')}, "
-          f"alice's ID in the source {alice}")
+          f"alice's namuroh_uid in the source {alice}")
 
 
 def cmd_writer(args: argparse.Namespace) -> None:
@@ -400,6 +411,30 @@ def cmd_damage(args: argparse.Namespace) -> None:
     print(f"damage: deleted {n} rows from svc_go.items in the target")
 
 
+def cmd_probe(args: argparse.Namespace) -> None:
+    """What the source offers: version, users, Data Pump roles, grants, storage."""
+    with connect("source") as conn:
+        cur = conn.cursor()
+        def q(label: str, sql: str) -> None:
+            try:
+                cur.execute(sql)
+                print(f"{label}: {[tuple(r) for r in cur.fetchall()]}")
+            except oracledb.DatabaseError as e:
+                print(f"{label}: {str(e).splitlines()[0]}")
+        q("version", "select banner_full from v$version")
+        q("user", "select user from dual")
+        q("users", "select username from dba_users where username like 'SVC%' or username in ('KEEPALIVE', 'DB_BACKUP') order by 1")
+        q("Data Pump roles", "select role from dba_roles where role like '%DATAPUMP%' order by 1")
+        q("my Data Pump roles", "select granted_role, admin_option from user_role_privs where granted_role like '%DATAPUMP%' order by 1")
+        q("my grantable system privileges", "select privilege from user_sys_privs where admin_option = 'YES' and privilege in "
+          "('CREATE SESSION', 'CREATE JOB', 'CREATE TABLE', 'CREATE PROCEDURE') order by 1")
+        q("directories", "select directory_name from dba_directories where directory_name like 'DATA_PUMP%'")
+        q("credentials", "select owner, credential_name from dba_credentials order by 1, 2")
+        q("schema MB", "select owner, round(sum(bytes) / 1048576, 1) from dba_segments where owner like 'SVC%' group by owner order by 1")
+        q("all segments GB", "select round(sum(bytes) / 1073741824, 2) from dba_segments")
+        q("files in DATA_PUMP_DIR", "select object_name, bytes from dbms_cloud.list_files('DATA_PUMP_DIR') order by 1")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(required=True)
@@ -416,6 +451,7 @@ def main() -> None:
     s = sub.add_parser("writer"); s.add_argument("seconds", type=int); s.set_defaults(f=cmd_writer)
     s = sub.add_parser("consistent"); s.add_argument("scn"); s.set_defaults(f=cmd_consistent)
     s = sub.add_parser("keys"); s.add_argument("urls", nargs="+"); s.set_defaults(f=cmd_keys)
+    s = sub.add_parser("probe"); s.set_defaults(f=cmd_probe)
     s = sub.add_parser("damage"); s.set_defaults(f=cmd_damage)
     s = sub.add_parser("schedule"); s.set_defaults(f=cmd_schedule)
     s = sub.add_parser("signin"); s.add_argument("url"); s.set_defaults(f=cmd_signin)
