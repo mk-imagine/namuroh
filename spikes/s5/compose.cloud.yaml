@@ -12,8 +12,10 @@ services:
       DB_PASSWORD: ${CLOUD_ADMIN_PASSWORD:?set in .env.cloud}
       MIG_DATA_TS: ${CLOUD_DATA_TS:?set in .env.cloud}
       MIG_DB_BACKUP_PASSWORD: ${CLOUD_DB_BACKUP_PASSWORD:?set in .env.cloud}
-    # The cloud's admin migrations only: S1's and S2's are applied there already.
-    entrypoint: ["sh", "-c", "mkdir -p /tmp/admin && cp /s1/_admin/*.sql /s2/_admin/*.sql /s5/migrations/_admin/*.sql /tmp/admin/ && python /app/migrate.py /tmp/admin"]
+      MIG_DATAPUMP_EXP_ROLE: DATAPUMP_CLOUD_EXP
+    # The cloud's admin migrations only (S1's and S2's are applied there
+    # already), plus the ones only Autonomous Database has.
+    entrypoint: ["sh", "-c", "mkdir -p /tmp/admin && cp /s1/_admin/*.sql /s2/_admin/*.sql /s5/migrations/_admin/*.sql /s5/migrations/_admin_cloud/*.sql /tmp/admin/ && python /app/migrate.py /tmp/admin"]
 
   tool:
     environment:

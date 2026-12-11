@@ -57,6 +57,7 @@ services:
       MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?set in .env}
       MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?set in .env}
       MIG_DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:?set in .env}
+      MIG_DATAPUMP_EXP_ROLE: DATAPUMP_EXP_FULL_DATABASE
 
   # The source's Keycloak: as its owner, importing S3's realm (alice, s3-check).
   keycloak:
