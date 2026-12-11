@@ -216,7 +216,7 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     with open(path, "wb") as f:
         f.write(data)
     print(f"fetch {args.file}: {len(data)} bytes in {time.monotonic() - start:.1f} s, "
-          f"sha256 {hashlib.sha256(data).hexdigest()[:16]}…, in plain text: "
+          f"sha256 {hashlib.sha256(data).hexdigest()[:16]}…, md5 {base64.b64encode(hashlib.md5(data).digest()).decode()}, in plain text: "
           + ", ".join(f"{w.decode()} {data.count(w)}" for w in (MARKER.encode(), b"alice", b"USER_ENTITY", b"CREATE TABLE")))
 
 
@@ -535,10 +535,10 @@ def cmd_backup_job(args: argparse.Namespace) -> None:
 def cmd_objects(args: argparse.Namespace) -> None:
     with backup_conn() as conn:
         cur = conn.cursor()
-        cur.execute("select object_name, bytes, last_modified from dbms_cloud.list_objects(:c, :u) order by 1",
+        cur.execute("select object_name, bytes, checksum, last_modified from dbms_cloud.list_objects(:c, :u) order by 1",
                     c=RP, u=os.environ["BUCKET_URI"])
-        for name, size, when in cur.fetchall():
-            print(f"object {name}: {size} bytes, {when}")
+        for name, size, checksum, when in cur.fetchall():
+            print(f"object {name}: {size} bytes, checksum {checksum}, {when}")
 
 
 def cmd_delete_object(args: argparse.Namespace) -> None:
