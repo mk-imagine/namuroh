@@ -1,0 +1,7 @@
+[package]
+name = "svc-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+oracledb = "=26.0.0-beta.6"

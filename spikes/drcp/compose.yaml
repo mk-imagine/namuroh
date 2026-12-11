@@ -1,0 +1,14 @@
+# DRCP on namuroh-dev, using S1's connection settings (gitignored there).
+#   docker compose run --rm py info|burst|latency|...      ./drivers.sh
+name: namuroh-drcp
+x-db: &db
+  env_file: ../s1/.env.cloud
+  environment:
+    DRCP_USER: ${DRCP_USER:-}
+    DRCP_PASSWORD: ${DRCP_PASSWORD:-}
+    DRCP_BOUNDARY: ${DRCP_BOUNDARY:-}
+services:
+  py: { <<: *db, build: ./py }
+  go: { <<: *db, build: ./go }
+  rust: { <<: *db, build: ./rust }
+  node: { <<: *db, build: ./node }
