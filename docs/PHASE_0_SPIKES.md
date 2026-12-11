@@ -110,7 +110,7 @@ From the `namuroh` tenancy's console: Resource Explorer, the Always Free create 
 | Rust database access | Oracle's `oracledb` crate (beta); fallback `oracle-rs` | No C client library |
 | Python database access | python-oracledb, thin mode | Already proven against Autonomous Database in v1 |
 | Migrations | The v1 `tools/migration-runner` (python-oracledb thin), generalized to one folder per schema | No Java tools (no Flyway, no Liquibase) |
-| Backups | Data Pump export run from SQL, copied to OCI Object Storage, for every schema including Keycloak's | One mechanism for all data (S5) |
+| Backups | Data Pump export run from SQL, copied to OCI Object Storage, for every schema including Keycloak's | One mechanism for all data: a nightly job in the database, encrypted, with no stored secret (S5, ADR 0009) |
 | Sign-in provider | Keycloak on Oracle; fallback Rauthy | A 1400 MiB limit, about 920 MiB at worst with its heap capped (S2, ADR 0004); the one deliberate heavy component |
 | Gateway | Rust/Axum with one OpenID Connect client library | The only place that runs the full sign-in flow |
 | Token check in services | A small JWT library per language | |
@@ -243,7 +243,7 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 **Steps:**
 1. Export one service schema and the Keycloak schema with Data Pump, run from SQL, and copy the files to OCI Object Storage.
-2. Restore them into `qweezy`'s second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak. Phase 0's data is disposable, so `qweezy` is fine here. Production's restore drills stay inside `namuroh`: its second Always Free slot, created for the drill and deleted afterward, or a local database on the Mac.
+2. Restore them into `qweezy`'s second Always Free database or the local container. Compare row counts, and confirm the test user can still sign in through the restored Keycloak. Phase 0's data is disposable, so `qweezy` is fine here. Production's restore drills stay inside `namuroh`: its second Always Free slot, created for the drill and deleted afterward. (S5: a local Oracle Free can't import Always Free's dumps, since its time zone file is older; ADR 0009.)
 3. Decide how backups are scheduled (cron on the VM, or a scheduled job in the database).
 4. Check whether Data Pump can encrypt its files on Always Free. Encrypted files could keep a copy of production's backups outside `namuroh`, as long as the key stays out of `qweezy` and off namurim.
 
