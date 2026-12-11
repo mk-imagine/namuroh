@@ -1,7 +1,7 @@
 # ADR 0003: Migrations
 
 **Status:** Proposed (AI, 2026-12-10), for Mark's review
-**Spike:** S1. The runner is `spikes/s1/migrate/` (branch `spike/s1-schemas`).
+**Spike:** S1. The runner is `spikes/s1/migrate/`.
 
 ## Context
 
@@ -12,7 +12,7 @@ Each service owns a schema (ADR 0002), and its tables change over time. The tool
 A small Python runner (python-oracledb, thin mode), run in Docker:
 
 - **One folder per schema, applied as that schema's owner,** so a migration can change only its own schema.
-- **An admin folder** runs as SYSTEM locally and ADMIN in the cloud. It creates each service's owner and runtime user with their minimal grants (ADR 0002).
+- **An admin folder** runs as SYSTEM locally and ADMIN in the cloud. It creates each service's owner and runtime user with their minimal grants (ADR 0002). Every service shares it, and one history records it, so its files share one numbering across services: S2's Keycloak users are `004` and `005`, after S1's `001`–`003`.
 - **Each service folder's first migrations** create its tables and grant the runtime user its schema privilege, once.
 - **Tracking:** applied files are recorded in a `SCHEMA_MIGRATIONS` table in each schema, with a SHA-256 of each file. Applied files are skipped. An applied file whose contents changed is an error.
 - **Forward only.** There are no down migrations; a fix is a new file.
@@ -43,7 +43,7 @@ Most likely first. The fixes are proposals for Phase 1.
 4. **The runner holds every owner's password, plus ADMIN's.** With runtime users, owners exist only for migrations. *Fix to test:* make owners schema-only accounts (no password) and let one migrator user sign in through them (proxy authentication). That leaves one secret instead of one per service.
 5. **Restoring a schema (S5).** A schema's backup carries its own migration history but not the admin folder's: that lives in ADMIN's schema, along with the users. A restore into a fresh database must run the admin folder first. And if the backup doesn't carry the schema-privilege grant, the runner skips the recorded grant file and the runtime user has no access. *S5 checks this.*
 6. **Rolling back a service.** Forward-only means older code must keep working against the newer schema. Renames and drops take two releases: add the new form, move the code over, then remove the old form.
-7. **Keycloak manages its own schema** at startup (ADR 0002). Its schema sits outside this runner, apart from the admin folder creating its users.
+7. **Keycloak manages its own schema** through its own Liquibase, in one run as its owner per Keycloak upgrade (ADR 0004). Its schema sits outside this runner, apart from the admin folder creating its users and the grant to its runtime user. *To try:* `migration-strategy=manual` writes the SQL to a file, which this runner could apply.
 8. **Statement splitting.** A statement ends at a line ending in `;`. PL/SQL is recognized only by a block's first line (`BEGIN`, `DECLARE`, `CREATE … PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE`). JavaScript modules (`CREATE MLE MODULE`) would be cut at their first `;`, as would a statement with a comment line ending in `;`. Rare while namuroh avoids PL/SQL.
 9. **Deleted or renamed files** that were already applied aren't reported. *Fix:* the runner lists recorded files missing from disk.
 

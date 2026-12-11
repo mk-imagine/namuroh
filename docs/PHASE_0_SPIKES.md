@@ -110,7 +110,7 @@ From the `namuroh` tenancy's console: Resource Explorer, the Always Free create 
 | Python database access | python-oracledb, thin mode | Already proven against Autonomous Database in v1 |
 | Migrations | The v1 `tools/migration-runner` (python-oracledb thin), generalized to one folder per schema | No Java tools (no Flyway, no Liquibase) |
 | Backups | Data Pump export run from SQL, copied to OCI Object Storage, for every schema including Keycloak's | One mechanism for all data (S5) |
-| Sign-in provider | Keycloak on Oracle; fallback Rauthy | About 1.25 GB; the one deliberate heavy component |
+| Sign-in provider | Keycloak on Oracle; fallback Rauthy | A 1400 MiB limit, about 920 MiB at worst with its heap capped (S2, ADR 0004); the one deliberate heavy component |
 | Gateway | Rust/Axum with one OpenID Connect client library | The only place that runs the full sign-in flow |
 | Token check in services | A small JWT library per language | |
 | Contracts | OpenAPI / JSON Schema files; generate types only, at build time | Adds nothing at runtime |
@@ -126,7 +126,7 @@ Keycloak is the one deliberate exception to the lightweight rule. Its weight buy
 - **An easier path to our own sign-in provider.** If we build one, its data will live in Oracle too. Moving users, their IDs and their password hashes becomes a SQL job inside one database.
 - **Everything survives a VM teardown.** The VM holds no data that is not also in Oracle.
 
-**The cost:** about 1.25 GB of memory, a Java runtime, a custom image to add the Oracle JDBC driver, about 5 of the database's 30 sessions, and a larger admin model to learn.
+**The cost:** a 1400 MiB memory limit (about 920 MiB at worst, with its heap capped; S2), a Java runtime, a custom image to add the Oracle JDBC driver, at most 5 of the database's 30 sessions, and a larger admin model to learn.
 
 **Keeping a later switch cheap.** Whether we move to our own provider or back to a lighter one, no service should have to change. That holds if:
 1. services read only the claims in the claims contract, `namuroh_uid` above all, never `sub` or Keycloak-specific claims (decided above). A new provider then has to reproduce just that list, and keep each user's `namuroh_uid`;
@@ -254,7 +254,7 @@ S0 and S4 can start any time. S1, S2 and S3 run in that order; S5 follows S0 and
 
 ### Connection budget (from S1 and S2 measurements)
 
-The cloud database allows 30 concurrent sessions. Keycloak takes about 5. Reserve a few for admin tools, migrations and backups, then divide the rest among services (for example, at most 2 connections per service).
+The cloud database allows 30 concurrent sessions. Keycloak takes at most 5 (S2, ADR 0004). Reserve a few for admin tools, migrations and backups, then divide the rest among services (for example, at most 2 connections per service).
 
 **Output:** ADR on per-service connection pool limits.
 
