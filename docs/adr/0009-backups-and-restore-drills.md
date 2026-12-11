@@ -47,7 +47,18 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - in the password manager, for restores, since a lost database takes the table with it.
 - For production, the password never goes to namurim or into `qweezy` (ADR 0001's condition for a copy outside `namuroh`).
 
-**Object Storage.** One private bucket per environment, in the database's compartment.
+**Object Storage.** OCI Object Storage: one private bucket per environment, in the Standard tier, in the database's compartment and the tenancy's home region.
+- **Standard, not Infrequent Access or Archive.** Infrequent Access charges to read files back, and an archived file takes hours to become readable. A restore should be quick.
+- **The home region,** beside the database, since Always Free allowances are for the home region.
+- **It fits the Always Free allowance with room to spare.** From Oracle's Always Free page, read 2026-12-10:
+
+  | | Always Free allowance | Backups at today's size |
+  |---|---|---|
+  | Storage | A paid (pay-as-you-go) account: 10 GB in each of Standard, Infrequent Access and Archive. An Always Free-only account: 20 GB across the three | About 7 MB a night: about 210 MB for 30 nights |
+  | Requests | 50,000 a month | About 2 uploads a night, plus a few listings: about 100 a month |
+  | Outbound data | 10 TB a month | 7 MB a night, which stays in the region |
+
+  The page doesn't say whether a paid account going over is billed or refused. The lifecycle rule keeps the bucket far below either way.
 - The database reaches it through a dynamic group that matches its OCID alone.
 - A policy grants that group `OBJECT_INSPECT`, `OBJECT_READ` and `OBJECT_CREATE`, on that bucket only:
 
@@ -60,9 +71,22 @@ The plan's pass criterion: the restore produces identical data and a working sig
 **Restores.**
 - **The target is an Autonomous Database.** A database can import a dump only if its time zone file is at least as new as the source's. Autonomous Database updates its own (version 47 in S5), and the newest Oracle Free image (23.26.4) ships 46. So Data Pump refuses an Always Free backup on Oracle Free (`ORA-39405`).
   - This drops the plan's "local database on the Mac" as a drill target for production.
-- **Everything:** import as ADMIN into an empty database, with the dump password. Then start the services and Keycloak as usual. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
-- **One service in place:** import only its schema, with `TABLE_EXISTS_ACTION=REPLACE`. The other schemas and Keycloak keep running.
+- **Which restore depends on what broke:**
+
+  | What broke | Restore into | The old database |
+  |---|---|---|
+  | **The data** (a bad migration, deleted rows), while the database itself works | **The same database, in place** | Stays live |
+  | **The database itself** (terminated, unusable, or its tenancy in trouble) | **A fresh Autonomous Database,** which becomes the live one | Kept until the new one is checked, then deleted |
+
+- **In place, one service:** import only its schema, with `TABLE_EXISTS_ACTION=REPLACE`. The other schemas and Keycloak keep running.
   - Data Pump reports `ORA-31684` (the user already exists) and "completed with 1 error(s)". That error is expected; any other is a failure.
+  - Tested on Oracle Free only.
+- **Into a fresh database:**
+  1. Create it, in the second Always Free slot. Give it read-only access to the bucket through a dynamic group of its own, and the VM's address on its access list.
+  2. Import the latest backup as ADMIN, with the dump password from the password manager. Run the drill's checks (below).
+  3. Point the services and Keycloak at it. Its address is new, so each connection string changes. The passwords don't: the service and Keycloak accounts come back from the backup with their old ones. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
+  4. Keep the old database, if it still exists, until the new one is checked. It may still hold data written since the last backup, which can be copied out, and it shows what went wrong.
+  5. Then delete it. Always Free allows 2 databases, so while both exist, there is no slot for drills.
 
 **Restore drills** go into the environment's second Always Free slot, created for the drill and deleted afterward.
 - The drill database reads the bucket through a dynamic group of its own, with `OBJECT_INSPECT` and `OBJECT_READ` only.
@@ -105,7 +129,8 @@ The times are mostly Data Pump's fixed cost of starting a job.
 - **"Backup-only" is a separate account, not a narrow one.** `DATAPUMP_CLOUD_EXP` includes `SELECT ANY TABLE`, `FLASHBACK ANY TABLE` and `EXECUTE ANY PROCEDURE`, among others. What the account gains is that its password is in no job and on no VM.
 - **A restore needs an Autonomous Database.** That means the second Always Free slot, or a new database. There is no offline restore onto a local Oracle Free while its time zone file trails Autonomous Database's.
 - **A copy outside `namuroh` is now possible, since dumps can be encrypted, but restoring from it is not.** It could only be restored into a new database in `namuroh`, since production data never leaves that tenancy.
-- **Storage is small.** At today's size, a nightly 7 MB dump is about 210 MB for 30 nights.
+- **Storage is small:** about 210 MB for 30 nights at today's size, against a free 10 GB of Standard storage.
+- **Up to a day of data can be lost:** whatever was written after the last nightly backup. Backing up more often costs little at today's size: each export takes about 70 s and 7 MB.
 - **The nightly job takes database sessions.** S5 didn't count them; the connection-budget ADR has to.
 
 ## Open for Phase 1
@@ -115,6 +140,9 @@ The times are mostly Data Pump's fixed cost of starting a job.
 - **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate.
 - **Sessions used by the nightly job,** for the connection-budget ADR.
 - **Whether `db_backup` can be locked** (`ACCOUNT LOCK`) while its job still runs. Untested.
+- **An in-place restore on Autonomous Database.** S5 tested it on Oracle Free only.
+- **Keeping the old addresses after a restore into a fresh database,** for example with the console's "Rename database". Untested.
+- **How often to back up,** given that up to a day of data can be lost.
 - **Rotating the dump password.** Each dump needs the password it was made with, so each password is kept as long as its dumps.
 - **A copy outside `namuroh`:** whether to keep one, where, and how it gets there without a `qweezy` credential in production's database.
 - **The job's hour,** and what happens when it overlaps a migration.
