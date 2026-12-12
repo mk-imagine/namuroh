@@ -21,7 +21,7 @@ The domain takes and sends no mail (ADR 0014).
 
 **One channel for production: the OCI Notifications topic `namuroh-alerts`,** in the `namuroh` tenancy. Every production alert goes through it. `qweezy` keeps its own topic for the development databases (ADR 0001).
 
-**The topic delivers by email, to two addresses.** Every email ends with an unsubscribe link. It opens a page that asks for the address before unsubscribing, so an accident is unlikely, but anyone holding one of the emails can do it, and nothing announces it. With two subscriptions, losing one (to that page, a mail filter, or a deletion in the console) cuts off one inbox, and the other still gets every alert, including the warning about the first. The addresses live in the console, and later in Terraform's untracked variables, not in the repo. Mail comes from Oracle (`noreply@notification.us-sanjose-1.oci.oraclecloud.com`), so the domain's no-mail records don't matter.
+**The topic delivers by email, to two addresses.** Every email ends with an unsubscribe link. It opens a page that asks for the address before unsubscribing, so an accident is unlikely, but anyone holding one of the emails can do it. It deletes the subscription, and nothing announces it. With two subscriptions, losing one (to that page, a mail filter, or a deletion in the console) cuts off one inbox, and the other still gets every alert, including the warning about the first. The addresses live in the console, and later in Terraform's untracked variables, not in the repo. Mail comes from Oracle (`noreply@notification.us-sanjose-1.oci.oraclecloud.com`), so the domain's no-mail records don't matter.
 
 **Alerts reach the topic in two ways:**
 - **Oracle's own events,** through Events rules: the four Always Free database warnings (ADR 0001), and any later ones.
@@ -48,6 +48,10 @@ The spike, run 2026-12-12 in the `namuroh` tenancy:
 | An absence alarm (`heartbeat[1m]{source = "cloudshell"}.absent(5m)`, 1-minute pending duration) | Fired about 5 minutes after the last heartbeat, and its email arrived within a minute |
 | The heartbeat resumes | The alarm cleared within about 3.5 minutes, with a `FIRING_TO_OK` email |
 | The alarm's email | Carried the custom title in its subject, then the summary, body, query, dimensions, value and the alarm's OCID |
+| A second subscription | Confirmed from its inbox; both Active |
+| The unsubscribe link, followed | Asks for the address, then deletes the subscription: the console and the API list only the other. No email says so |
+| A message published after that | Reached the remaining address only |
+| The first address subscribed again | Pending until its new confirmation link was clicked, then Active |
 
 Oracle's docs (read 2026-12-12):
 - Always Free includes 1,000 notification emails and 1 million HTTPS notifications a month, and 500 million Monitoring data points ingested.
@@ -77,13 +81,11 @@ Oracle's docs (read 2026-12-12):
 
 ## Not yet verified
 
-- What confirming the unsubscribe page does to a subscription: deletes it, or leaves it in another state. The daily check counts Active subscriptions either way.
 - That Oracle's Always Free database warnings arrive through an Events rule (ADR 0001). The events haven't fired yet.
 - Whether Oracle's budget event (`com.oraclecloud.budgets.createtriggeredalert`) could also bring budget alerts to the topic.
 
 ## Open for Phase 1
 
-- **The second subscription,** added in the console and confirmed. Until then, the topic has one.
 - **Each check's metric, threshold and window:** backup age (#50), the session count (#64), Keycloak's memory (#24), the certificate's days left (ADR 0014), and the subscription count.
 - **The VM's policy statements,** limited to the `namuroh` metric namespace and the topic.
 - **Severity, and repeats:** whether a firing alarm emails again until it clears.

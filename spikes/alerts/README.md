@@ -1,6 +1,6 @@
 # Spike: the one alert channel (#80)
 
-**Status:** Run 2026-12-12 (UTC). Checks 1 to 3 pass.
+**Status:** Run 2026-12-12 (UTC). Checks 1 to 3 pass; the unsubscribe link was tested after.
 **Issue:** #80. Its answer is the channel for #50 (a missing backup), #64 (sessions running out), #24 (Keycloak's memory), ADR 0014's certificate expiry and ADR 0001's database warnings.
 
 ## The question
@@ -53,6 +53,15 @@ Times come from polling the alarm's status about once a minute, so each is accur
 - 07:03:11 OK (FIRING at 07:02:20). A `FIRING_TO_OK` email arrived.
 - 07:04:02 FIRING again, since no heartbeat followed, with a second `OK_TO_FIRING` email. The alarm was deleted at 07:04:15.
 
+### The unsubscribe link and a second subscription (07:19 to 07:23)
+
+- 07:19:42 A second email subscription is created; its confirmation email arrived in the inbox, and both subscriptions are Active.
+- The first address follows its unsubscribe link: Oracle's "Confirm Unsubscribe" page names the topic and the subscription, asks for the email address, and reports success.
+- 07:21:00 The subscription is gone: the console and the API (`oci ons subscription list`) list only the second, Active. It isn't kept in a deleted state.
+- No email tells either address that a subscription ended.
+- 07:21:46 "namuroh test alert 2" is published: it reached the second address only.
+- 07:22:09 The first address is subscribed again (Pending until its new confirmation link was clicked), and both are Active.
+
 ### The alarm's email
 
 - **Subject:** `Alarm: OK_TO_FIRING | CRITICAL | <title> | <time>`. The custom title (`--notification-title`) takes the third place.
@@ -64,7 +73,7 @@ Times come from polling the alarm's status about once a minute, so each is accur
 
 - **The topic is the channel.** Publishing and alarms both arrive within a minute, in the inbox. An alarm emails when it fires and again when it clears, so a fixed problem is visible too.
 - **Absence alarms catch silence.** One fired about 5 minutes after the last heartbeat with a 5-minute window, and cleared within about 3.5 minutes of the next one. `absent()` accepts a window from 1 minute to 3 days, so a daily job's heartbeat can use a window of a little over a day.
-- **Anyone holding an alert email can end that inbox's alerts.** The unsubscribe page asks for the address, so an accident is unlikely, but nothing tells anyone afterward. Something should check that the subscription is still Active, or a second subscription should back it up.
+- **Anyone holding an alert email can end that inbox's alerts.** The unsubscribe page asks for the address, so an accident is unlikely, but it deletes the subscription and nothing tells anyone. With a second subscription, alerts kept arriving at the other address; a check that counts Active subscriptions sees the loss.
 - **Write the summary and body for the reader.** They appear near the top of the email; the title appears in the subject.
 - **The email's time is the start of the problem,** not the moment it was detected.
 - **The `namuroh` tenancy has only its root compartment,** so the topic is there for now; Terraform takes it over (#89).
@@ -74,6 +83,6 @@ Times come from polling the alarm's status about once a minute, so each is accur
 ## Cleanup
 
 - Deleted: the test alarm `spike-heartbeat-absent`. No alarms remain.
-- Kept: the topic `namuroh-alerts` and its email subscription (Active), as the real channel.
+- Kept: the topic `namuroh-alerts` and its two email subscriptions (both Active), as the real channel.
 - Left: the two data points in the custom namespace `namuroh_spike`. Custom metrics can't be deleted; they age out.
 - The browser is closed and its snapshots deleted.
