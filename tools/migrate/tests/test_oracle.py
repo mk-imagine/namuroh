@@ -1,0 +1,217 @@
+"""The runner against a real database: Oracle Free, started by test.sh.
+
+Skipped without DB_DSN, ADMIN_USER and ADMIN_PASSWORD. The database must be a
+throwaway one: each test drops its schemas and the admin user's history table.
+"""
+
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import oracledb
+import pytest
+
+import migrate
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DB_DSN"), reason="needs a database (test.sh starts one)")
+
+RUNNER = Path(migrate.__file__)
+SCHEMAS = ("svc_t1", "svc_t2")
+
+
+def admin():
+    return oracledb.connect(user=os.environ["ADMIN_USER"], password=os.environ["ADMIN_PASSWORD"],
+                            dsn=os.environ["DB_DSN"])
+
+
+class Env(dict):
+    """The environment, with a repr that hides it: pytest prints fixtures on failure."""
+
+    def __repr__(self):
+        return "<environment, passwords hidden>"
+
+
+@pytest.fixture
+def env():
+    """A clean database and an environment with every password the tests use."""
+    with admin() as conn:
+        cur = conn.cursor()
+        for s in SCHEMAS:
+            cur.execute(f"drop user if exists {s} cascade")
+        cur.execute("drop table if exists schema_migrations purge")
+    return Env({**os.environ, "MIG_DATA_TS": os.environ.get("DATA_TS", "USERS"),
+                **{f"MIG_{s.upper()}_PASSWORD": "Pw1" + secrets.token_hex(10) for s in SCHEMAS}})
+
+
+ADMIN_FILES = {
+    "_admin/001_svc_t1.sql": 'create user svc_t1 identified by "{{SVC_T1_PASSWORD}}"\n'
+                             "  default tablespace {{DATA_TS}} quota unlimited on {{DATA_TS}};\n",
+    # ADR 0002's owner grants, plus CREATE PROCEDURE for the PL/SQL tests.
+    "_admin/002_svc_t1_grants.sql": "grant create session, create table, create sequence, create view,"
+                                    " create procedure to svc_t1;\n",
+}
+
+
+def tree(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    return root
+
+
+def run(root: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+    cmd = [sys.executable, str(RUNNER), *(args or ("apply",)), str(root)]
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+
+
+def tables(owner: str) -> set[str]:
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select table_name from all_tables where owner = :o", o=owner.upper())
+        return {r[0] for r in cur.fetchall()} - {"SCHEMA_MIGRATIONS"}
+
+
+def history(owner: str) -> list[str]:
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute(f"select filename from {owner}.schema_migrations order by filename")
+        return [r[0] for r in cur.fetchall()]
+
+
+def test_applies_admin_then_schemas_and_a_rerun_skips_everything(tmp_path, env):
+    root = tree(tmp_path, {**ADMIN_FILES,
+                           "svc_t1/001_items.sql": "create table items (id number generated always as identity"
+                                                   " primary key, note varchar2(200));\n",
+                           "svc_t1/002_seed.sql": "insert into items (note) values ('seeded')"})
+    first = run(root, env)
+    assert first.returncode == 0, first.stderr
+    assert "applied svc_t1/002_seed.sql" in first.stdout
+    assert tables("svc_t1") == {"ITEMS"}
+    assert history("svc_t1") == ["001_items.sql", "002_seed.sql"]
+    with admin() as conn:  # the DML file was committed with its record
+        cur = conn.cursor()
+        cur.execute("select count(*) from svc_t1.items")
+        assert cur.fetchone()[0] == 1
+    again = run(root, env)
+    assert again.returncode == 0, again.stderr
+    assert again.stdout.strip() == "nothing to apply"
+
+
+def test_plan_lists_pending_files_and_applies_nothing(tmp_path, env):
+    root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_items.sql": "create table items (x number)"})
+    result = run(root, env, "plan")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split("\n")[:3] == ["pending _admin/001_svc_t1.sql", "pending _admin/002_svc_t1_grants.sql",
+                                              "pending svc_t1/001_items.sql"]
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from all_users where username = 'SVC_T1'")
+        assert cur.fetchone()[0] == 0
+
+
+def applied_once(tmp_path, env, extra=None) -> Path:
+    root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_a.sql": "create table a (x number)",
+                           "svc_t1/003_c.sql": "create table c (x number)", **(extra or {})})
+    assert run(root, env).returncode == 0
+    return root
+
+
+def test_a_changed_applied_file_is_refused_before_anything_runs(tmp_path, env):
+    root = applied_once(tmp_path, env)
+    tree(root, {"svc_t1/001_a.sql": "create table a (x number, y number)", "svc_t1/004_d.sql": "create table d (x number)"})
+    result = run(root, env)
+    assert result.returncode == 1
+    assert "svc_t1/001_a.sql: changed since it was applied" in result.stderr
+    assert tables("svc_t1") == {"A", "C"}  # 004 wasn't applied either
+
+
+def test_a_file_sorting_before_the_newest_applied_is_refused(tmp_path, env):  # 15
+    root = applied_once(tmp_path, env)
+    tree(root, {"svc_t1/002_b.sql": "create table b (x number)"})
+    result = run(root, env)
+    assert result.returncode == 1
+    assert "svc_t1/002_b.sql: sorts before 003_c.sql" in result.stderr
+
+
+def test_a_recorded_file_missing_from_disk_is_refused(tmp_path, env):  # 19
+    root = applied_once(tmp_path, env)
+    (root / "svc_t1/001_a.sql").unlink()
+    result = run(root, env)
+    assert result.returncode == 1
+    assert "svc_t1/001_a.sql: applied, but missing from disk" in result.stderr
+
+
+def test_a_missing_variable_is_refused_before_anything_runs(tmp_path, env):
+    root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_a.sql": "create table a (x varchar2({{WIDTH}}))"})
+    result = run(root, env)
+    assert result.returncode == 1
+    assert "svc_t1/001_a.sql: set MIG_WIDTH" in result.stderr
+    with admin() as conn:  # not even the admin folder ran
+        cur = conn.cursor()
+        cur.execute("select count(*) from all_users where username = 'SVC_T1'")
+        assert cur.fetchone()[0] == 0
+
+
+def test_a_file_with_two_statements_fails_with_nothing_applied(tmp_path, env):  # 14
+    root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_a.sql": "create table a (x number)",
+                           "svc_t1/002_two.sql": "create table b (x number);\ncreate table c (x number);\n",
+                           "svc_t1/003_d.sql": "create table d (x number)"})
+    result = run(root, env)
+    assert result.returncode == 1
+    assert "svc_t1/002_two.sql: ORA-03405" in result.stderr
+    assert tables("svc_t1") == {"A"}
+    assert history("svc_t1") == ["001_a.sql"]
+
+
+def test_semicolons_plsql_and_procedures_run_as_written(tmp_path, env):
+    root = tree(tmp_path, {**ADMIN_FILES,
+                           "svc_t1/001_a.sql": "-- a comment;\ncreate table a (x number);\n",
+                           "svc_t1/002_p.sql": "create or replace procedure p as\nbegin\n  null;\nend;\n",
+                           "svc_t1/003_b.sql": "begin\n  execute immediate 'create table b (x number)';\nend;\n"})
+    result = run(root, env, "apply", "--count-ddl")
+    assert result.returncode == 0, result.stderr
+    assert tables("svc_t1") == {"A", "B"}
+
+
+def test_count_ddl_fails_a_block_with_two_ddl_and_removes_its_triggers(tmp_path, env):  # 14
+    root = tree(tmp_path, {**ADMIN_FILES,
+                           "svc_t1/001_pk.sql": "create table a (id number primary key, y number unique)",
+                           "svc_t1/002_two.sql": "begin\n  execute immediate 'create table b (x number)';\n"
+                                                 "  execute immediate 'create table c (x number)';\nend;\n"})
+    result = run(root, env, "apply", "--count-ddl")
+    assert result.returncode == 1
+    assert "svc_t1/002_two.sql: ran 2 DDL statements" in result.stderr
+    assert history("svc_t1") == ["001_pk.sql"]  # one table, its implicit indexes not counted
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from user_triggers where trigger_name like 'MIGRATE_DDL_%'")
+        assert cur.fetchone()[0] == 0
+        cur.execute("select count(*) from user_tables where table_name = 'MIGRATE_DDL_LOG'")
+        assert cur.fetchone()[0] == 0
+
+
+def test_a_second_run_waits_then_stops_naming_the_holder(tmp_path, env):  # 17
+    root = tree(tmp_path, {**ADMIN_FILES})
+    with admin() as holder:
+        migrate.take_lock(holder, 0)
+        cur = holder.cursor()
+        cur.execute("select sys_context('userenv', 'sid') from dual")
+        sid = cur.fetchone()[0]
+        result = run(root, env, "apply", "--lock-timeout", "2")
+        assert result.returncode == 3
+        assert "another run holds the lock NAMUROH_MIGRATE" in result.stderr
+        assert f"sid {sid}," in result.stderr
+    result = run(root, env)  # the holder's session ended, and the lock with it
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_wrong_owner_password_is_refused_before_anything_runs(tmp_path, env):
+    root = applied_once(tmp_path, env)
+    tree(root, {"svc_t1/004_d.sql": "create table d (x number)"})
+    result = run(root, Env({**env, "MIG_SVC_T1_PASSWORD": "Wrong1" + secrets.token_hex(6)}))
+    assert result.returncode == 1
+    assert "svc_t1/: can't sign in as its owner: ORA-01017" in result.stderr
+    assert tables("svc_t1") == {"A", "C"}
