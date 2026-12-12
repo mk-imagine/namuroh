@@ -1,6 +1,6 @@
 # Spike: where CI runs (#67)
 
-**Status:** Running, 2026-12-11
+**Status:** First run done 2026-12-11: building and pushing pass; attestations fail on this repository; the outside check is waiting on a credential decision
 **Issue:** #67. Its answer shapes Stage 1's CI (#82) and Stage 4's releases (#91) and deployer (#92).
 
 ## The question
@@ -25,9 +25,38 @@ The workflow `.github/workflows/spike-ci.yaml` runs on every push to `spike/ci`.
 
 ## Results
 
-To be filled in.
+Run 1, 2026-12-11 (2026-12-12 UTC), one commit, both jobs in parallel:
+
+| Question | Result |
+|---|---|
+| 1. A hosted arm64 runner | **Works** for this private repository: `ubuntu-24.04-arm`, aarch64, 2 CPUs, 7.9 GB. Its minutes didn't appear in the day's billing yet (billing lags); recheck |
+| 2. A cross-build from amd64 | **Works** for Go with no emulation: the builder runs on amd64 and cross-compiles, and the final stage has no `RUN` |
+| 3. Pushing by digest with `GITHUB_TOKEN` | **Works**, both ways |
+| 4. Attestations | **Fail on this repository:** `Failed to persist attestation: Feature not available for user-owned private repositories. To enable this feature, please make this repository public.` Nothing reached the public Sigstore log: Rekor holds no entry for either digest |
+| 5. The outside check | Not run: there is no attestation to verify, and pulling needs a credential with `read:packages`, which this machine's `gh` login lacks |
+
+Times, from the job's steps:
+
+| | Native arm64 | Cross-built on amd64 |
+|---|---|---|
+| Whole job | 46 s | 67 s |
+| Build and push | 25 s | 33 s |
+| Runner | aarch64, 2 CPUs, 7.9 GB | x86_64, 2 CPUs, 7.9 GB |
+
+Digests: native `sha256:b2edec05…51030b`, cross-built `sha256:f8c8d5bf…08f9abc`, both in `ghcr.io/mk-imagine/namuroh-spike-ci`.
+
+## Findings
+
+1. **A user-owned private repository can't have GitHub's artifact attestations.** The plan's "by digest with build attestations" doesn't work as written here. The alternatives:
+   - **Sign with cosign and a key pair,** with no public log: CI signs with a private key kept as an Actions secret, and the VM verifies with the public key. Signatures sit in the registry beside each image. The cost: a long-lived key to guard and rotate.
+   - **Rely on digests alone:** the VM deploys only digests it reads from a reviewed source, such as a release file on `main`. No signatures; trust rests on that source and on `main`'s rules.
+   - **Make the repository public,** where attestations work for free. Everything in it becomes public.
+   - **Move it into an organization.** Untested whether an organization's private repositories get attestations without Enterprise Cloud.
+   - **Not cosign's keyless signing:** it records each signature in Sigstore's public log, naming the repository and the workflow.
+2. **arm64 runners work here,** so builds don't need a cross-compiler. Go cross-builds just as well; Rust's would need a cross toolchain.
 
 ## Not yet done
 
-- The outside check (question 5).
+- The outside check (question 5): which read-only credential can pull from the registry, and what else it can read.
+- Recheck the arm64 runner's billed minutes once billing catches up.
 - Rust: the gateway's cross-build is harder than Go's, which needs no C toolchain.
