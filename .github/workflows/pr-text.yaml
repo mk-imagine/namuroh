@@ -1,0 +1,33 @@
+# Fails a pull request whose text leaves a required section of the PR
+# template empty. The required sections come from the template itself.
+name: PR text
+
+on:
+  pull_request:
+    # edited: the text changed. synchronize: a push, since a required check
+    # must pass on the PR's newest commit.
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-text:
+    name: pr-text
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Test the check itself
+        run: python3 -m unittest discover -s .github/scripts
+
+      # The PR text goes through an environment variable, never into the
+      # script's text, so nothing in it can run.
+      - name: Check the PR text
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .github/scripts/check_pr_text.py .github/pull_request_template.md
