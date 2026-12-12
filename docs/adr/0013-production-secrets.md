@@ -1,0 +1,80 @@
+# ADR 0013: Production's secrets
+
+**Status:** Proposed (2026-12-12), awaiting review and the spike's cost check
+**Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
+
+## Context
+
+Production's VM needs secrets:
+- each service's runtime password (ADR 0002);
+- for the deploy step only, each schema owner's password and ADMIN's (ADR 0003);
+- Keycloak's database password, and the gateway's client secret for Keycloak (ADRs 0004, 0006);
+- Redis's password (ADR 0006).
+
+The dump password is not among them. ADR 0009 keeps it in a table the backup job reads, and in the password manager for restores.
+
+Constraints:
+- No production secret ever goes on namurim (ADR 0001).
+- Deploys are pulled by the VM (ADR 0011): CI never reaches into it, so CI can't hand it secrets.
+- The VM can be lost (the plan's exit criteria): a rebuilt VM must get its secrets back without anyone retyping them.
+
+The plan offered two options: a root-only file on the VM, written by hand over SSH, or OCI Vault, read through the VM's instance principal.
+
+## Decision
+
+**Secrets live in OCI Vault, in the `namuroh` tenancy.**
+- A default vault, not a virtual private one, with a software-protected key. Always Free includes both (pending the spike's cost check).
+- One secret per credential, named for what it unlocks, such as `db-svc-whoami-runtime`, `db-svc-whoami-owner`, `db-admin` and `keycloak-client-gateway`.
+- Terraform (#89) creates the vault, the key, the dynamic group and the policy, never a secret's value: Terraform's state would hold any value it sets.
+- Values go in through the console. Where only machines need a value, Vault generates it, so no one ever sees it.
+
+**The VM reads secrets through its instance principal.**
+- A dynamic group matches production's instance alone.
+- A policy names each secret it may read: `Allow dynamic-group … to read secret-bundles in compartment … where target.secret.name = '…'`, one condition per secret.
+- No credential for Vault is stored on the VM, in the repository or in CI.
+
+**Only the deployer reads secrets.** Any process on the VM that can reach the metadata endpoint can act as the VM, containers included. So:
+- **A firewall rule cuts every container off from the metadata endpoint** (`169.254.169.254`).
+- **The deployer runs outside the containers** (#92), reads each secret at deploy time, and hands each service only its own, as files mounted read-only into its container.
+- **The deployer checks the rule before starting any service:** if a container can reach the metadata endpoint, it refuses to deploy.
+
+**Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
+
+## Evidence
+
+The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, read from namurim:
+
+| Check | Result |
+|---|---|
+| Read through the instance principal, from a container | The value came back on the first try, in about 1.9 s for the whole container run, with no credential on the VM |
+| Before any policy existed | Refused: `NotAuthorizedOrNotFound` (404) |
+| A policy naming one secret | The other secret in the same vault was refused: `NotAuthorizedOrNotFound` (404) |
+| Containers by default | The CLI container got the VM's identity from the metadata endpoint, with nothing else |
+| A firewall rule on the containers' traffic | Blocked their reads; another user on the same VM still reached the endpoint |
+| Rotation | A new version was current at once and read next; the old one stayed, as "previous", and could be promoted back |
+| Removing the policy and dynamic group | The next read was refused |
+| Cost | **Pending:** Cost Analysis a day after the run |
+
+## Consequences
+
+- **The deployer holds every secret's key.** Taking over the deployer means reading every secret the VM may read, so it stays small and does nothing else.
+- **A missing firewall rule would expose every secret to every container.** The deployer's check turns that into a failed deploy rather than a silent gap.
+- **Services start only when Vault answers.** Secrets are read at deploy time, so running services aren't affected if Vault is briefly down; a deploy then fails and can be retried.
+- **A lost VM costs no secrets.** A rebuilt VM matching the dynamic group reads them again; if its instance ID changes, the dynamic group's rule changes with it, in Terraform.
+- **Deleting a vault takes at least 7 days** and can be canceled until then, so a mistaken deletion is recoverable. A secret's deletion also waits at least a day.
+- **People who can read secret bundles can view values in the console.** Only the tenancy's administrators get that right.
+- **Always Free allows 150 secrets and 40 versions of each,** far more than production needs.
+
+## Alternatives considered
+
+- **A root-only file, written by hand over SSH.** No cloud dependency, but every password passes through a person, rotation has no history or rollback, and a rebuilt VM needs every secret typed in again.
+- **Each service reads its own secrets.** Each language would carry Oracle's SDK, and every container would need the metadata endpoint, so any container could read every secret the VM may.
+- **A virtual private vault.** An isolated HSM partition, billed; Always Free doesn't include it.
+- **Secrets from CI.** Deploys are pulled (ADR 0011), so CI has no way to deliver them, and GitHub would hold production's passwords.
+
+## Open for Phase 1
+
+- **How the deployer hands secrets over** (#92): files on a root-only in-memory filesystem, mounted read-only into each container, is the expected shape.
+- **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested).
+- **Runbooks:** rotating a database password (a pending version, `ALTER USER`, promote, restart) and the gateway's client secret; and what to do if a secret leaks.
+- **Vault's automatic rotation** for some target systems, seen in the console, not tried.
