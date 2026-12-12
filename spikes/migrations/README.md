@@ -1,6 +1,6 @@
 # Spike: the migration runner's lock and one-statement files (#17, #14)
 
-**Status:** Planned 2026-12-12; not run yet.
+**Status:** Run 2026-12-12, on Oracle Free and on `namuroh-dev`. Every pass/fail check passed on both, with the same results.
 **Issues:** #17 (one run at a time) and #14 (one DDL statement per file), for the runner (#83). The runner's other rules (#15, #16, #19) are plain logic and need no spike.
 
 ## The questions
@@ -26,13 +26,52 @@ What this spike checks, on Oracle Free (the local and CI database) and on `namur
 
 ## Steps
 
-All on the Mac, in Docker; nothing is installed on the host.
+All on the Mac, in Docker; nothing was installed on the host. The two databases ran in parallel.
 
-1. **Oracle Free:** start `gvenzl/oracle-free:23.26.4-slim-faststart` (the image Phase 0 used, pinned by digest at the run) on a private Docker network, and wait for it to be ready.
-2. **The probe:** a throwaway Python script (python-oracledb in thin mode, version pinned) in a `python:3.14-slim-trixie` container on the same network. As SYSTEM, it creates a scratch user `spike_mig` that can create tables, then runs checks 1 to 6, using separate connections for sessions A and B and for the owner.
-3. **`namuroh-dev`:** the same probe, as ADMIN, using S1's gitignored `spikes/s1/.env.cloud` (`ADMIN_USER`, `ADMIN_PASSWORD`, `DB_DSN`). The Mac's address must still be on the database's access list. The password is passed to the container through the env file, never printed.
-4. **Cleanup:** drop `spike_mig` on both databases, release every lock, and stop and remove the Oracle Free container and its network.
+1. **Oracle Free:** `gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268` on a private Docker network, ready in about 15 s, with a generated SYSTEM password in a gitignored env file.
+2. **The probe**, `probe.py`: python-oracledb 26.2.0 in thin mode, in `python:3.14-slim-trixie@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58`. As the admin user, it creates a scratch user `SPIKE_MIG`, runs checks 1 to 6 with separate connections for each session, and drops the user at the end. Check 3a kills a holder process with SIGKILL.
+3. **`namuroh-dev`:** the same probe, as ADMIN, with S1's gitignored `spikes/s1/.env.cloud` passed through `--env-file`.
+4. **The follow-up**, `followup.py` (check 7), on both databases: whether the server or the driver accepts a trailing `;`, and the full error text for SQL*Plus's `/`.
+5. **Cleanup:** `SPIKE_MIG` dropped on both (the scripts check it); the Oracle Free container, its network and the env file deleted. Results are in `out/` (gitignored).
 
 ## Results
 
-Not run yet.
+The same on both databases: Oracle AI Database 26ai Free 23.26.4.0.0, and Autonomous Database 23.26.4.1.0.
+
+| Check | Oracle Free (SYSTEM) | `namuroh-dev` (ADMIN) |
+|---|---|---|
+| 1. The admin user takes the lock | Pass, through a role: SYSTEM has no direct grant, and `EXECUTE_CATALOG_ROLE` has one | Pass: ADMIN has a direct grant, with grant option |
+| 2. The lock survives commits | Pass: after the holder's DDL and commit and an owner's DDL, a second session's request timed out (result 1, 2.0 s); after the release it succeeded at once | Pass, the same (1.7 s) |
+| 3a. Holder's process killed (SIGKILL) | Pass: the waiting request succeeded at once (0.0 s) | Pass (0.01 s) |
+| 3b. Holder disconnects without releasing | Pass, at once | Pass, at once |
+| 4. Two statements in one call (two `CREATE`s on one line, the same as a file, `CREATE` then `INSERT`) | All refused with `ORA-03405: End of query reached; no additional text should follow.` No table left behind | The same |
+| 5. One statement ending in `;` (alone, with a newline, after comments ending in `;`) | Accepted | Accepted |
+| 5. No terminator | Accepted | Accepted |
+| 5. PL/SQL block, and `CREATE PROCEDURE`, as written with `END;` | Accepted; the procedure `VALID` | The same |
+| 5. PL/SQL block followed by SQL*Plus's `/` | Refused: `ORA-06550` with `PLS-00103: Encountered the symbol "/"` | The same |
+| 6. PL/SQL block whose second `EXECUTE IMMEDIATE` DDL fails | Refused with `ORA-00955`, and the first table stayed: partly applied | The same |
+| 7. `EXECUTE IMMEDIATE` of a `CREATE` ending in `;` (no driver involved) | Accepted | Accepted |
+| 7. `EXECUTE IMMEDIATE` of two `CREATE`s | Refused with `ORA-03405`; no table | The same |
+| 7. `;` then a comment line; a space before `;`; `;;` | All accepted | All accepted |
+
+## Findings
+
+1. **`DBMS_LOCK` works as #17's run lock, in both places, with no extra grant.** It survives the commits DDL makes, and it is released at once when the holder's process dies or disconnects. So no fallback lock is needed.
+2. **SYSTEM's access comes through a role.** That works in the runner's anonymous blocks, but wouldn't inside a stored procedure with definer's rights. ADMIN's grant is direct.
+3. **The server enforces one statement per call.** Two statements are refused while parsing, with nothing applied, also through `EXECUTE IMMEDIATE`, where no driver is involved. So it holds for any driver or language, and #14 needs no separate check for SQL files: a two-statement file fails CI's fresh run with nothing applied.
+4. **The server accepts a trailing `;`.** Files can be sent unchanged, with no splitting and no stripping, which also removes ADR 0003's problem 8. The one form refused is SQL*Plus's `/` line.
+5. **A PL/SQL block is one statement to the server, but its DDL commits one by one.** A block with two DDL statements whose second fails stays partly applied, and nothing in the database prevents it.
+
+## What it means for the runner
+
+Proposals, for #17, #14 and the runner (#83) to decide:
+
+- **#17:** the runner's admin session allocates the lock `NAMUROH_MIGRATE` and requests it with `release_on_commit => FALSE` before applying anything, and keeps it for the whole run. A second run waits a short time, then stops with a clear message.
+- **#14:** each file is sent to Oracle whole, as one statement. A file with two statements fails at once with nothing applied. PL/SQL blocks are allowed where needed, but one holding more than one DDL statement is caught only in review.
+- **The admin folder:** each service's `CREATE USER` and grants are several statements, so they become one file each.
+
+## Not tested
+
+- **A holder whose connection is lost without being closed** (a network cut or a VM losing power, rather than a crash). The server then holds the lock until it notices the dead connection. The runner's message on timeout should say how to find and end the old session.
+- **What `ALLOCATE_UNIQUE` does besides.** Oracle's documentation, not reread for this spike, says it commits the caller's transaction and keeps the name in `SYS.DBMS_LOCK_ALLOCATED` until it expires, renewed by each call. The runner allocates before applying anything, so neither should matter; check both when building it.
+- **Another driver.** Finding 3 comes from the server, but only python-oracledb ran the checks.
