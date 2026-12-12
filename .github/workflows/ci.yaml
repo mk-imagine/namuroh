@@ -1,0 +1,78 @@
+# Every PR to main: build and test what it changes (ADR 0012), then `ci`, the one
+# job the main-pr-only ruleset requires. `ci` passes when every job that ran
+# passed; a job skipped because the PR didn't touch its paths counts as passed.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      migrate: ${{ steps.filter.outputs.migrate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Each job's paths. A change to this workflow runs every job.
+      - name: Which jobs this PR needs
+        id: filter
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          changed="$(git diff --name-only "$(git merge-base "$BASE" HEAD)" HEAD)"
+          printf '%s\n' "$changed"
+          match() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
+          echo "migrate=$(match '^(migrations/|tools/migrate/|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
+
+  migrate:
+    name: migrate
+    needs: changes
+    if: needs.changes.outputs.migrate == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Migration changes against main (#15, #16)
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: python3 tools/migrate/check_changes.py --base "$BASE"
+
+      - name: The runner's tests, against Oracle Free
+        run: tools/migrate/test.sh
+
+      - name: The repository's migrations on a fresh Oracle Free, counting DDL (#14)
+        run: tools/migrate/apply-check.sh
+
+  ci:
+    name: ci
+    if: always()
+    needs: [changes, migrate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac

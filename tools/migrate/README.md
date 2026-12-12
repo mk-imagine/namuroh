@@ -40,14 +40,19 @@ The admin folder creates each owner with the placeholder `{{<SCHEMA>_PASSWORD}}`
 - **A PL/SQL block holds at most one DDL statement.** Each DDL inside a block commits on its own, so CI's `--count-ddl` run fails a block that runs two.
 - **Forward only.** Never edit, delete or rename a file on `main`; CI fails that (#16). A fix is a new file.
 
-## Tests
+## Tests and CI
+
+CI's `migrate` job (`.github/workflows/ci.yaml`) runs on every PR that touches `migrations/` or `tools/migrate/`: `check_changes.py`, `test.sh` and `apply-check.sh`. Each runs the same on the Mac, on namurim, and in CI.
 
 ```sh
 tools/migrate/test.sh            # all tests, against a throwaway Oracle Free
 tools/migrate/test.sh -k lock    # extra arguments go to pytest
+tools/migrate/apply-check.sh     # the repository's migrations, as CI applies them
 ```
 
 `test.sh` builds the test image, starts Oracle Free on a private network, runs pytest, and removes everything. It needs only Docker, and its names are unique to each run, so runs in parallel don't collide.
+
+`apply-check.sh` applies the repository's own migrations to a fresh Oracle Free with `--count-ddl`, then once more to show nothing is left. It gives each owner and each `*_PASSWORD` placeholder a random password.
 
 `check_changes.py` is CI's check of a branch against `main` (#15, #16). It needs only Python's standard library and git, with `main`'s history: `python3 tools/migrate/check_changes.py --base origin/main`.
 
