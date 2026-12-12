@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Proposed (2026-12-12), awaiting review and the spike's cost check
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge. Proposed the same day.
 **Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
 
 ## Context
