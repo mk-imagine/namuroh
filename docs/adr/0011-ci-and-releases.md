@@ -1,6 +1,6 @@
 # ADR 0011: CI and releases
 
-**Status:** Proposed (2026-12-11), awaiting review
+**Status:** Accepted (2026-12-11). Proposed the same day.
 **Spike:** the CI spike (#67). Results in `spikes/ci/README.md`.
 
 ## Context
@@ -26,9 +26,10 @@ The repository is private and owned by a personal account on the Pro plan, with 
 **Signing: cosign with a key pair.** GitHub's build attestations aren't available here: "Feature not available for user-owned private repositories." Instead:
 - CI signs each released image with cosign, using a private key and its password kept as secrets of a GitHub environment, `release`. **Only `main` may use that environment**, so no other branch's workflow can sign.
 - **Signatures stay off Sigstore's public log.** In cosign 3, signing with a key uploads to the public log by default; an empty signing config (no Fulcio, Rekor or timestamp service) turns that off. Each signature is stored in the registry beside its image.
+- **Each signature is bound to `main`** (decided 2026-12-11). CI records the commit and the branch in the signature as cosign annotations (`-a`), so a valid signature also says where the image was built.
 - The public key is committed in the repository, and installed on the VM.
 
-**The VM** holds the public key, and a classic token with only `read:packages`. Before deploying a digest, the deployer (#92) verifies its signature with the public key (`cosign verify --key … --insecure-ignore-tlog=true`), and refuses an image without a valid one.
+**The VM** holds the public key, and a classic token with only `read:packages`. Before deploying a digest, the deployer (#92) verifies its signature with the public key (`cosign verify --key … --insecure-ignore-tlog=true`), and checks that the signature's annotations name `main`. It refuses an image without a valid signature from `main`.
 
 ## Evidence
 
@@ -67,7 +68,6 @@ The CI spike, 2026-12-11, on this repository:
 ## Open for Phase 1
 
 - **Which digest the deployer deploys,** and how it learns of a new release (#92): the newest signed image with a given tag, or a release record.
-- **Binding a signature to `main`:** cosign annotations (`-a`) recording the commit and branch at signing, checked by the deployer.
 - **Runbooks:** rotating the signing key, and the VM's token; and what to do if either leaks.
 - **The token's expiry,** and a reminder before it lapses.
 - **Build caching,** and the Rust gateway's build time on arm64 runners.
