@@ -1,7 +1,7 @@
 # ADR 0003: Migrations
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review
-**Spike:** S1. The runner is `spikes/s1/migrate/`.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Spike:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`.
 
 ## Context
 
@@ -19,6 +19,8 @@ A small Python runner (python-oracledb, thin mode), run in Docker:
 - **Placeholders:** `{{NAME}}` is filled from the environment variable `MIG_NAME`. Passwords and per-environment values stay out of the SQL files, such as the tablespace (`USERS` locally, `DATA` in the cloud). The checksum covers the unfilled text.
 - **One DDL change per file.** Oracle commits DDL immediately, so a file that fails halfway stays partly applied and unrecorded.
 
+**A deploy step applies migrations,** before new service versions start (decided 2026-12-11). Only the deploy step holds the owners' and ADMIN's passwords; running services hold neither, nor any right to change a schema.
+
 Phase 1 rebuilds the runner from this design; the spike code is not carried over.
 
 ## Evidence
@@ -31,7 +33,7 @@ Phase 1 rebuilds the runner from this design; the spike code is not carried over
 
 - No JVM, and one small tool every language shares. The runner image (302 MB, Python slim) is only used for running migrations, never by a running service.
 - Each schema's history lives in its own schema, so a Data Pump backup of a schema (S5) carries its migration history with it.
-- Running the admin folder needs the ADMIN password, so keep its use to whatever applies migrations in Phase 1.
+- Running the admin folder needs the ADMIN password, so only the deploy step holds it.
 
 ## Where this will cause friction
 
@@ -41,7 +43,7 @@ Most likely first. The fixes are proposals for Phase 1.
 2. **Edits to deployed files go unnoticed until deploy.** The checksum check only fires where a file was already applied. CI starts from a fresh database, so a PR that edits an old migration passes CI and fails in production. *Fix:* a CI check that migration files already on `main` are unchanged.
 3. **Two runs at once.** Two deploys, or a deploy and a manual run, can apply the same file twice. The second fails partway, because DDL commits immediately. A table lock wouldn't help, since each DDL statement's commit releases it. *Fix:* one runner at a time, through a deploy queue or a database lock that survives commits.
 4. **The runner holds every owner's password, plus ADMIN's.** With runtime users, owners exist only for migrations. *Fix to test:* make owners schema-only accounts (no password) and let one migrator user sign in through them (proxy authentication). That leaves one secret instead of one per service.
-5. **Restoring a schema (S5).** A schema's backup carries its own migration history but not the admin folder's: that lives in ADMIN's schema, along with the users. A restore into a fresh database must run the admin folder first. And if the backup doesn't carry the schema-privilege grant, the runner skips the recorded grant file and the runtime user has no access. *S5 checks this.*
+5. **Restoring a schema (S5).** A dump brings back each schema's user, password, grants (the schema-privilege grant included), quota and own migration history, so a restore into a fresh database needs no migrations first (ADR 0009). What it lacks is ADMIN's record of the admin folder, which lives in ADMIN's schema. After such a restore, the runner would apply the admin folder again and fail at its first `create user`. *Fix:* open, in ADR 0009.
 6. **Rolling back a service.** Forward-only means older code must keep working against the newer schema. Renames and drops take two releases: add the new form, move the code over, then remove the old form.
 7. **Keycloak manages its own schema** through its own Liquibase, in one run as its owner per Keycloak upgrade (ADR 0004). Its schema sits outside this runner, apart from the admin folder creating its users and the grant to its runtime user. *To try:* `migration-strategy=manual` writes the SQL to a file, which this runner could apply.
 8. **Statement splitting.** A statement ends at a line ending in `;`. PL/SQL is recognized only by a block's first line (`BEGIN`, `DECLARE`, `CREATE … PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE`). JavaScript modules (`CREATE MLE MODULE`) would be cut at their first `;`, as would a statement with a comment line ending in `;`. Rare while namuroh avoids PL/SQL.
@@ -49,5 +51,4 @@ Most likely first. The fixes are proposals for Phase 1.
 
 ## Open, for Phase 1
 
-- What applies migrations: a deploy step before new service versions start, or each service at startup. A deploy step keeps DDL rights and every migration secret out of running services, and runtime users (ADR 0002) assume it.
 - Whether to add a check that fails when a migration file has more than one DDL statement.

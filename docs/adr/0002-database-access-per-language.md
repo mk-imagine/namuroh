@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Proposed (AI, 2026-12-10), for Mark's review. Separate runtime users: Mark's preference, tested on both targets.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets.
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -22,11 +22,11 @@ Services in several languages each own one schema on the same database. Each nee
 | Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps` |
 | Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.6`) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs` |
 | Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check |
-| TypeScript | node-oracledb, thin mode | Not exercised yet. Check it when the first TypeScript service needs the database |
+| TypeScript | node-oracledb, thin mode (6.10.0) | Connected to Always Free and ran queries in the DRCP spike. Not yet run as a service (issue #12) |
 
 **Shared conventions:**
 - Every component takes one `DB_DSN`, a full connect descriptor: plain TCP to the local container, TLS to the cloud.
-- Pools are capped at 2 connections per service. The connection budget ADR sets the final number.
+- Each service's pool opens connections on demand and closes them after 60 s idle. Its maximum and its runtime user's profile cap are the same number, from ADR 0010's budget (default 2).
 
 ## Evidence
 
@@ -55,7 +55,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 ## Consequences
 
 - No service needs Instant Client or OpenSSL, so images stay small and need no Oracle downloads.
-- The Rust driver is a beta. It is pinned exactly, and upgrades are deliberate. If a beta release breaks something, try `oracle-rs` before Instant Client.
+- **The Rust driver is a beta, so it is pinned exactly.** Betas may break things between releases, and without `=` any `cargo update` would pull a new beta in as a side effect. Each new release comes as its own PR from a dependency bot (issue #72): CI runs the database tests against the local container, `namuroh-dev` gets the TLS check after the merge, and a break is rolled back by reverting that PR. If a release can't be fixed forward, try `oracle-rs` before Instant Client.
 - Isolation is enforced by the database, not by convention: a service's credentials cannot read another service's tables.
 - A bug or a leaked credential in a running service can damage rows, but not drop or reshape tables.
 - New tables need no grant: the schema privilege covers them.
@@ -70,4 +70,4 @@ This is simpler: one credential per service, and table names need no schema pref
 
 ## Open
 
-- **The Rust driver's pool.** The crate has a pool type, but S1 used one connection.
+- **The Rust driver's pool.** S1 used one connection; the DRCP spike then used the crate's pool against Always Free (minimum 0, maximum the cap). Its idle timeout is untested (issue #12).

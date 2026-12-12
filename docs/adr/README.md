@@ -2,11 +2,17 @@
 
 One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md` ends in one or more of these.
 
-**Status:** *Proposed* means AI wrote it from spike results and it waits for Mark's review; *Accepted* means Mark approved it; *Superseded* points to the ADR that replaced it.
+**Status:** *Proposed* means it was drafted from spike results and awaits review; *Accepted* means it was approved; *Superseded* points to the ADR that replaced it.
 
 | # | Decision | Spike | Status |
 |---|---|---|---|
-| [0001](0001-database-version-and-connection-mode.md) | Database version and connection mode | S0 | Proposed |
-| [0002](0002-database-access-per-language.md) | Database access per language | S1 | Proposed |
-| [0003](0003-migrations.md) | Migrations | S1 | Proposed |
-| [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Proposed |
+| [0001](0001-database-version-and-connection-mode.md) | Database version and connection mode | S0 | Accepted |
+| [0002](0002-database-access-per-language.md) | Database access per language | S1 | Accepted |
+| [0003](0003-migrations.md) | Migrations | S1 | Accepted |
+| [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted |
+| [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted |
+| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted |
+| [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted |
+| [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted |
+| [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted |
+| [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted |
