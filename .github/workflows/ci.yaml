@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       migrate: ${{ steps.filter.outputs.migrate }}
+      contracts: ${{ steps.filter.outputs.contracts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +39,7 @@ jobs:
           printf '%s\n' "$changed"
           match() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
           echo "migrate=$(match '^(migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
+          echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
 
   migrate:
     name: migrate
@@ -62,10 +64,27 @@ jobs:
       - name: The repository's migrations in the local stack, from empty, counting DDL (#14)
         run: tools/migrate/apply-check.sh
 
+  contracts:
+    name: contracts
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The contracts are valid, pinned and their generated code current (#85, #41)
+        run: tools/contracts/check.sh
+
+      - name: The check fails on each kind of breakage
+        run: tools/contracts/test.sh
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate]
+    needs: [changes, migrate, contracts]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
