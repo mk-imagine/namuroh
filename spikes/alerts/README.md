@@ -1,6 +1,6 @@
 # Spike: the one alert channel (#80)
 
-**Status:** Started 2026-12-12.
+**Status:** Run 2026-12-12 (UTC). Checks 1 to 3 pass.
 **Issue:** #80. Its answer is the channel for #50 (a missing backup), #64 (sessions running out), #24 (Keycloak's memory), ADR 0014's certificate expiry and ADR 0001's database warnings.
 
 ## The question
@@ -33,4 +33,47 @@ What this spike checks:
 
 ## Results
 
-Not run yet.
+Run on 2026-12-12 between 06:50 and 07:05 UTC, from the console and Cloud Shell (OCI CLI 3.97.1).
+
+| # | Check | Result |
+|---|---|---|
+| 1 | A published message arrives | **Pass.** Published at 06:51:37; in the inbox, not spam, within a minute. From `noreply@notification.us-sanjose-1.oci.oraclecloud.com`. |
+| 2 | An absence alarm fires, then clears | **Pass.** Last heartbeat 06:53:37; FIRING by 06:58:47, and its email arrived by 06:59. Heartbeat posted again at 06:59:46; OK by 07:03:11, with an email for the reset too. |
+| 3 | The message says what's wrong | **Pass.** See below. |
+
+Times come from polling the alarm's status about once a minute, so each is accurate to about a minute.
+
+### Timeline
+
+- 06:50 The topic and its email subscription are created; the subscription is Pending until its link is clicked, and the confirmation email arrived in the inbox.
+- 06:53:37 The one heartbeat (`namuroh_spike/heartbeat`, dimension `source = cloudshell`, value 1).
+- 06:54:55 The alarm is created: `heartbeat[1m]{source = "cloudshell"}.absent(5m)`, severity CRITICAL, pending duration 1 minute, message format `ONS_OPTIMIZED`.
+- 06:58:47 FIRING (OK at 06:57:56). The email arrived by 06:59.
+- 06:59:46 A second heartbeat.
+- 07:03:11 OK (FIRING at 07:02:20). A `FIRING_TO_OK` email arrived.
+- 07:04:02 FIRING again, since no heartbeat followed, with a second `OK_TO_FIRING` email. The alarm was deleted at 07:04:15.
+
+### The alarm's email
+
+- **Subject:** `Alarm: OK_TO_FIRING | CRITICAL | <title> | <time>`. The custom title (`--notification-title`) takes the third place.
+- **Body:** name, state, type, severity, the custom summary (`--alarm-summary`) and body (`--body`), the query, the dimensions, the value (`absent(5m)` = 1.00), the alarm's OCID, a dedupe key and a link to the alarm in the console.
+- **Time** in both was 06:55:00Z, the first minute without a heartbeat, not when the alarm fired.
+- Every email, the test message included, ends with a link that unsubscribes from the topic in one click.
+
+## Findings
+
+- **The topic is the channel.** Publishing and alarms both arrive within a minute, in the inbox. An alarm emails when it fires and again when it clears, so a fixed problem is visible too.
+- **Absence alarms catch silence.** One fired about 5 minutes after the last heartbeat with a 5-minute window, and cleared within about 3.5 minutes of the next one. `absent()` accepts a window from 1 minute to 3 days, so a daily job's heartbeat can use a window of a little over a day.
+- **One click ends every alert.** The unsubscribe link sits in every email, and nothing tells anyone afterward. Something should check that the subscription is still Active, or a second subscription should back it up.
+- **Write the summary and body for the reader.** They appear near the top of the email; the title appears in the subject.
+- **The email's time is the start of the problem,** not the moment it was detected.
+- **The `namuroh` tenancy has only its root compartment,** so the topic is there for now; Terraform takes it over (#89).
+- **CLI notes:** `oci monitoring alarm list` prints nothing when there are no alarms; there is no `oci monitoring alarm-history` command in 3.97.1 (it's `alarm-history-collection`). Custom metrics go to the `telemetry-ingestion` endpoint.
+- **Cloud Shell:** the first start asks whether to run a tutorial; typing reaches the terminal only once its input box has focus.
+
+## Cleanup
+
+- Deleted: the test alarm `spike-heartbeat-absent`. No alarms remain.
+- Kept: the topic `namuroh-alerts` and its email subscription (Active), as the real channel.
+- Left: the two data points in the custom namespace `namuroh_spike`. Custom metrics can't be deleted; they age out.
+- The browser is closed and its snapshots deleted.
