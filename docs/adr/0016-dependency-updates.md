@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Proposed (2026-12-12).
+**Status:** Accepted (2026-12-12). Proposed the same day.
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
