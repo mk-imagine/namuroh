@@ -1,5 +1,7 @@
 # S3 — Single sign-on through the gateway (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-s3` (`git checkout archive/spike-s3`), and isn't reused in v2. The Run steps below need that checkout.
+
 See `docs/PHASE_0_SPIKES.md`, S3. Not carried into Phase 1. Builds on S2: its Keycloak image, its migrations, ADR 0004's memory settings.
 
 **Status (2026-12-10):** every pass item passes, locally, from an empty database: 41 checks with one token for all services and 11 with per-service tokens. The cloud database isn't involved, since S3 is about tokens.

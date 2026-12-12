@@ -1,5 +1,7 @@
 # S2 — Keycloak on Oracle (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-s2` (`git checkout archive/spike-s2`), and isn't reused in v2. The Run steps below need that checkout.
+
 See `docs/PHASE_0_SPIKES.md`, S2. Not carried into Phase 1. Builds on S1: same database targets, same migration runner.
 
 **Status (2026-12-10):** steps 1–7 pass locally, and step 8 (steps 2–6 against namuroh-dev, from namurim) passes.

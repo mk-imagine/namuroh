@@ -1,5 +1,7 @@
 # S1 — One schema per service, direct SQL (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-s1` (`git checkout archive/spike-s1`), and isn't reused in v2. The Run steps below need that checkout.
+
 See `docs/PHASE_0_SPIKES.md`, S1. Not carried into Phase 1.
 
 ## Run (local target)
