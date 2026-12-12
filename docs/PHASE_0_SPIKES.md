@@ -1,6 +1,6 @@
 # namuroh — Phase 0: Spikes
 
-**Status:** Draft, last updated 2026-12-10
+**Status:** Complete, 2026-12-11. Phase 1 continues in `PHASE_1_SKELETON.md`.
 **Goal:** Prove the risky assumptions with small, throwaway experiments before writing any product code. Each spike ends in a written decision (ADR). Spike code is not carried into Phase 1.
 
 ---
@@ -276,7 +276,7 @@ The cloud database allows 30 concurrent sessions. Keycloak takes at most 5 (S2, 
   - backups and restore drills;
   - connection budget.
 - Spike code archived, not reused in v2. Done: each spike's code is under a tag (`archive/spike-s0` to `-s5`, `archive/spike-drcp`); `main` keeps the READMEs.
-- Phase 1 plan drafted from the ADRs.
+- Phase 1 plan drafted from the ADRs. Done: `PHASE_1_SKELETON.md`, accepted 2026-12-11.
 
 ## Out of scope
 
