@@ -42,7 +42,7 @@ The admin folder creates each owner with the placeholder `{{<SCHEMA>_PASSWORD}}`
 
 ## Tests and CI
 
-CI's `migrate` job (`.github/workflows/ci.yaml`) runs on every PR that touches `migrations/` or `tools/migrate/`: `check_changes.py`, `test.sh` and `apply-check.sh`. Each runs the same on the Mac, on namurim, and in CI.
+CI's `migrate` job (`.github/workflows/ci.yaml`) runs on every PR that touches `migrations/`, `tools/migrate/`, `compose.yaml` or `tools/stack.sh`: `check_changes.py`, `test.sh` and `apply-check.sh`. Each runs the same on the Mac, on namurim, and in CI.
 
 ```sh
 tools/migrate/test.sh            # all tests, against a throwaway Oracle Free
@@ -50,9 +50,9 @@ tools/migrate/test.sh -k lock    # extra arguments go to pytest
 tools/migrate/apply-check.sh     # the repository's migrations, as CI applies them
 ```
 
-`test.sh` builds the test image, starts Oracle Free on a private network, runs pytest, and removes everything. It needs only Docker, and its names are unique to each run, so runs in parallel don't collide.
+`test.sh` builds the test image, starts the local stack's `db` (`compose.yaml`) as a Compose project of its own, runs pytest against it, and removes everything. It needs only Docker, and its project name is unique to each run, so runs in parallel don't collide.
 
-`apply-check.sh` applies the repository's own migrations to a fresh Oracle Free with `--count-ddl`, then once more to show nothing is left. It gives each owner and each `*_PASSWORD` placeholder a random password.
+`apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each `*_PASSWORD` in `compose.yaml` a random value. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree.
 
 `check_changes.py` is CI's check of a branch against `main` (#15, #16). It needs only Python's standard library and git, with `main`'s history: `python3 tools/migrate/check_changes.py --base origin/main`.
 

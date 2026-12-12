@@ -1,0 +1,37 @@
+# The local stack (#84): Oracle Free and the migrations for now; Keycloak,
+# Redis, the gateway and whoami join it during Phase 1. Every run starts from
+# empty, the same on the Mac, on namurim and in CI. Start it with
+# `tools/stack.sh up`, which writes the passwords to .env (gitignored) first.
+
+services:
+  db:
+    # The release production runs (ADR 0001), pinned by digest.
+    image: gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
+    # A free port on this machine only, so stacks in parallel don't collide:
+    # `docker compose port db 1521` shows which.
+    ports: ["127.0.0.1::1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 120
+      start_period: 10s
+
+  # Runs once and exits: the admin folder, then each schema as its owner
+  # (ADR 0003), counting each file's DDL as CI does. A schema's owner
+  # password is wired here as MIG_<SCHEMA>_PASSWORD when its folder arrives.
+  migrate:
+    build: tools/migrate
+    command: ["apply", "--count-ddl", "/migrations"]
+    depends_on:
+      db: { condition: service_healthy }
+    volumes:
+      # MIGRATIONS replaces the folder, to try another tree.
+      - ${MIGRATIONS:-./migrations}:/migrations:ro
+    environment:
+      DB_DSN: db:1521/FREEPDB1
+      ADMIN_USER: system
+      ADMIN_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_DATA_TS: USERS

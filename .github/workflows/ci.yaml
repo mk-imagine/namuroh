@@ -1,6 +1,7 @@
-# Every PR to main: build and test what it changes (ADR 0012), then `ci`, the one
-# job the main-pr-only ruleset requires. `ci` passes when every job that ran
-# passed; a job skipped because the PR didn't touch its paths counts as passed.
+# Every PR to main: build and test what it changes (ADR 0012), then `ci`, this
+# workflow's one job that the namuroh-checks ruleset requires. `ci` passes when
+# every job that ran passed; a job skipped because the PR didn't touch its paths
+# counts as passed.
 name: CI
 
 on:
@@ -36,7 +37,7 @@ jobs:
           changed="$(git diff --name-only "$(git merge-base "$BASE" HEAD)" HEAD)"
           printf '%s\n' "$changed"
           match() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
-          echo "migrate=$(match '^(migrations/|tools/migrate/|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
+          echo "migrate=$(match '^(migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
 
   migrate:
     name: migrate
@@ -58,7 +59,7 @@ jobs:
       - name: The runner's tests, against Oracle Free
         run: tools/migrate/test.sh
 
-      - name: The repository's migrations on a fresh Oracle Free, counting DDL (#14)
+      - name: The repository's migrations in the local stack, from empty, counting DDL (#14)
         run: tools/migrate/apply-check.sh
 
   ci:
