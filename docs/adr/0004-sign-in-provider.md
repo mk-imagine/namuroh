@@ -26,7 +26,7 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 - **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service.
 - **Its pool is 5/5/5, pinned** (initial, minimum, maximum; `KC_DB_POOL_*`): it always holds 5 of the database's 30 sessions, so nothing else can take them (ADR 0010). S2 measured it at 1/1/5, where it held 3–5.
 
-**Upgrades** (decided 2026-12-11). Each new release of Keycloak, and of Oracle's driver files, comes as its own PR from a dependency bot (issue #72), as for the Rust driver (ADR 0002). Two things differ from a service's upgrade:
+**Upgrades** (decided 2026-12-11). Each new release of Keycloak, and of Oracle's driver files, comes as its own PR, as for the Rust driver (ADR 0002): Keycloak's from Dependabot, the driver files' from the repo's own workflow (ADR 0016, issue #72). Two things differ from a service's upgrade:
 1. **CI tests the upgrade itself,** not just the new version. It starts the old version to create its tables, runs the new version's owner run on top of them, then checks sign-in and the tokens' claims.
 2. **Rollback isn't a plain revert.** The owner run changes Keycloak's tables, and Keycloak doesn't support running an older version against a newer schema. So the deploy backs up Keycloak's schema just before the owner run, and rolling back means restoring that backup (ADR 0009), then reverting the PR. Changes since the backup, such as new users, are lost. That restore is in place, which S5 tested on Oracle Free only (issue #54).
 

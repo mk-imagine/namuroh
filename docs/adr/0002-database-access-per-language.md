@@ -55,7 +55,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 ## Consequences
 
 - No service needs Instant Client or OpenSSL, so images stay small and need no Oracle downloads.
-- **The Rust driver is a beta, so it is pinned exactly.** Betas may break things between releases, and without `=` any `cargo update` would pull a new beta in as a side effect. Each new release comes as its own PR from a dependency bot (issue #72): CI runs the database tests against the local container, `namuroh-dev` gets the TLS check after the merge, and a break is rolled back by reverting that PR. If a release can't be fixed forward, try `oracle-rs` before Instant Client.
+- **The Rust driver is a beta, so it is pinned exactly.** Betas may break things between releases, and without `=` any `cargo update` would pull a new beta in as a side effect. Each new release comes as its own PR from Dependabot (ADR 0016, issue #72): CI runs the database tests against the local container, `namuroh-dev` gets the TLS check after the merge, and a break is rolled back by reverting that PR. If a release can't be fixed forward, try `oracle-rs` before Instant Client.
 - Isolation is enforced by the database, not by convention: a service's credentials cannot read another service's tables.
 - A bug or a leaked credential in a running service can damage rows, but not drop or reshape tables.
 - New tables need no grant: the schema privilege covers them.
