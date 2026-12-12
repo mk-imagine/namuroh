@@ -70,7 +70,7 @@ The unknowns that would change later stages, settled first. Each spike is the sm
 Everything runs locally and in CI; nothing is deployed yet.
 
 - **CI on every PR** (#82), from Stage 0's answer: build, unit tests, and the checks below.
-- **The migration runner** (#83), rebuilt from ADR 0003, with its fixes: refuse files that sort before the newest applied one (#15), one run at a time (#17), report applied files missing from disk (#19), and decide the one-DDL-per-file check (#14). CI fails a PR that edits a migration already on `main` (#16).
+- **The migration runner** (#83), rebuilt from ADR 0003, with its fixes: refuse files that sort before the newest applied one (#15), one run at a time through a `DBMS_LOCK` user lock (#17), report applied files missing from disk (#19), and send each file whole as one statement, with CI's DDL check for PL/SQL blocks (#14; both decided in ADR 0003's revision). CI fails a PR that edits a migration already on `main` (#16).
 - **The local stack** (#84): one Compose file with Oracle Free, Keycloak, Redis, the gateway and `whoami`, which every test starts from empty.
 - **`whoami`'s contract** (#85), with generated Go types. Generator images pinned by digest (#41); try `--capitalization` while it's small (#46).
 - **The Go token-check package** (#38, Go only) and **the conformance suite** (#37), run in CI against `whoami`.
