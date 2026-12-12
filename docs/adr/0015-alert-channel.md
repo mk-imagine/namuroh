@@ -1,6 +1,6 @@
 # ADR 0015: The alert channel
 
-**Status:** Proposed (2026-12-12).
+**Status:** Accepted (2026-12-12). Proposed the same day.
 **Spike:** the alerts spike (#80). Results in `spikes/alerts/README.md`.
 
 ## Context
