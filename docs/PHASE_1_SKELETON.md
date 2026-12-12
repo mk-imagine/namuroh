@@ -80,7 +80,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 - **`whoami`'s contract** (#85), with generated Go types. Generator images pinned by digest (#41); try `--capitalization` while it's small (#46).
 - **The Go token-check package** (#38, Go only) and **the conformance suite** (#37), run in CI against `whoami`.
 - **The session-cap check** (#61): CI fails when the services' caps add up to more than 22.
-- **The dependency bot** (#72), once chosen.
+- **Dependency updates** (#72, ADR 0016): `dependabot.yml`, and the repo's own workflow for Oracle's driver files. #72 closes once each has opened a PR and CI ran the matching test on it.
 
 *Done when:* a PR that breaks a migration rule, a contract, a token check or the session budget fails CI.
 
