@@ -32,7 +32,7 @@ The "Assumptions to confirm" in Phase 0's plan are confirmed by the ADRs: the ga
 
 | Piece | What it does | From |
 |---|---|---|
-| The VM | One A1 VM, 4 OCPUs and 24 GB, in the `namuroh` tenancy, with a reserved public IP on the database's allow list. Built by Terraform | ADR 0001; Phase 0 open question 2 |
+| The VM | One A1 VM, 4 OCPUs and 24 GB, in the `namuroh` tenancy, with a reserved public IP on the database's allow list. A 50 GB boot volume and a 75 GB data volume. Built by Terraform | ADR 0001; Phase 0 open questions 2 and 5 |
 | Production's database | Always Free 26ai in `namuroh`, created by Terraform, with its keep-alive and Oracle's warning emails | ADRs 0001, 0002 |
 | TLS in front | A reverse proxy on the VM terminates HTTPS for namuroh.com and passes requests to the gateway | #35 |
 | The gateway | Rust, rebuilt from ADR 0006's design: sign-in, sessions in Redis, one exchanged token per service | ADR 0006 |
@@ -58,7 +58,12 @@ The unknowns that would change later stages, settled first. Each spike is the sm
 - **How production's secrets reach the VM** (#78, decision). The database passwords, Keycloak's client secrets and the dump password. Options: a root-only file the deploy writes, or OCI Vault read at start through the VM's instance principal. *Spike:* read a dummy secret from Vault in `qweezy` through an instance principal, and check what Always Free includes.
 - **The domain** (#79, decision). namuroh.com's DNS is at Dynadot (its nameservers `ns1`/`ns2.dyna-ns.net`). On 2026-12-11 every name under it, made-up ones included, resolved to one address, 185.53.179.149: a wildcard record, so v1's own records are gone. To decide: keep DNS at Dynadot, with the few records set by hand or through its API, or move it to a provider Terraform manages. Then how the certificate is issued and renewed (#35); Let's Encrypt over HTTP needs no DNS access. Needed before the VM serves HTTPS. *Decided in ADR 0014:* DNS stays at Dynadot, set by hand; the domain uses no mail, so its mail records were replaced on 2026-12-11 with ones saying it takes and sends none; certificates come from Let's Encrypt alone.
 - **One alert channel** (#80, decision). Every alert goes one way: for example, OCI Notifications by email, which Oracle's warnings already use (ADR 0001). *Decided in ADR 0015:* the Notifications topic `namuroh-alerts`, emailing two addresses; Oracle's events reach it through Events rules, and each job or check posts a heartbeat metric whose alarm fires on a bad value or on silence.
-- **Block storage (#68).** Why v1's block volume was billed, before the VM's disks are sized. Until it's known, the VM uses its boot volume only.
+- **Block storage (#68).** Why v1's block volume was billed, before the VM's disks are sized. Until it's known, the VM uses its boot volume only. *Answered:* Oracle treats each volume as Always Free or paid as a whole, and a volume that doesn't fit in what's left of the free 200 GB when it's created is billed in full (Phase 0 open question 5). *Decided:*
+  - **A 50 GB boot volume,** for the OS alone.
+  - **A 75 GB data volume** at `/data`, for Docker's data: images, logs, and the named volumes for Redis's sessions and the proxy's certificates. A full data volume leaves the OS reachable, and the volume outlives the instance; Terraform protects it from deletion.
+  - **Create a volume only if it fits** in what's left of the 200 GB, boot volume first. The two take 125 GB.
+  - **A rebuild builds the new VM beside the old one,** with its own 50 GB boot volume (175 GB in all, 25 GB spare). The downtime is the switch alone: stop the old VM's services, move the data volume, start the services on the new VM, move the reserved IP. The first rebuild drill times it.
+  - **Keep the overlap short.** The free A1 allowance is monthly (3,000 OCPU-hours and 18,000 GB-hours), and production at 4 OCPUs and 24 GB all month leaves room for about 6 hours of a second full-size VM in a 31-day month.
 - **Staging (#66).** Whether Phase 1 needs one. The working assumption: no. `namuroh-dev` already gives pre-production database checks, and browser tests run in containers next to the app.
 - **The repository's layout** (#81, decision). Where services, the gateway, contracts, migrations, Terraform and the deploy files live, so CI can build only what changed.
 - **One tracker (#71)** and **the dependency bot (#72).**
@@ -90,7 +95,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 
 ### Stage 3 — Production's infrastructure
 
-- **Terraform for `namuroh`** (#89): the network, the VM with its reserved IP, production's database, the backup bucket, dynamic groups and policies, the budget (taken over from the console), and the alert topic with its subscriptions, alarms and Events rules (ADR 0015).
+- **Terraform for `namuroh`** (#89): the network, the VM with its reserved IP and its boot and data volumes, production's database, the backup bucket, dynamic groups and policies, the budget (taken over from the console), and the alert topic with its subscriptions, alarms and Events rules (ADR 0015).
 - **Production's keep-alive** (#90), run on the VM (ADR 0001).
 - **TLS** (#35), from Stage 0's domain decision.
 - **Redis** (#30): persistence, a password and memory limits.
