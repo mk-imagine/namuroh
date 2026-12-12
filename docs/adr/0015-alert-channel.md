@@ -21,7 +21,7 @@ The domain takes and sends no mail (ADR 0014).
 
 **One channel for production: the OCI Notifications topic `namuroh-alerts`,** in the `namuroh` tenancy. Every production alert goes through it. `qweezy` keeps its own topic for the development databases (ADR 0001).
 
-**The topic delivers by email, to two addresses.** Every email ends with a link that unsubscribes in one click, and nothing announces it. With two subscriptions, an accidental click cuts off one inbox, and the other still gets every alert, including the warning about the first. The addresses live in the console, and later in Terraform's untracked variables, not in the repo. Mail comes from Oracle (`noreply@notification.us-sanjose-1.oci.oraclecloud.com`), so the domain's no-mail records don't matter.
+**The topic delivers by email, to two addresses.** Every email ends with an unsubscribe link. It opens a page that asks for the address before unsubscribing, so an accident is unlikely, but anyone holding one of the emails can do it, and nothing announces it. With two subscriptions, losing one (to that page, a mail filter, or a deletion in the console) cuts off one inbox, and the other still gets every alert, including the warning about the first. The addresses live in the console, and later in Terraform's untracked variables, not in the repo. Mail comes from Oracle (`noreply@notification.us-sanjose-1.oci.oraclecloud.com`), so the domain's no-mail records don't matter.
 
 **Alerts reach the topic in two ways:**
 - **Oracle's own events,** through Events rules: the four Always Free database warnings (ADR 0001), and any later ones.
@@ -73,11 +73,11 @@ Oracle's docs (read 2026-12-12):
 - **A monitoring stack on the VM** (Prometheus with Alertmanager, or Grafana). Dies with the VM it watches, so it can't report the VM's loss, and it takes memory on a small Always Free VM.
 - **An outside dead-man's switch** (such as Healthchecks.io). Would also catch an Oracle-wide outage, but adds another account, and another place alerts come from.
 - **One subscription with the daily check alone.** If the only subscription goes, the check has nowhere to send its alert.
-- **One subscription, and accept the risk.** One click would silence every alert, unnoticed.
+- **One subscription, and accept the risk.** Losing it would silence every alert, unnoticed.
 
 ## Not yet verified
 
-- What the unsubscribe link does to a subscription: deletes it, or leaves it in another state. The daily check counts Active subscriptions either way.
+- What confirming the unsubscribe page does to a subscription: deletes it, or leaves it in another state. The daily check counts Active subscriptions either way.
 - That Oracle's Always Free database warnings arrive through an Events rule (ADR 0001). The events haven't fired yet.
 - Whether Oracle's budget event (`com.oraclecloud.budgets.createtriggeredalert`) could also bring budget alerts to the topic.
 

@@ -58,13 +58,13 @@ Times come from polling the alarm's status about once a minute, so each is accur
 - **Subject:** `Alarm: OK_TO_FIRING | CRITICAL | <title> | <time>`. The custom title (`--notification-title`) takes the third place.
 - **Body:** name, state, type, severity, the custom summary (`--alarm-summary`) and body (`--body`), the query, the dimensions, the value (`absent(5m)` = 1.00), the alarm's OCID, a dedupe key and a link to the alarm in the console.
 - **Time** in both was 06:55:00Z, the first minute without a heartbeat, not when the alarm fired.
-- Every email, the test message included, ends with a link that unsubscribes from the topic in one click.
+- Every email, the test message included, ends with an unsubscribe link. It opens Oracle's "Confirm Unsubscribe" page, which names the topic and the subscription and asks for the email address before unsubscribing.
 
 ## Findings
 
 - **The topic is the channel.** Publishing and alarms both arrive within a minute, in the inbox. An alarm emails when it fires and again when it clears, so a fixed problem is visible too.
 - **Absence alarms catch silence.** One fired about 5 minutes after the last heartbeat with a 5-minute window, and cleared within about 3.5 minutes of the next one. `absent()` accepts a window from 1 minute to 3 days, so a daily job's heartbeat can use a window of a little over a day.
-- **One click ends every alert.** The unsubscribe link sits in every email, and nothing tells anyone afterward. Something should check that the subscription is still Active, or a second subscription should back it up.
+- **Anyone holding an alert email can end that inbox's alerts.** The unsubscribe page asks for the address, so an accident is unlikely, but nothing tells anyone afterward. Something should check that the subscription is still Active, or a second subscription should back it up.
 - **Write the summary and body for the reader.** They appear near the top of the email; the title appears in the subject.
 - **The email's time is the start of the problem,** not the moment it was detected.
 - **The `namuroh` tenancy has only its root compartment,** so the topic is there for now; Terraform takes it over (#89).
