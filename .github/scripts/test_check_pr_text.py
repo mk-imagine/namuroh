@@ -1,0 +1,79 @@
+"""Tests for check_pr_text.py. Run: python3 -m unittest discover -s .github/scripts"""
+import pathlib
+import unittest
+
+from check_pr_text import problems, required
+
+TEMPLATE = (pathlib.Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
+REQUIRED = required(TEMPLATE)
+
+FILLED = """Closes #12
+
+## Why
+The pools hold sessions while idle.
+
+## Decisions
+Follows ADR 0010.
+
+## Risk and rollback
+Low: a revert undoes it.
+
+## Test plan
+- [x] An idle pool holds no sessions after 60 s
+"""
+
+
+class CheckPrText(unittest.TestCase):
+    def test_required_sections_come_from_the_template(self):
+        self.assertEqual(REQUIRED, ["Why", "Decisions", "Risk and rollback", "Test plan"])
+
+    def test_a_filled_body_passes(self):
+        self.assertEqual(problems(FILLED, REQUIRED), [])
+
+    def test_windows_line_endings_pass(self):
+        # GitHub's web form sends the body with \r\n.
+        self.assertEqual(problems(FILLED.replace("\n", "\r\n"), REQUIRED), [])
+
+    def test_the_unfilled_template_fails_every_required_section_and_the_bare_close(self):
+        found = problems(TEMPLATE, REQUIRED)
+        for name in REQUIRED:
+            self.assertIn(f'The section "## {name}" is empty.', found)
+        self.assertTrue(any(m.startswith('"Closes #" names no issue') for m in found))
+        self.assertEqual(len(found), len(REQUIRED) + 1)
+
+    def test_an_empty_body_reports_every_section_missing(self):
+        self.assertEqual(problems("", REQUIRED), [f'The section "## {n}" is missing.' for n in REQUIRED])
+
+    def test_a_missing_section(self):
+        body = FILLED.replace("## Why\nThe pools hold sessions while idle.\n\n", "")
+        self.assertEqual(problems(body, REQUIRED), ['The section "## Why" is missing.'])
+
+    def test_a_section_with_only_its_comment_is_empty(self):
+        body = FILLED.replace("Follows ADR 0010.", "<!-- Required. Which recorded decision... -->")
+        self.assertEqual(problems(body, REQUIRED), ['The section "## Decisions" is empty.'])
+
+    def test_a_test_plan_with_only_a_blank_task_is_empty(self):
+        body = FILLED.replace("- [x] An idle pool holds no sessions after 60 s", "- [ ]")
+        self.assertEqual(problems(body, REQUIRED), ['The section "## Test plan" is empty.'])
+
+    def test_an_unchecked_task_with_text_counts(self):
+        body = FILLED.replace("- [x] An idle", "- [ ] An idle")
+        self.assertEqual(problems(body, REQUIRED), [])
+
+    def test_headings_inside_code_blocks_are_not_sections(self):
+        body = FILLED.replace("Follows ADR 0010.", "None.\n\n```markdown\n## Why\n```")
+        self.assertEqual(problems(body, REQUIRED), [])
+        no_why = FILLED.replace("## Why\nThe pools hold sessions while idle.\n\n", "```\n## Why\nfake\n```\n\n")
+        self.assertEqual(problems(no_why, REQUIRED), ['The section "## Why" is missing.'])
+
+    def test_a_body_with_no_issue_line_passes(self):
+        self.assertEqual(problems(FILLED.replace("Closes #12\n\n", ""), REQUIRED), [])
+
+    def test_other_closing_keywords_left_bare_fail(self):
+        for keyword in ("Fixes #", "resolves #", "Closed #"):
+            found = problems(FILLED.replace("Closes #12", keyword), REQUIRED)
+            self.assertEqual(len(found), 1, keyword)
+
+
+if __name__ == "__main__":
+    unittest.main()
