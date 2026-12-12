@@ -40,7 +40,7 @@ The "Assumptions to confirm" in Phase 0's plan are confirmed by the ADRs: the ga
 | `whoami` | The one service. Checks its own tokens (ADR 0007), serves one contract (ADR 0008), holds its 2 sessions on demand (ADR 0010) | |
 | The migration runner | Rebuilt from ADR 0003's design, run as a deploy step | ADR 0003 |
 | Backups | The nightly job in the database, its bucket and lifecycle rule, the outside freshness check, and a scripted restore drill | ADR 0009 |
-| CI and releases | Tests on every PR; images built after a merge, released by digest with attestations | Phase 0 open question 4 |
+| CI and releases | Tests on every PR, on hosted arm64 runners; images built after a merge, released by digest, signed with cosign | ADR 0011 |
 | Deploys | A small service on the VM verifies and pulls each release, runs the deploy steps, and restarts services one at a time | Phase 0 open question 4; ADRs 0003, 0004, 0010 |
 | Alerts | One channel for every alert: a missing backup, a database near full, Keycloak's memory, Oracle's warnings | ADRs 0009, 0010, 0004 |
 
@@ -54,7 +54,7 @@ Each stage ends with a check that it works, before the next starts. Issue number
 
 The unknowns that would change later stages, settled first. Each spike is the smallest test of its unknown, as in Phase 0.
 
-- **Where CI runs (#67).** *Spike:* on this private repo, a hosted arm64 runner (or a cross-build) builds a tiny Go image, pushes it to GitHub's container registry by digest, and attests it; a container elsewhere verifies the attestation and pulls by digest.
+- **Where CI runs (#67).** *Spike:* on this private repo, a hosted arm64 runner (or a cross-build) builds a tiny Go image, pushes it to GitHub's container registry by digest, and attests it; a container elsewhere verifies the attestation and pulls by digest. *Answered by ADR 0011:* attestations aren't available to a user-owned private repository, so releases are signed with cosign instead.
 - **How production's secrets reach the VM** (#78, decision). The database passwords, Keycloak's client secrets and the dump password. Options: a root-only file the deploy writes, or OCI Vault read at start through the VM's instance principal. *Spike:* read a dummy secret from Vault in `qweezy` through an instance principal, and check what Always Free includes.
 - **The domain** (#79, decision). namuroh.com's DNS is at Dynadot (its nameservers `ns1`/`ns2.dyna-ns.net`). On 2026-12-11 every name under it, made-up ones included, resolved to one address, 185.53.179.149: a wildcard record, so v1's own records are gone. Its mail records (MX and SPF, for Dynadot's mail hosting) must survive any change. To decide: keep DNS at Dynadot, with the few records set by hand or through its API, or move it to a provider Terraform manages. Then how the certificate is issued and renewed (#35); Let's Encrypt over HTTP needs no DNS access. Needed before the VM serves HTTPS.
 - **One alert channel** (#80, decision). Every alert goes one way: for example, OCI Notifications by email, which Oracle's warnings already use (ADR 0001).
@@ -100,8 +100,8 @@ Everything runs locally and in CI; nothing is deployed yet.
 
 ### Stage 4 — Releases and deploys
 
-- **Releases** (#91): after a merge to `main`, CI builds each changed image, pushes it by digest, and attests it.
-- **The deployer** (#92): a small service on the VM, holding only a read-only registry token. It verifies each release's attestation, then runs the deploy steps in order: Keycloak's schema backup and owner run when Keycloak changed (ADR 0004), migrations (ADR 0003), then each service, stopped before its new version starts (ADR 0010).
+- **Releases** (#91): after a merge to `main`, CI builds each changed image, pushes it by digest, and signs it with cosign, recording `main` in the signature (ADR 0011).
+- **The deployer** (#92): a small service on the VM, holding only the public signing key and a read-only registry token. It verifies each release's signature, and that it was signed from `main`, then runs the deploy steps in order: Keycloak's schema backup and owner run when Keycloak changed (ADR 0004), migrations (ADR 0003), then each service, stopped before its new version starts (ADR 0010).
 - **Rollback** (#93): redeploying the previous digests, written down and tried once. A migration isn't undone this way (ADR 0003).
 - **Keycloak's upgrade test in CI** (part of #72): old version first, then the new one's owner run on top.
 
@@ -148,4 +148,4 @@ Left for Phase 2 or later, each with its issue open in the `Later` milestone. #1
 ## Open questions
 
 1. **Secrets:** whether OCI Vault's free allowance covers production's secrets (Stage 0's spike).
-2. **The deployer:** an existing tool or a small one of our own. Few existing tools verify attestations before pulling, which is the point of it.
+2. **The deployer:** an existing tool or a small one of our own. Few existing tools verify a signature before pulling, which is the point of it.

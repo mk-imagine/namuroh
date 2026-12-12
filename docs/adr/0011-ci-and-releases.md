@@ -48,7 +48,7 @@ The CI spike, 2026-12-11, on this repository:
 
 ## Consequences
 
-- **Runner time comes from one monthly allowance for the whole account:** Pro includes $18 of compute a month for private repositories, about 3,600 minutes on arm64 at $0.005 a minute (GitHub's billing docs, read 2026-12-11). With no payment method, CI stops when it's used up, until the next month. namuroh's use is small (14 minutes by 2026-12-12), but other repositories share the allowance: `dev-infra` used 1,073 minutes in the same days.
+- **Runner time comes from one monthly allowance for the whole account:** Pro includes $18 of compute a month for private repositories, about 3,600 minutes on arm64 at $0.005 a minute (GitHub's billing docs, read 2026-12-11). With no payment method, CI stops when it's used up, until the next month. namuroh's use is small (14 minutes in December, read on 2026-12-11), but other repositories share the allowance: `dev-infra` used 1,073 minutes in the same days.
 - **The registry costs nothing today.** GitHub says container storage and bandwidth are currently free, and promises at least a month's notice before that changes.
 - **Two secrets stand between an attacker and production's images.** Pushing a malicious release takes both the signing key and a token that can write packages; either alone is not enough.
 - **The signing key is long-lived.** It needs a rotation procedure, and a plan for its loss: a new pair, with the new public key on the VM.
