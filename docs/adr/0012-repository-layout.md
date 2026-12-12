@@ -1,6 +1,6 @@
 # ADR 0012: The repository's layout
 
-**Status:** Proposed (2026-12-11), awaiting review
+**Status:** Accepted (2026-12-11). Proposed the same day.
 **Spike:** none. Folders move with `git mv`, and CI's path filters are a standard GitHub Actions feature, so nothing here is risky to try in place.
 
 ## Context
