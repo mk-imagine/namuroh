@@ -1,0 +1,67 @@
+# migrate
+
+The migration runner (ADR 0003). It applies `migrations/`: the `_admin` folder as the admin user (SYSTEM locally, ADMIN in the cloud), then each schema folder as that schema's owner, in name order. It runs in Docker as a deploy step, never inside a service.
+
+## Commands
+
+```sh
+docker build -t namuroh-migrate tools/migrate
+docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuroh-migrate plan /migrations
+docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuroh-migrate apply /migrations
+```
+
+- `plan` checks everything and lists the files it would apply. `apply` checks everything, then applies.
+- Every check runs before anything is applied:
+  - file and folder names;
+  - each schema's history: an applied file that changed, a recorded file missing from disk (#19), or an unapplied file sorting before the newest applied one (#15);
+  - the variables each pending file needs, and each existing owner's password.
+- A run holds the Oracle user lock `NAMUROH_MIGRATE` from start to end (#17). A second run waits `--lock-timeout` seconds (30 by default), then stops, naming the session that holds the lock.
+- Each file goes to Oracle whole, as one statement (#14). A file of DML is committed together with its record.
+- `--count-ddl` is for CI's database only. It installs DDL triggers for the run, and fails a file that ran more than one top-level DDL statement. Production's database never gets them.
+
+**Exit codes:** 0 done; 1 a check or a file failed; 2 bad usage; 3 another run holds the lock.
+
+## Environment
+
+| Variable | What it holds |
+|---|---|
+| `DB_DSN` | A full connect descriptor: plain TCP to the local container, TLS to the cloud (ADR 0001) |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | The admin user: `system` locally, `ADMIN` in the cloud |
+| `MIG_<SCHEMA>_PASSWORD` | Each schema owner's password, such as `MIG_SVC_WHOAMI_PASSWORD` for `svc_whoami` |
+| `MIG_<NAME>` | The value of each `{{NAME}}` placeholder, such as `MIG_DATA_TS` (`USERS` locally, `DATA` in the cloud) |
+| `TNS_ADMIN`, `DB_WALLET_PASSWORD` | Only for mutual TLS with a wallet, ADR 0001's fallback |
+
+The admin folder creates each owner with the placeholder `{{<SCHEMA>_PASSWORD}}`, so one variable serves both the `CREATE USER` and the runner's sign-in. The runner never prints a file's filled text.
+
+## Writing a migration
+
+- **Names:** `migrations/<schema>/NNN_words.sql`: three digits, then lowercase words. A new file sorts after every file already on `main` in its folder; CI checks that.
+- **One statement per file.** A trailing `;` is fine. SQL*Plus's `/` line isn't accepted. Two statements fail, with nothing applied.
+- **A PL/SQL block holds at most one DDL statement.** Each DDL inside a block commits on its own, so CI's `--count-ddl` run fails a block that runs two.
+- **Forward only.** Never edit, delete or rename a file on `main`; CI fails that (#16). A fix is a new file.
+
+## Tests and CI
+
+CI's `migrate` job (`.github/workflows/ci.yaml`) runs on every PR that touches `migrations/` or `tools/migrate/`: `check_changes.py`, `test.sh` and `apply-check.sh`. Each runs the same on the Mac, on namurim, and in CI.
+
+```sh
+tools/migrate/test.sh            # all tests, against a throwaway Oracle Free
+tools/migrate/test.sh -k lock    # extra arguments go to pytest
+tools/migrate/apply-check.sh     # the repository's migrations, as CI applies them
+```
+
+`test.sh` builds the test image, starts Oracle Free on a private network, runs pytest, and removes everything. It needs only Docker, and its names are unique to each run, so runs in parallel don't collide.
+
+`apply-check.sh` applies the repository's own migrations to a fresh Oracle Free with `--count-ddl`, then once more to show nothing is left. It gives each owner and each `*_PASSWORD` placeholder a random password.
+
+`check_changes.py` is CI's check of a branch against `main` (#15, #16). It needs only Python's standard library and git, with `main`'s history: `python3 tools/migrate/check_changes.py --base origin/main`.
+
+## Dependencies
+
+`requirements.txt` and `requirements-dev.txt` are pinned with hashes, generated from the `.in` files:
+
+```sh
+docker run --rm -v "$PWD/tools/migrate:/w" -w /w python:3.14-slim-trixie sh -c 'pip install -q pip-tools &&
+  pip-compile -q --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements.txt requirements.in &&
+  pip-compile -q --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements-dev.txt requirements-dev.in'
+```
