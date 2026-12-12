@@ -66,7 +66,8 @@ The unknowns that would change later stages, settled first. Each spike is the sm
   - **Keep the overlap short.** The free A1 allowance is monthly (3,000 OCPU-hours and 18,000 GB-hours), and production at 4 OCPUs and 24 GB all month leaves room for about 6 hours of a second full-size VM in a 31-day month.
 - **Staging (#66).** Whether Phase 1 needs one. The working assumption: no. `namuroh-dev` already gives pre-production database checks, and browser tests run in containers next to the app.
 - **The repository's layout** (#81, decision). Where services, the gateway, contracts, migrations, Terraform and the deploy files live, so CI can build only what changed.
-- **One tracker (#71)** and **the dependency bot (#72).**
+- **One tracker (#71).** *Answered:* GitHub Issues stays namuroh's tracker. Whether Gas City's beads change that is namurim's open question, for when Gas City moves there (namurim's README, next step 5).
+- **The dependency bot (#72).** *Decided in ADR 0016:* Dependabot, plus the repo's own workflow for Oracle's driver files.
 
 *Done when:* each decision is recorded (an ADR, or this plan's decisions table) and each spike's result is written down.
 
