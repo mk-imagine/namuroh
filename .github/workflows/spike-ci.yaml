@@ -1,45 +1,36 @@
 # Spike for #67, where CI runs. Throwaway: removed when the spike is archived.
-# Builds one tiny arm64 image two ways, pushes each by digest to GitHub's
-# container registry, and attests each build.
+# Run 2: build the arm64 image natively, push it by digest, sign it with a
+# cosign key held only in the spike-release environment (which only the
+# spike/ci branch may use), and verify the signature with the public key.
+# Signatures stay out of Sigstore's public log: the signing config is empty.
 name: Spike CI
 
 on:
   push:
-    branches: [spike/ci]
+    branches: [spike/ci, spike/ci-other]
 
 permissions:
   contents: read
 
 env:
   IMAGE: ghcr.io/mk-imagine/namuroh-spike-ci
+  # Run 1's cross-built image, pushed but never signed.
+  UNSIGNED: sha256:f8c8d5bffc98a4195db1b40a267bb80f8f3988b34521896311926952b08f9abc
 
 jobs:
-  build:
-    name: build (${{ matrix.way }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - way: native-arm64
-            runner: ubuntu-24.04-arm
-          - way: cross-from-amd64
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
+  release:
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    environment: spike-release
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: The runner
-        run: |
-          echo "machine: $(uname -m), CPUs: $(nproc)"
-          free -m | head -2
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -49,7 +40,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push, arm64 only
+      - name: Build and push
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -58,27 +49,56 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE }}:${{ matrix.way }}-${{ github.sha }}
+          tags: ${{ env.IMAGE }}:native-arm64-${{ github.sha }}
 
-      - name: Attest the build
-        id: attest
-        continue-on-error: true
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
+          cosign-release: v3.1.6
 
-      - name: Summary
-        if: always()
+      - name: Sign, with no public log
         env:
-          WAY: ${{ matrix.way }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           DIGEST: ${{ steps.push.outputs.digest }}
-          ATTEST: ${{ steps.attest.outcome }}
         run: |
-          {
-            echo "| way | digest | attestation |"
-            echo "|---|---|---|"
-            echo "| $WAY | \`$DIGEST\` | $ATTEST |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "$WAY digest=$DIGEST attestation=$ATTEST"
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY \
+            --signing-config spikes/ci/signing-config.json \
+            "$IMAGE@$DIGEST"
+
+  verify:
+    needs: release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: The signed image verifies with the public key
+        env:
+          DIGEST: ${{ needs.release.outputs.digest }}
+        run: |
+          cosign verify --key spikes/ci/cosign.pub --insecure-ignore-tlog=true \
+            "$IMAGE@$DIGEST" > /dev/null
+          echo "verified: $IMAGE@$DIGEST"
+
+      - name: An unsigned image fails
+        run: |
+          if cosign verify --key spikes/ci/cosign.pub --insecure-ignore-tlog=true \
+               "$IMAGE@$UNSIGNED" > /dev/null 2>&1; then
+            echo "::error::the unsigned image verified"; exit 1
+          fi
+          echo "refused, as expected: $IMAGE@$UNSIGNED"
