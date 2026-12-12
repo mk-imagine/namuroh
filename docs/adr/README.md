@@ -18,3 +18,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted |
 | [0012](0012-repository-layout.md) | The repository's layout | none | Accepted |
+| [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Proposed |
