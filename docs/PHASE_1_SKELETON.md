@@ -42,7 +42,7 @@ The "Assumptions to confirm" in Phase 0's plan are confirmed by the ADRs: the ga
 | Backups | The nightly job in the database, its bucket and lifecycle rule, the outside freshness check, and a scripted restore drill | ADR 0009 |
 | CI and releases | Tests on every PR, on hosted arm64 runners; images built after a merge, released by digest, signed with cosign | ADR 0011 |
 | Deploys | A small service on the VM verifies and pulls each release, runs the deploy steps, and restarts services one at a time | Phase 0 open question 4; ADRs 0003, 0004, 0010 |
-| Alerts | One channel for every alert: a missing backup, a database near full, Keycloak's memory, Oracle's warnings | ADRs 0009, 0010, 0004 |
+| Alerts | One channel for every alert: a missing backup, a database near full, Keycloak's memory, Oracle's warnings | ADRs 0015, 0009, 0010, 0004 |
 
 ---
 
@@ -57,7 +57,7 @@ The unknowns that would change later stages, settled first. Each spike is the sm
 - **Where CI runs (#67).** *Spike:* on this private repo, a hosted arm64 runner (or a cross-build) builds a tiny Go image, pushes it to GitHub's container registry by digest, and attests it; a container elsewhere verifies the attestation and pulls by digest. *Answered by ADR 0011:* attestations aren't available to a user-owned private repository, so releases are signed with cosign instead.
 - **How production's secrets reach the VM** (#78, decision). The database passwords, Keycloak's client secrets and the dump password. Options: a root-only file the deploy writes, or OCI Vault read at start through the VM's instance principal. *Spike:* read a dummy secret from Vault in `qweezy` through an instance principal, and check what Always Free includes.
 - **The domain** (#79, decision). namuroh.com's DNS is at Dynadot (its nameservers `ns1`/`ns2.dyna-ns.net`). On 2026-12-11 every name under it, made-up ones included, resolved to one address, 185.53.179.149: a wildcard record, so v1's own records are gone. To decide: keep DNS at Dynadot, with the few records set by hand or through its API, or move it to a provider Terraform manages. Then how the certificate is issued and renewed (#35); Let's Encrypt over HTTP needs no DNS access. Needed before the VM serves HTTPS. *Decided in ADR 0014:* DNS stays at Dynadot, set by hand; the domain uses no mail, so its mail records were replaced on 2026-12-11 with ones saying it takes and sends none; certificates come from Let's Encrypt alone.
-- **One alert channel** (#80, decision). Every alert goes one way: for example, OCI Notifications by email, which Oracle's warnings already use (ADR 0001).
+- **One alert channel** (#80, decision). Every alert goes one way: for example, OCI Notifications by email, which Oracle's warnings already use (ADR 0001). *Decided in ADR 0015:* the Notifications topic `namuroh-alerts`, emailing two addresses; Oracle's events reach it through Events rules, and each job or check posts a heartbeat metric whose alarm fires on a bad value or on silence.
 - **Block storage (#68).** Why v1's block volume was billed, before the VM's disks are sized. Until it's known, the VM uses its boot volume only.
 - **Staging (#66).** Whether Phase 1 needs one. The working assumption: no. `namuroh-dev` already gives pre-production database checks, and browser tests run in containers next to the app.
 - **The repository's layout** (#81, decision). Where services, the gateway, contracts, migrations, Terraform and the deploy files live, so CI can build only what changed.
@@ -90,7 +90,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 
 ### Stage 3 — Production's infrastructure
 
-- **Terraform for `namuroh`** (#89): the network, the VM with its reserved IP, production's database, the backup bucket, dynamic groups and policies, the budget (taken over from the console), and the events and topic for Oracle's warnings.
+- **Terraform for `namuroh`** (#89): the network, the VM with its reserved IP, production's database, the backup bucket, dynamic groups and policies, the budget (taken over from the console), and the alert topic with its subscriptions, alarms and Events rules (ADR 0015).
 - **Production's keep-alive** (#90), run on the VM (ADR 0001).
 - **TLS** (#35), from Stage 0's domain decision.
 - **Redis** (#30): persistence, a password and memory limits.
