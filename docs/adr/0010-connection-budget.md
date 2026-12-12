@@ -1,6 +1,6 @@
 # ADR 0010: The connection budget
 
-**Status:** Proposed (2026-12-11), awaiting review
+**Status:** Accepted (2026-12-11). Proposed the same day.
 **Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
 
 ## Context

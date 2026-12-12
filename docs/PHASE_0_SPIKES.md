@@ -36,7 +36,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | 2026-12-10 |
 | Every Always Free database gets a daily keep-alive query, as a user that can only sign in, plus Oracle's stop and deletion warnings by email. Always Free stops a database after 7 days without activity, and may delete one that stays stopped for 90 days. `namuroh-dev`'s runs on namurim (namurim decision 59). Production's runs on production's own server (Phase 1) | 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
-| The gateway handles browser sign-in; services only check tokens against the provider's published keys | Proposed, 2026-12-07 |
+| The gateway handles browser sign-in; services only check tokens against the provider's published keys (ADRs 0006, 0007) | 2026-12-11 (proposed 2026-12-07) |
 | Services identify a user by `namuroh_uid`, a custom token claim. They read only the claims in S3's claims contract, never `sub` or provider-specific claims such as `realm_access` | 2026-12-10 (proposed 2026-12-07) |
 | `namuroh_uid` is Keycloak's user ID, a random UUID that Keycloak's built-in User Property mapper puts into the claim. Every user has one in their first token, however they arrived (password, an outside provider such as LinkedIn, an admin, an import). Exports and imports keep it (checked 2026-12-10). Our own sign-in provider, if we build one, adopts these IDs as its user keys and issues new ones in Oracle with `UUID()`. A separate registry of IDs is needed only for a third-party provider that can't keep them, and would be seeded with the existing IDs. Wherever `namuroh_uid` is stored as a user's identity, it is a primary key or unique column, so the database refuses a duplicate rather than letting two users share an ID. Keycloak's `USER_ENTITY.ID` already is one. A collision fails just that sign-up, cleanly, and trying again draws a new ID. Keycloak gets no retry plugin (S2's uid-retry add-on, not adopted). Our own provider, if built, draws again on a duplicate key in its own code | 2026-12-10 |
 | Each service takes the token issuer and its key URL as configuration, so changing sign-in providers changes settings, not code | 2026-12-10 |
@@ -266,7 +266,7 @@ The cloud database allows 30 concurrent sessions. Keycloak takes at most 5 (S2, 
 ## Phase 0 exit criteria
 
 - Every spike passed, or its fallback was decided and recorded.
-- ADRs written for:
+- ADRs written for the following. Done: ADRs 0001–0010, accepted 2026-12-11.
   - database version and connection mode;
   - database access per language;
   - migrations;

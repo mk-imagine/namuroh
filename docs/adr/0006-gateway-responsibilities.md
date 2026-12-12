@@ -1,6 +1,6 @@
 # ADR 0006: Gateway responsibilities
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -15,7 +15,7 @@ The plan decides that the gateway handles browser sign-in, and that services onl
    - A random state, kept server-side for 10 minutes and taken once (Redis `GETDEL`).
    - A nonce, checked in the ID token.
    - `?idp=<alias>` passes `kc_idp_hint`, for a "Sign in with LinkedIn" button. Keycloak does the brokering, so the gateway has no code for any particular provider.
-2. **The ID token check:** signature, issuer, audience, expiry and nonce, through the library. **It re-fetches the issuer's keys itself on a signature failure,** rate-limited (10 s in S3; a minute proposed), and checks again. `openidconnect` keeps the keys from discovery, so without this every sign-in after a key rotation would fail until a restart.
+2. **The ID token check:** signature, issuer, audience, expiry and nonce, through the library. **It re-fetches the issuer's keys itself on a signature failure,** at most once a minute (10 s in S3), and checks again. `openidconnect` keeps the keys from discovery, so without this every sign-in after a key rotation would fail until a restart.
 3. **Sessions, server-side.**
    - Each session lives in Redis under 256 random bits, a new ID at every sign-in.
    - The cookie is `HttpOnly; SameSite=Lax; Secure; Path=/`.
@@ -55,7 +55,7 @@ Sizes: a 46.5 MB image (distroless), 1.4 MiB of memory at idle.
   - while the user is active, a refresh about every 5 minutes;
   - and an exchange per service used, about every 5 minutes, at about 10 ms each.
 - **Redis holds refresh tokens, which are credentials.** It must not be reachable from outside the VM. Losing it signs everyone out of the gateway, though Keycloak's own session may let them back in without a password.
-- **Signing out isn't instant at the services.** Tokens already issued stay valid until they expire, up to 5 minutes, since services check tokens locally.
+- **Signing out isn't instant at the services.** Tokens already issued stay valid until they expire, up to 5 minutes, since services check tokens locally. That is accepted (decided 2026-12-11): the browser never holds a service token, and sign-out stops the gateway forwarding at once, so a leftover token helps only someone who already stole it, and services are reachable only through the gateway (ADR 0007). A service handling something sensitive can shorten its tokens, or alone ask Keycloak whether each token is still active.
 - Outside providers need no gateway change, only Keycloak configuration.
 
 ## Open, for Phase 1

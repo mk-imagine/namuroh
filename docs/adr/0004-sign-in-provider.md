@@ -1,6 +1,6 @@
 # ADR 0004: Sign-in provider, its configuration and its exit path
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S2. Results in `spikes/s2/README.md`.
 
 ## Context
@@ -18,13 +18,17 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 - Build options: `db=oracle`; `cache=local` (one instance, so no clustering and no `jdbc-ping` table); health and metrics.
 - It runs `start --optimized --import-realm`. Readiness is HTTP 200 from `/health/ready` on the management port (9000), not the "started" log line, which comes before the schema is created.
 - No custom code. The only addition to the stock image is the drivers. A plugin to retry colliding user IDs was tested and not adopted (S2, "Colliding user IDs").
-- Upgrades are deliberate: a new version means a new digest.
+- Upgrades are deliberate: a new version means a new digest, and comes as its own PR (Upgrades, below).
 
 **The database.** Keycloak gets the schema `svc_keycloak` and the users of ADR 0002. The admin folder creates both, as `_admin/004` and `005` in S2.
 - **The owner, `svc_keycloak`,** has S1's owner privileges. That is enough for Keycloak's Liquibase to create its 101 tables.
 - **Keycloak runs as the runtime user `svc_keycloak_app`.** It uses `--db-schema=svc_keycloak` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, with the owner's 23ai schema privileges granted in `svc_keycloak/001`. It cannot change its schema.
 - **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service.
 - **Its pool is 5/5/5, pinned** (initial, minimum, maximum; `KC_DB_POOL_*`): it always holds 5 of the database's 30 sessions, so nothing else can take them (ADR 0010). S2 measured it at 1/1/5, where it held 3–5.
+
+**Upgrades** (decided 2026-12-11). Each new release of Keycloak, and of Oracle's driver files, comes as its own PR from a dependency bot (issue #72), as for the Rust driver (ADR 0002). Two things differ from a service's upgrade:
+1. **CI tests the upgrade itself,** not just the new version. It starts the old version to create its tables, runs the new version's owner run on top of them, then checks sign-in and the tokens' claims.
+2. **Rollback isn't a plain revert.** The owner run changes Keycloak's tables, and Keycloak doesn't support running an older version against a newer schema. So the deploy backs up Keycloak's schema just before the owner run, and rolling back means restoring that backup (ADR 0009), then reverting the PR. Changes since the backup, such as new users, are lost. That restore is in place, which S5 tested on Oracle Free only (issue #54).
 
 **Memory is bounded by configuration, not by the container limit.**
 - `JAVA_OPTS_KC_HEAP=-Xms256m -Xmx512m` and `MALLOC_ARENA_MAX=2`.
@@ -39,7 +43,7 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 
 Test-only clients, such as S2's direct-grant `s2-check`, never go in a real environment's file.
 
-**`namuroh_uid` is Keycloak's user ID**, as the plan decides. The User Property mapper (`oidc-usermodel-property-mapper`, `user.attribute: id`) puts it into access and ID tokens. No attribute is stored, so S2's hand-set attribute and its user-profile entry go. S3 makes this change.
+**`namuroh_uid` is Keycloak's user ID**, as the plan decides. The User Property mapper (`oidc-usermodel-property-mapper`, `user.attribute: id`) puts it into access and ID tokens. No attribute is stored, so S2's hand-set attribute and its user-profile entry go. S3 made this change (ADR 0005).
 
 **The exit path.** `kc.sh export --users realm_file`, with Keycloak stopped, takes about 8 seconds. It writes:
 - the realm, clients and groups;
@@ -77,11 +81,11 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 
 ## Consequences
 
-- Keycloak reserves 1400 MiB of the VM's 24 GB and 5 of the database's 30 sessions (the connection budget ADR divides the rest).
+- Keycloak reserves 1400 MiB of the VM's 24 GB and 5 of the database's 30 sessions (ADR 0010 divides the rest).
 - **Exports and schema backups are secrets.** Both hold client secrets in plain text and every password hash (S5).
 - Every user import, including a future move, must grant roles explicitly.
 - A first start in the cloud takes almost 2 minutes, so a fresh environment's deploy waits for readiness, not a fixed delay.
-- Each Keycloak upgrade needs its owner run before the new version starts.
+- Each Keycloak upgrade needs a backup of its schema, then its owner run, before the new version starts.
 - Sign-ins top out at about 50 a second. The levers are more CPU or cheaper Argon2 parameters, not more connections.
 - **Moves don't carry everything.** Exports leave out events, persisted sessions and revoked tokens, so users sign in again after a move. Passkeys probably need re-registering (the plan's "Keeping a later switch cheap").
 
@@ -96,7 +100,7 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 - **Changing a realm after its first start.** Import only creates, and skips a realm that exists. Options: scripted admin API calls, a tool such as keycloak-config-cli, or a partial import with overwrite. None tested.
 - **The runtime user's false index warnings.** Keycloak reports 125 indexes as missing at every start, but all exist. It looks in the session's own schema. Such a warning would hide a real missing index. A fix to try: a logon trigger that sets `CURRENT_SCHEMA` for `svc_keycloak_app`.
 - **`migration-strategy=manual`** writes the upgrade SQL to a file, which our runner could apply, keeping all DDL in one tool. Not tried. The runner's statement splitting may not handle it (ADR 0003).
-- **Not measured:** many users (the users cache has its own cap), more clients or realms, stored events, and identity brokering. S3 adds brokering through a stand-in provider.
+- **Not measured:** many users (the users cache has its own cap), more clients or realms, and stored events. S3 tried identity brokering, through a stand-in provider (ADR 0005).
 - **What to watch:**
   - the retained heap (`jvm_gc_live_data_size_bytes`);
   - anonymous memory against the limit;

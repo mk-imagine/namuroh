@@ -1,6 +1,6 @@
 # ADR 0005: Token contents, the claims contract
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S3. Results in `spikes/s3/README.md`.
 
 ## Context
@@ -26,6 +26,8 @@ Each service checks its tokens itself, and services are written in several langu
 - The rest are Keycloak's, or are personal details no service has needed yet.
 - Adding a claim means changing this ADR, so every service and any future provider learns of it.
 
+**New users get no groups** (decided 2026-12-11). Each user is added to a service's group by hand, in Keycloak. Otherwise anyone who can sign in through an outside provider would reach services automatically. S3's group mappers on the stand-in provider were for the test only.
+
 **Where each claim comes from in Keycloak.** This mapping is the part that changes with a provider:
 - `namuroh_uid`: the User Property mapper (`oidc-usermodel-property-mapper`, `user.attribute: id`), Keycloak's user ID. Nothing is stored for it (plan, decisions table). An outside provider's users get one too, at their first sign-in (S3).
 - `groups`: the Group Membership mapper (`oidc-group-membership-mapper`, `full.path: false`).
@@ -47,11 +49,10 @@ From S3, locally, run from an empty database in both token modes:
 
 - A new provider must reproduce five claims, and keep each user's `namuroh_uid` (ADR 0004's exit path).
 - Access is group membership in Keycloak. A change takes effect at the user's next token, within 5 minutes.
-- Services can't show a user's name or email from the token. If one needs to, that's a deliberate change to this ADR, or a lookup elsewhere.
+- Services can't show a user's name or email from the token. If one needs them, it looks them up by `namuroh_uid`: from the gateway for the current user, or from a profile service for anyone. Names and emails then stay out of every service's tokens and logs.
 - Keycloak adds `account` to the audience, through its default roles. Services ignore audiences other than their own.
 
 ## Open, for Phase 1
 
-- **Which groups a new user gets:** per outside provider (S3 used mappers on the stand-in), or the same for everyone.
 - **Audiences from groups.** A role on each service's client, granted through its group, would put a service's audience in a user's token only for members. Then the gateway couldn't get a token for C at all. Not tried; services check the group either way.
-- **A display name or email claim,** if a service needs one.
+- **A profile lookup,** when a service first needs names or emails (issue #28).

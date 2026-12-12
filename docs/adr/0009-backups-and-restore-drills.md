@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context

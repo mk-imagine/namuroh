@@ -1,6 +1,6 @@
 # ADR 0007: The per-service auth checklist
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S3. Results in `spikes/s3/README.md`; the services were `spikes/s3/svc-go/` and `spikes/s3/svc-py/`, now under the tag `archive/spike-s3`.
 
 ## Context

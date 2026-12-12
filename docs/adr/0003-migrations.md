@@ -1,6 +1,6 @@
 # ADR 0003: Migrations
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`.
 
 ## Context
@@ -19,6 +19,8 @@ A small Python runner (python-oracledb, thin mode), run in Docker:
 - **Placeholders:** `{{NAME}}` is filled from the environment variable `MIG_NAME`. Passwords and per-environment values stay out of the SQL files, such as the tablespace (`USERS` locally, `DATA` in the cloud). The checksum covers the unfilled text.
 - **One DDL change per file.** Oracle commits DDL immediately, so a file that fails halfway stays partly applied and unrecorded.
 
+**A deploy step applies migrations,** before new service versions start (decided 2026-12-11). Only the deploy step holds the owners' and ADMIN's passwords; running services hold neither, nor any right to change a schema.
+
 Phase 1 rebuilds the runner from this design; the spike code is not carried over.
 
 ## Evidence
@@ -31,7 +33,7 @@ Phase 1 rebuilds the runner from this design; the spike code is not carried over
 
 - No JVM, and one small tool every language shares. The runner image (302 MB, Python slim) is only used for running migrations, never by a running service.
 - Each schema's history lives in its own schema, so a Data Pump backup of a schema (S5) carries its migration history with it.
-- Running the admin folder needs the ADMIN password, so keep its use to whatever applies migrations in Phase 1.
+- Running the admin folder needs the ADMIN password, so only the deploy step holds it.
 
 ## Where this will cause friction
 
@@ -49,5 +51,4 @@ Most likely first. The fixes are proposals for Phase 1.
 
 ## Open, for Phase 1
 
-- What applies migrations: a deploy step before new service versions start, or each service at startup. A deploy step keeps DDL rights and every migration secret out of running services, and runtime users (ADR 0002) assume it.
 - Whether to add a check that fails when a migration file has more than one DDL statement.

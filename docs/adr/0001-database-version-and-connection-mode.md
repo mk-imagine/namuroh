@@ -1,6 +1,6 @@
 # ADR 0001: Database version and connection mode
 
-**Status:** Proposed (2026-12-10), awaiting review
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
 **Spike:** S0, with S1 step 5. Results in `spikes/s0/README.md` and `spikes/s1/README.md`.
 
 ## Context
@@ -42,7 +42,7 @@ Autonomous Database offers two ways to connect:
   - The Mac's home IP can change; update the list when it does.
   - GitHub's hosted runners have no fixed addresses, so CI can't reach the cloud database. CI tests run against the local container instead, which the plan already assumes (open question 4).
 - **namurim reaches development databases only.** The `qweezy` databases allow namurim and the Mac, and their credentials live on namurim for always-on development: since 2026-12-10, `namuroh-dev`'s are in a gitignored file only the agent user can read. Production credentials never reach namurim, and its IP stays off production's list. Its agents run unreviewed code and read untrusted text (web pages, issues, dependencies), so any secret on that machine should be treated as one prompt injection or bad dependency away from exposure. That is why namurim has its own tenancy (namurim decision 3, and open question 3 in the plan).
-- **Production data never leaves the `namuroh` tenancy.** Restore drills of production backups go to `namuroh`'s second Always Free slot, created for the drill and deleted afterward, or to a local database on the Mac. They never go to `qweezy` or namurim. A database password doesn't protect against whoever administers the tenancy: anyone with OCI rights there can reset ADMIN's password or clone the database. So a restored copy is only as safe as every credential for its tenancy.
+- **Production data never leaves the `namuroh` tenancy.** Restore drills of production backups go to `namuroh`'s second Always Free slot, created for the drill and deleted afterward. A local database on the Mac can't take them: Oracle Free refuses a dump from Autonomous Database (ADR 0009). They never go to `qweezy` or namurim. A database password doesn't protect against whoever administers the tenancy: anyone with OCI rights there can reset ADMIN's password or clone the database. So a restored copy is only as safe as every credential for its tenancy.
 - **The list filters by IP only.** Database passwords remain the real protection, so each service gets its own user and password (ADR 0002).
 - **go-ora needs its `SSL` option.** It ignores the descriptor's protocol when deciding on TLS. The other drivers follow the descriptor.
 - **mTLS stays available as a fallback.** Turning it on is a console switch plus a wallet download, and the migration runner already accepts a wallet (`TNS_ADMIN`).
@@ -59,4 +59,4 @@ Autonomous Database offers two ways to connect:
 
 ## Open, for Phase 1
 
-- **A copy of backups outside `namuroh`,** so they survive losing that tenancy (account trouble, an accidental delete). Backup *files* could sit in `qweezy`'s Object Storage only if they are encrypted, with the key kept off namurim and out of `qweezy`. S5 should check that Data Pump can encrypt its files on Always Free.
+None. Its one item, a copy of backups outside `namuroh`, moved to ADR 0009 (issue #58). S5 showed that Data Pump encrypts its files on Always Free.
