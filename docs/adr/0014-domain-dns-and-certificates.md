@@ -1,6 +1,6 @@
 # ADR 0014: The domain, DNS and certificates
 
-**Status:** Proposed (2026-12-12), awaiting review. Its decisions were made in review the same day.
+**Status:** Accepted (2026-12-12). Proposed the same day.
 **Spike:** none. The checks below were run against Dynadot's nameservers, and the records were changed by hand in Dynadot.
 
 ## Context
