@@ -1,6 +1,6 @@
 # Spike: where CI runs (#67)
 
-**Status:** Runs 1 and 2 done 2026-12-11. Building, pushing, and signing with a cosign key pass; GitHub's attestations fail on this repository. The outside check waits on a read-only token
+**Status:** Done, 2026-12-11. Passes with cosign in place of GitHub's attestations, which this repository can't have
 **Issue:** #67. Its answer shapes Stage 1's CI (#82) and Stage 4's releases (#91) and deployer (#92).
 
 ## The question
@@ -60,6 +60,23 @@ Decided after run 1: sign with cosign and a key pair, with no public log. Run 2 
 | Verify run 1's unsigned image | **Refused**, as it should be |
 | The same workflow from another branch (`spike/ci-other`) | **Refused before any step ran:** `Branch "spike/ci-other" is not allowed to deploy to spike-release due to environment protection rules.` Environment branch rules work on this plan for a private repository |
 
+### The outside check (question 5)
+
+From the Mac, standing in for the VM, with a classic token holding only `read:packages` (7-day expiry). The login went into a temporary Docker config as plain auth, so a container could read it.
+
+| Check | Result |
+|---|---|
+| Pull the signed image by digest, and run it | **Works:** `hello from linux/arm64` |
+| cosign verifies the signed image with the public key | **Passes** (exit 0) |
+| cosign verifies run 1's unsigned image | **Refused:** `no signatures found` (exit 10) |
+| Push with the token | **Refused:** `The token provided does not match expected scopes` |
+| Read the repository's code with it | **Refused** (HTTP 404) |
+| What it can list | Every container package of the account. Today the only private one is this spike's; the rest are public images from `dev-infra` |
+
+Fine-grained tokens weren't tried: GitHub's container registry takes classic tokens.
+
+**Two traps on the Mac:** `docker login` stores the token in the macOS Keychain even with a separate `DOCKER_CONFIG`, because Docker's default credential store applies there too. A container then can't read it. Writing the config's `auths` entry directly avoids both.
+
 ## Findings
 
 1. **A user-owned private repository can't have GitHub's artifact attestations.** Run 2 took the first alternative below. The plan's "by digest with build attestations" doesn't work as written here. The alternatives:
@@ -70,9 +87,16 @@ Decided after run 1: sign with cosign and a key pair, with no public log. Run 2 
    - **Not cosign's keyless signing:** it records each signature in Sigstore's public log, naming the repository and the workflow.
 2. **arm64 runners work here,** so builds don't need a cross-compiler. Go cross-builds just as well; Rust's would need a cross toolchain. arm64 minutes also cost less: $0.005 a minute against $0.006, from the same $18 a month Pro includes (GitHub's billing docs, read 2026-12-11).
 3. **Signing with a key, kept in a branch-restricted environment, works.** Only `main`'s release workflow would be able to sign, and the VM needs only the public key.
+4. **The VM's pull token is broader than one repository.** A classic `read:packages` token reads every private container package of the account, and can't push or read code. Today that adds nothing private beyond namuroh's own images. If that changes, the alternative is Oracle's registry in the `namuroh` tenancy: the VM pulls through its instance principal with no stored token, and CI holds a push-only credential for that tenancy.
+
+## Answer for #67
+
+- **CI runs on GitHub's hosted runners, arm64** (`ubuntu-24.04-arm`): native to the VM's architecture, and the cheaper rate. Not on the VM, and not on namurim.
+- **Releases go to GitHub's container registry by digest,** pushed with the workflow's own token.
+- **cosign signs each release** with a key held in a GitHub environment that only `main` may use, with no public log. GitHub's attestations aren't available to a user-owned private repository.
+- **The VM holds the public key and a classic `read:packages` token.** It verifies each image's signature before deploying its digest.
 
 ## Not yet done
 
-- The outside check (question 5): which read-only credential can pull from the registry, and what else it can read.
 - Recheck the arm64 runner's billed minutes once billing catches up.
 - Rust: the gateway's cross-build is harder than Go's, which needs no C toolchain.
