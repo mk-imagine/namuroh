@@ -1,6 +1,6 @@
 # Spike: where CI runs (#67)
 
-**Status:** First run done 2026-12-11: building and pushing pass; attestations fail on this repository; the outside check is waiting on a credential decision
+**Status:** Runs 1 and 2 done 2026-12-11. Building, pushing, and signing with a cosign key pass; GitHub's attestations fail on this repository. The outside check waits on a read-only token
 **Issue:** #67. Its answer shapes Stage 1's CI (#82) and Stage 4's releases (#91) and deployer (#92).
 
 ## The question
@@ -12,7 +12,7 @@ What that plan assumes, and this spike checks:
 1. **A hosted arm64 runner** (`ubuntu-24.04-arm`) runs jobs for this private repository, and at what cost in Actions minutes.
 2. **Or a cross-build:** an amd64 runner builds the arm64 image without emulation, and how its time compares.
 3. **Pushing by digest:** a workflow pushes to GitHub's container registry with only its own `GITHUB_TOKEN`.
-4. **Attestations on a private repository** under this account's plan: `actions/attest-build-provenance` signs the build.
+4. **Attestations on a private repository** under this account's plan: `actions/attest-build-provenance` signs the build. After run 1, decided instead: **cosign with a key pair** (below).
 5. **From outside GitHub,** a read-only credential pulls the image by digest and verifies its attestation. Which credentials can, and what else each can read.
 
 ## Pass
@@ -45,15 +45,31 @@ Times, from the job's steps:
 
 Digests: native `sha256:b2edec05…51030b`, cross-built `sha256:f8c8d5bf…08f9abc`, both in `ghcr.io/mk-imagine/namuroh-spike-ci`.
 
+### Run 2: cosign with a key pair
+
+Decided after run 1: sign with cosign and a key pair, with no public log. Run 2 tested it, with a throwaway key:
+- The key pair was made locally in cosign's container. The private key and its password went straight into two secrets of a GitHub environment, `spike-release`, and were then deleted from disk. Only `cosign.pub` is in the repository.
+- The environment allows one branch, `spike/ci`.
+- Signing uses an empty signing config (`signing-config.json`): no Fulcio, no Rekor, no timestamp authority. In cosign 3 that is how key signing stays off the public log; `--tlog-upload` no longer exists.
+
+| Check | Result |
+|---|---|
+| Sign the pushed image with the key from the environment | **Works.** The signature goes to the registry beside the image |
+| Nothing in the public log | Rekor holds no entry for the signed digest |
+| Verify with the public key, ignoring the log (`--insecure-ignore-tlog=true`) | **Passes** |
+| Verify run 1's unsigned image | **Refused**, as it should be |
+| The same workflow from another branch (`spike/ci-other`) | **Refused before any step ran:** `Branch "spike/ci-other" is not allowed to deploy to spike-release due to environment protection rules.` Environment branch rules work on this plan for a private repository |
+
 ## Findings
 
-1. **A user-owned private repository can't have GitHub's artifact attestations.** The plan's "by digest with build attestations" doesn't work as written here. The alternatives:
+1. **A user-owned private repository can't have GitHub's artifact attestations.** Run 2 took the first alternative below. The plan's "by digest with build attestations" doesn't work as written here. The alternatives:
    - **Sign with cosign and a key pair,** with no public log: CI signs with a private key kept as an Actions secret, and the VM verifies with the public key. Signatures sit in the registry beside each image. The cost: a long-lived key to guard and rotate.
    - **Rely on digests alone:** the VM deploys only digests it reads from a reviewed source, such as a release file on `main`. No signatures; trust rests on that source and on `main`'s rules.
    - **Make the repository public,** where attestations work for free. Everything in it becomes public.
    - **Move it into an organization.** Untested whether an organization's private repositories get attestations without Enterprise Cloud.
    - **Not cosign's keyless signing:** it records each signature in Sigstore's public log, naming the repository and the workflow.
-2. **arm64 runners work here,** so builds don't need a cross-compiler. Go cross-builds just as well; Rust's would need a cross toolchain.
+2. **arm64 runners work here,** so builds don't need a cross-compiler. Go cross-builds just as well; Rust's would need a cross toolchain. arm64 minutes also cost less: $0.005 a minute against $0.006, from the same $18 a month Pro includes (GitHub's billing docs, read 2026-12-11).
+3. **Signing with a key, kept in a branch-restricted environment, works.** Only `main`'s release workflow would be able to sign, and the VM needs only the public key.
 
 ## Not yet done
 
