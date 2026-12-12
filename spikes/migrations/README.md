@@ -1,6 +1,6 @@
 # Spike: the migration runner's lock and one-statement files (#17, #14)
 
-**Status:** Run 2026-12-12, on Oracle Free and on `namuroh-dev`. Every pass/fail check passed on both, with the same results.
+**Status:** Run 2026-12-12, on Oracle Free and on `namuroh-dev`. Every pass/fail check passed on both, with the same results. Check 8 (a DDL check for CI) was added after, and run on Oracle Free only.
 **Issues:** #17 (one run at a time) and #14 (one DDL statement per file), for the runner (#83). The runner's other rules (#15, #16, #19) are plain logic and need no spike.
 
 ## The questions
@@ -75,3 +75,37 @@ Proposals, for #17, #14 and the runner (#83) to decide:
 - **A holder whose connection is lost without being closed** (a network cut or a VM losing power, rather than a crash). The server then holds the lock until it notices the dead connection. The runner's message on timeout should say how to find and end the old session.
 - **What `ALLOCATE_UNIQUE` does besides.** Oracle's documentation, not reread for this spike, says it commits the caller's transaction and keeps the name in `SYS.DBMS_LOCK_ALLOCATED` until it expires, renewed by each call. The runner allocates before applying anything, so neither should matter; check both when building it.
 - **Another driver.** Finding 3 comes from the server, but only python-oracledb ran the checks.
+
+## Check 8: counting each file's DDL in CI
+
+Finding 5 leaves a gap Oracle can't close: a PL/SQL block with more than one DDL statement. A text scan would miss DDL run in a loop, built from strings, or inside a procedure the block calls. So this check counts what runs instead. It's meant for CI's database only; production never gets the trigger.
+
+**How it works** (`ddltrigger.py`, run on Oracle Free 23.26.4 as SYSTEM):
+- `BEFORE DDL ON DATABASE` and `AFTER DDL ON DATABASE` triggers log each event with the session's SID, the event, the object and the statement text (`ora_sql_txt`). Oracle masks passwords in that text (`IDENTIFIED BY *`).
+- For each case, run in one session, the script pairs each `AFTER` with the latest open `BEFORE` of the same statement, and drops a `BEFORE` that is never closed (a failed DDL, or an `IF NOT EXISTS` with nothing to do). It then counts the pairs not nested inside another pair.
+
+**What took three tries:**
+1. **A plain count of `AFTER` events** overcounts. A primary key or unique column logs its implicit indexes, `CREATE USER` logs an internal `GRANT INHERIT PRIVILEGES … TO PUBLIC`, and `DROP USER … CASCADE` logs every object it drops.
+2. **Counting distinct statement texts** fails the same way, because Oracle's own statements have their own text.
+3. **A nesting depth kept in a package variable** got every case right, but a `BEFORE` without its `AFTER` leaves the depth raised, which would hide the DDL after it in the same block. Pairing the logged events fixes that: the last run's two extra cases (c24, c25) were built to break the counter, and they count correctly.
+
+**Results of the last run:** every case counted as wanted, except the JavaScript module.
+
+| Case | Top-level DDL counted |
+|---|---|
+| One statement each: `CREATE TABLE` (also with a primary key and unique column, an identity column, or CLOB and JSON columns), `CREATE INDEX`, `ALTER TABLE` (a column, a primary key), `COMMENT`, `CREATE VIEW`, `CREATE SEQUENCE`, `CREATE PROCEDURE`, `GRANT`, `TRUNCATE`, `DROP TABLE` | 1 each |
+| Admin statements: `CREATE USER` with a quota, a two-privilege `GRANT`, a schema-privilege `GRANT`, `ALTER USER`, `DROP USER … CASCADE` (20 nested drops) | 1 each |
+| `CREATE TABLE IF NOT EXISTS` with the table already there; a failing `CREATE TABLE` | 0 |
+| A block: one DDL then DML through `EXECUTE IMMEDIATE` | 1 |
+| A block: two DDL; one `EXECUTE IMMEDIATE` looped 3 times; a call to a procedure that runs two DDL; `CREATE USER` then `GRANT` | 2, 3, 2, 2 |
+| A block whose second DDL fails | 1 (the first, which stayed) |
+| A block: `IF NOT EXISTS` with nothing to do, then two DDL; a failing DDL caught by an exception handler, then two DDL (one with a primary key) | 2, 2 |
+| `CREATE MLE MODULE` | Not tested: this image refuses it (`ORA-00439: feature not enabled: MLE`) |
+
+**What it means:** in CI, before applying migrations, the runner installs the two triggers as the admin user. After each file, it reads that session's events, and fails the PR if the file ran more than one top-level DDL statement.
+
+**Limits:**
+- It sees only the path CI ran. A block with an `IF` could take another branch in production.
+- JavaScript modules are untested.
+- Each DDL statement in CI writes two log rows, which is negligible.
+

@@ -1,6 +1,6 @@
 # ADR 0003: Migrations
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revision proposed 2026-12-12:** one run at a time (#17) and one statement per file (#14), from the migrations spike.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revision proposed 2026-12-12:** one run at a time (#17), and one statement per file with CI's DDL check (#14), from the migrations spike.
 **Spikes:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`. The migrations spike (`spikes/migrations/`) tested the run lock and one-statement files.
 
 ## Context
@@ -18,7 +18,7 @@ A small Python runner (python-oracledb, thin mode), run in Docker:
 - **Forward only.** There are no down migrations; a fix is a new file.
 - **Placeholders:** `{{NAME}}` is filled from the environment variable `MIG_NAME`. Passwords and per-environment values stay out of the SQL files, such as the tablespace (`USERS` locally, `DATA` in the cloud). The checksum covers the unfilled text.
 - **One statement per file, sent whole** (#14). The runner sends each file to Oracle unchanged, as a single statement: no splitting, and a trailing `;` stays. Oracle refuses a second statement in the same call while parsing it (`ORA-03405`), before anything runs, so a file with two statements fails CI's run on a fresh database with nothing applied. This matters because Oracle commits each DDL statement at once: a file that failed halfway would stay partly applied and unrecorded. SQL*Plus's `/` line is refused, so files don't use it.
-- **A PL/SQL block holds at most one DDL statement.** A block is one statement to Oracle, but each DDL inside it commits on its own, so a block whose second DDL fails stays partly applied. Blocks are for procedures and for logic around a single change. Oracle can't enforce this rule.
+- **A PL/SQL block holds at most one DDL statement.** A block is one statement to Oracle, but each DDL inside it commits on its own, so a block whose second DDL fails stays partly applied. Blocks are for procedures and for logic around a single change. Oracle can't enforce this rule, so CI does: before applying migrations, the runner installs `BEFORE` and `AFTER DDL ON DATABASE` triggers in CI's database that log each DDL event. After each file, it pairs those events, leaves out Oracle's own nested DDL (implicit indexes, a cascade's drops), and fails the PR if the file ran more than one top-level DDL statement. Production's database never gets the triggers.
 - **One run at a time** (#17). Before applying anything, the runner's admin session allocates the user lock `NAMUROH_MIGRATE` (`DBMS_LOCK`) and requests it with `release_on_commit => FALSE`, keeping it for the whole run. DDL commits don't release it, and it ends with the session, so a crashed run frees it. A second run waits a short time, then stops with a message naming the lock and how to find and end the session holding it.
 
 **A deploy step applies migrations,** before new service versions start (decided 2026-12-11). Only the deploy step holds the owners' and ADMIN's passwords; running services hold neither, nor any right to change a schema.
@@ -32,6 +32,7 @@ Phase 1 rebuilds the runner from this design; the spike code is not carried over
 - On both: the runtime-user files, added later as `002`, applied on top of `001` while `001` was skipped.
 - **The run lock** (migrations spike, on Oracle Free and Autonomous Database 23.26.4): SYSTEM (through a role) and ADMIN (a direct grant) took the lock with no extra grant. After the holder's DDL and commits, a second session's request timed out; after the release, it succeeded at once. When the holder's process was killed, or it disconnected without releasing, a waiting request succeeded at once.
 - **One statement per call** (the same spike, on both databases): two `CREATE`s, or a `CREATE` then an `INSERT`, in one call were refused with `ORA-03405`, leaving no table, also through `EXECUTE IMMEDIATE`, where no driver is involved. One statement ending in `;` was accepted, with or without a newline, comments, a space before it, or `;;`; PL/SQL blocks and `CREATE PROCEDURE` ran as written. A block whose second `EXECUTE IMMEDIATE` DDL failed left the first applied.
+- **CI's DDL check** (the same spike, check 8, on Oracle Free): the paired `BEFORE` and `AFTER` events counted one top-level statement for each single DDL tried, internal and nested DDL included, and the true count for blocks with two DDL statements, a loop, a procedure call, a caught error, or an `IF NOT EXISTS` with nothing to do. A plain count of events overcounts: implicit indexes, `CREATE USER`'s internal grant and a cascade's drops log events of their own.
 
 ## Consequences
 
@@ -55,4 +56,4 @@ Most likely first. The fixes are proposals for Phase 1.
 
 ## Open, for Phase 1
 
-- An automated check for PL/SQL blocks that hold more than one DDL statement (#14). Files of plain SQL need none: Oracle refuses a second statement.
+- Whether CI's DDL check counts JavaScript modules (`CREATE MLE MODULE`) correctly: the Oracle Free image refused them (`ORA-00439: feature not enabled: MLE`). The check sees only the path CI ran, so a block with an `IF` could still do more in production.
