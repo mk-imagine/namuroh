@@ -1,6 +1,6 @@
 # Spike: how production's secrets reach the VM (#78)
 
-**Status:** Drafted 2026-12-11, not run.
+**Status:** Run 2026-12-11 (2026-12-12 UTC). Questions 2–4 and 6 pass. Waiting on the cost check (1) a day later, then the scheduled deletions (7).
 **Issue:** #78. Its answer shapes the deployer (#92) and Terraform (#89).
 
 ## The question
@@ -55,4 +55,26 @@ In the `qweezy` tenancy, because the `namuroh` tenancy has no VM yet. The test V
 
 ## Results
 
-Not run yet.
+Run 2026-12-12 UTC, in `qweezy`: a default vault `spike-secrets` and a software-protected AES-256 key `spike-secrets-key`, both in `namuroh-dev`; two secrets with made-up values; a dynamic group matching namurim's instance alone. On namurim, Oracle's OCI CLI image (`ghcr.io/oracle/oci-cli@sha256:4e34755e9e7515190a359b1e2ed227748d762428588aa4a52dbb7dc816f4c0e6`) ran under namurim's rootless Docker, as the `agent` user.
+
+| Question | Result |
+|---|---|
+| 1. It costs nothing | **Pending:** check qweezy's Cost Analysis on 2026-12-13 or later. The tenancy's $1 budget alert would also fire on any spend |
+| 2. Read through the instance principal, from a container | **Passes.** `spike-a`'s value came back on the first try after the policy was created, in about 1.9 s for the whole container run. No config file or key on namurim. Before the policy existed, the same read was refused: `NotAuthorizedOrNotFound` (404) |
+| 3. Access limited to named secrets | **Passes.** With `Allow dynamic-group 'Default'/'spike-secrets-namurim' to read secret-bundles in compartment namuroh-dev where target.secret.name = 'spike-a'`, `spike-b` in the same vault was refused: `NotAuthorizedOrNotFound` (404) |
+| 4. Containers and the instance principal | **Every container gets it by default:** the CLI container read the secret with nothing but the metadata endpoint. **A firewall rule takes it away:** `iptables -I OUTPUT 1 -d 169.254.169.254/32 -m owner --uid-owner <agent> -j REJECT` made the container's read fail (connection to the metadata endpoint timed out), while the `ubuntu` user on the same VM still reached the endpoint (200). Removed afterward; namurim's `OUTPUT` rules matched their saved copy |
+| 5. Getting a secret in | **The console works,** typed into the form. The console can also **generate** a secret's value, so nobody sees it, and offers **automatic rotation** for some target systems. Not tried: the CLI, or Terraform, whose state would hold any content it sets |
+| 6. Rotation | **Passes.** A new version became current at once, and the next read returned it. The old version becomes "previous": it can be promoted back to current (a rollback), but can't be deleted until a later version pushes it out. A version can also be created as **pending**, stored without becoming current |
+| 7. Deletion | A secret's deletion date defaults to 30 days out (the docs: at least a day). A vault can be scheduled no sooner than 7 days out, and canceled until then; its form also defaults to about 30 days. The dynamic group and the policy deleted at once, and namurim's next read was refused |
+
+### Findings
+
+1. **Vault works for production's secrets, with no credential on the VM.** The VM reads them through its instance principal, and a policy can name each secret.
+2. **Every container on the VM can act as the VM.** The metadata endpoint hands the instance principal to any process that can reach it. So either each service's policy names only its own secrets and every service may read the VM's whole list, or containers are cut off from the endpoint and one reader hands each service its own. On namurim, rootless Docker sends all containers' traffic as one user, so a rule on that user cuts off every container at once; a reader running as another user keeps access. Production's Docker setup isn't decided; with rootful Docker the rule would go in `DOCKER-USER` instead (not tested).
+3. **Rotation has a built-in rollback,** through the previous version, and staging, through pending versions.
+4. **Vault can generate a value no one sees,** which suits passwords only the database and the service need.
+
+### Cleanup
+
+- Done 2026-12-12: the policy `spike-secrets-namurim` and the dynamic group `spike-secrets-namurim` deleted, and namurim refused afterward; the CLI image and the temporary files removed from namurim.
+- Left for the cost check: the vault, the key and the two secrets. Then schedule their deletion, at the shortest periods allowed, and confirm later that it happened.
