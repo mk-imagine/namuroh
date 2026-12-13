@@ -1,7 +1,8 @@
 # Every PR to main: build and test what it changes (ADR 0012), then `ci`, this
 # workflow's one job that the namuroh-checks ruleset requires. `ci` passes when
 # every job that ran passed; a job skipped because the PR didn't touch its paths
-# counts as passed.
+# counts as passed. Every job runs on the arm64 runner, the VM's own
+# architecture (ADR 0011).
 name: CI
 
 on:
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   changes:
     name: changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     outputs:
       migrate: ${{ steps.filter.outputs.migrate }}
@@ -49,7 +50,7 @@ jobs:
     name: migrate
     needs: changes
     if: needs.changes.outputs.migrate == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +73,7 @@ jobs:
     name: contracts
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +90,7 @@ jobs:
     name: whoami
     needs: changes
     if: needs.changes.outputs.whoami == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +104,7 @@ jobs:
     name: ci
     if: always()
     needs: [changes, migrate, contracts, whoami]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
       - name: Every job that ran passed
