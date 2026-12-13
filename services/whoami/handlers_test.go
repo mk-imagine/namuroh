@@ -256,13 +256,14 @@ func TestEveryPathNeedsAToken(t *testing.T) {
 }
 
 func TestDBConfig(t *testing.T) {
-	ok := dbConfig{DSN: "db:1521/FREEPDB1", User: "u", Password: "p", Schema: "svc_whoami", PoolMax: 2}
+	ok := dbConfig{DSN: "(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))", User: "u", Password: "p", Schema: "svc_whoami", PoolMax: 2}
 	if err := ok.validate(); err != nil {
 		t.Fatal(err)
 	}
 	for name, mut := range map[string]func(*dbConfig){
 		"no DSN":          func(c *dbConfig) { c.DSN = "" },
 		"URL DSN":         func(c *dbConfig) { c.DSN = "oracle://db:1521/FREEPDB1" },
+		"easy connect":    func(c *dbConfig) { c.DSN = "db:1521/FREEPDB1" },
 		"no schema":       func(c *dbConfig) { c.Schema = "" },
 		"quoted schema":   func(c *dbConfig) { c.Schema = `svc"; drop` },
 		"uppercase":       func(c *dbConfig) { c.Schema = "SVC_WHOAMI" },

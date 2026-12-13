@@ -25,7 +25,7 @@ trap 'exit 130' INT TERM
 {
   sed -n 's/^ORACLE_PASSWORD=/ADMIN_PASSWORD=/p' "$ENV_FILE"
   sed -n 's/^SVC_WHOAMI_APP_PASSWORD=/DB_PASSWORD=/p' "$ENV_FILE"
-  printf 'ADMIN_USER=system\nDB_DSN=db:1521/FREEPDB1\nDB_USER=svc_whoami_app\nDB_SCHEMA=svc_whoami\n'
+  printf 'ADMIN_USER=system\nDB_DSN=(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))\nDB_USER=svc_whoami_app\nDB_SCHEMA=svc_whoami\n'
 } > "$TEST_ENV"
 docker build -q --target test-db --build-context contract=../../contracts/whoami -t "$RUN_ID" . >/dev/null
 compose build -q migrate

@@ -9,7 +9,9 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/base32"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -42,20 +44,26 @@ func testStore(t *testing.T, cfg dbConfig) (*oracleStore, *sql.DB) {
 	return newOracleStore(db, cfg, quiet), db
 }
 
-// sessions counts the runtime user's sessions, as the admin user.
-func sessions(t *testing.T) int {
+// adminDB signs in as the admin user, for what the runtime user may not do.
+func adminDB(t *testing.T) *sql.DB {
 	t.Helper()
 	url, err := connectURL(dbConfig{DSN: os.Getenv("DB_DSN"), User: os.Getenv("ADMIN_USER"), Password: os.Getenv("ADMIN_PASSWORD")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, err := sql.Open("oracle", url)
+	db, err := sql.Open("oracle", url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// sessions counts the runtime user's sessions, as the admin user.
+func sessions(t *testing.T) int {
+	t.Helper()
 	var n int
-	if err := admin.QueryRow(`select count(*) from v$session where username = upper(:1)`, os.Getenv("DB_USER")).Scan(&n); err != nil {
+	if err := adminDB(t).QueryRow(`select count(*) from v$session where username = upper(:1)`, os.Getenv("DB_USER")).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -273,4 +281,71 @@ func TestRefusedConnectionIsRetried(t *testing.T) {
 	}
 	wg.Wait()
 	held[1].Close()
+}
+
+// A wrong password isn't retried: waiting won't fix it, and each retry is
+// another failed sign-in.
+func TestWrongPasswordIsNotRetried(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Password = "Pw1wrong0000000000000"
+	cfg.RetryFor = 3 * time.Second
+	db, err := openDB(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Oracle delays each failed sign-in by about a second, so count the
+	// attempts in the log rather than timing them.
+	var logged strings.Builder
+	log := slog.New(slog.NewTextHandler(&logged, nil))
+	_, err = conn(context.Background(), db, cfg.RetryFor, log)
+	if !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "ORA-01017") {
+		t.Fatalf("with a wrong password: %v, want errUnavailable with ORA-01017", err)
+	}
+	if strings.Contains(logged.String(), "retrying") {
+		t.Fatalf("a wrong password was retried:\n%s", logged.String())
+	}
+}
+
+// Failed sign-ins never lock the account (profile svc_app_2, ADR 0002).
+func TestFailedSignInsDontLock(t *testing.T) {
+	cfg := testConfig(t)
+	bad := cfg
+	bad.Password = "Pw1wrong0000000000000"
+	for range 12 {
+		db, err := openDB(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Ping(); err == nil {
+			t.Fatal("signed in with a wrong password")
+		}
+		db.Close()
+	}
+	_, db := testStore(t, cfg)
+	if err := db.Ping(); err != nil {
+		t.Fatalf("after 12 failed sign-ins: %v", err)
+	}
+}
+
+// A changed password leaves the old one working during the rollover, so a
+// rotation needs no downtime (profile svc_app_2, ADR 0002). The old password
+// keeps working, so the other tests aren't affected.
+func TestPasswordRollover(t *testing.T) {
+	cfg := testConfig(t)
+	var b [10]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	next := cfg
+	next.Password = "Pw1" + strings.ToLower(strings.TrimRight(base32.StdEncoding.EncodeToString(b[:]), "="))
+	if _, err := adminDB(t).Exec(fmt.Sprintf(`alter user %s identified by "%s"`, cfg.User, next.Password)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]dbConfig{"old": cfg, "new": next} {
+		_, db := testStore(t, c)
+		if err := db.Ping(); err != nil {
+			t.Errorf("the %s password after the change: %v", name, err)
+		}
+	}
 }

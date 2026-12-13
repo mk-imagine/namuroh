@@ -13,6 +13,7 @@ import (
 	"time"
 
 	go_ora "github.com/sijms/go-ora/v2"
+	"github.com/sijms/go-ora/v2/network"
 )
 
 // Pool settings from ADR 0010.
@@ -38,8 +39,8 @@ var errUnavailable = errors.New("the database is unavailable")
 
 // dbConfig is the database part of whoami's configuration.
 type dbConfig struct {
-	// DSN is a full connect descriptor or an easy-connect string: plain TCP to
-	// the local container, TLS to the cloud (ADR 0002).
+	// DSN is a full connect descriptor: plain TCP to the local container, TLS
+	// to the cloud (ADR 0002).
 	DSN      string
 	User     string
 	Password string
@@ -57,7 +58,7 @@ type dbConfig struct {
 var schemaPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 
 // The descriptor asks for TLS: go-ora needs its SSL option set to match.
-var tcpsPattern = regexp.MustCompile(`(?i)\(\s*protocol\s*=\s*tcps\s*\)|^tcps://`)
+var tcpsPattern = regexp.MustCompile(`(?i)\(\s*protocol\s*=\s*tcps\s*\)`)
 
 func dbConfigFromEnv() (dbConfig, error) {
 	cfg := dbConfig{
@@ -115,22 +116,11 @@ func openDB(cfg dbConfig) (*sql.DB, error) {
 	return db, nil
 }
 
-// An easy-connect string, host[:port]/service, as the local stack uses.
-var easyConnect = regexp.MustCompile(`^([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?/([A-Za-z0-9_.$-]+)$`)
-
-// connectURL turns DB_DSN into go-ora's URL. A full descriptor goes through
-// BuildJDBC, with SSL on when it says tcps (ADR 0002); BuildJDBC can't read an
-// easy-connect string, so that goes through BuildUrl.
+// connectURL turns DB_DSN, a full connect descriptor, into go-ora's URL
+// through BuildJDBC, with SSL on when the descriptor says tcps (ADR 0002).
 func connectURL(cfg dbConfig) (string, error) {
-	if m := easyConnect.FindStringSubmatch(cfg.DSN); m != nil {
-		port := 1521
-		if m[2] != "" {
-			port, _ = strconv.Atoi(m[2])
-		}
-		return go_ora.BuildUrl(m[1], port, m[3], cfg.User, cfg.Password, nil), nil
-	}
 	if !strings.HasPrefix(strings.TrimSpace(cfg.DSN), "(") {
-		return "", errors.New("DB_DSN is neither a connect descriptor nor host[:port]/service")
+		return "", errors.New("DB_DSN is not a connect descriptor: (description=...)")
 	}
 	opts := map[string]string{}
 	if tcpsPattern.MatchString(cfg.DSN) {
@@ -139,12 +129,25 @@ func connectURL(cfg dbConfig) (string, error) {
 	return go_ora.BuildJDBC(cfg.User, cfg.Password, cfg.DSN, opts), nil
 }
 
+// Sign-in errors that waiting won't fix: a wrong password, a locked account,
+// an expired password. Retrying them only adds failed sign-ins.
+var noRetry = map[int]bool{1017: true, 28000: true, 28001: true}
+
+func retryable(err error) bool {
+	var oe *network.OracleError
+	if errors.As(err, &oe) {
+		return !noRetry[oe.ErrCode]
+	}
+	return true
+}
+
 // conn takes a connection from the pool. When the database refuses a new
 // one, it retries with backoff for up to retryFor, then gives up with
 // errUnavailable (#62). The database refuses one when the runtime user is at
 // its profile cap (ORA-02391) or all 30 sessions are taken (the connection is
 // dropped). Only taking a connection is retried, never a statement, so
-// nothing runs twice. When the pool is full, conn waits for a free
+// nothing runs twice, and sign-in errors waiting won't fix aren't retried.
+// When the pool is full, conn waits for a free
 // connection until ctx ends, then also returns errUnavailable.
 func conn(ctx context.Context, db *sql.DB, retry time.Duration, log *slog.Logger) (*sql.Conn, error) {
 	deadline := time.Now().Add(retry)
@@ -160,6 +163,10 @@ func conn(ctx context.Context, db *sql.DB, retry time.Duration, log *slog.Logger
 				return nil, fmt.Errorf("%w: %v", errUnavailable, err)
 			}
 			return nil, ctx.Err()
+		}
+		if !retryable(err) {
+			log.Error("the database refused the sign-in", "error", err)
+			return nil, fmt.Errorf("%w: %v", errUnavailable, err)
 		}
 		if time.Now().Add(wait).After(deadline) {
 			log.Warn("the database refused a connection; giving up", "attempts", attempt, "error", err)
