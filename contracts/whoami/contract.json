@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whoami",
+  "description": "The shapes whoami sends and receives (ADR 0008). Every type is under $defs. Schemas stay open: readers ignore fields they don't know.",
+  "$defs": {
+    "Me": {
+      "description": "The signed-in user, as the token whoami received names them (ADR 0005). From GET /me.",
+      "type": "object",
+      "required": ["namuroh_uid", "groups"],
+      "properties": {
+        "namuroh_uid": { "type": "string", "format": "uuid", "description": "The user's ID across namuroh: the token's namuroh_uid claim." },
+        "groups": { "type": "array", "items": { "type": "string" }, "description": "The token's groups claim. It always holds whoami's own group, since whoami refuses a token without it (ADR 0007)." }
+      }
+    },
+    "NewNote": {
+      "description": "A note to save, sent to POST /notes.",
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "Note": {
+      "description": "A saved note. Each user sees only their own.",
+      "type": "object",
+      "required": ["id", "text", "created_at"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Notes": {
+      "description": "The signed-in user's notes, newest first, at most 100. From GET /notes.",
+      "type": "object",
+      "required": ["notes"],
+      "properties": {
+        "notes": { "type": "array", "items": { "$ref": "#/$defs/Note" }, "maxItems": 100 }
+      }
+    },
+    "Error": {
+      "description": "Why a request was refused. Never holds the token.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "type": "string" }
+      }
+    }
+  }
+}

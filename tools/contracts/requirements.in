@@ -1,0 +1,4 @@
+# The contract validator's dependencies (ADR 0008), compiled with hashes into
+# requirements.txt: see tools/contracts/README.md.
+openapi-spec-validator==0.9.0
+jsonschema==4.26.0

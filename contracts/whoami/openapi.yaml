@@ -1,0 +1,83 @@
+openapi: 3.1.0
+info:
+  title: whoami
+  version: "1"
+  description: >-
+    The skeleton's one service (Phase 1): it shows the signed-in user and keeps
+    their notes. The shapes are in contract.json (ADR 0008). Paths are as
+    whoami serves them; the gateway forwards to them.
+security:
+  - bearer: []
+paths:
+  /me:
+    get:
+      operationId: getMe
+      summary: The signed-in user.
+      responses:
+        "200":
+          description: The token's user and groups.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /notes:
+    get:
+      operationId: listNotes
+      summary: The signed-in user's notes, newest first.
+      responses:
+        "200":
+          description: Up to 100 notes.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Notes" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: createNote
+      summary: Save a note for the signed-in user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "contract.json#/$defs/NewNote" }
+      responses:
+        "201":
+          description: The saved note.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Note" }
+        "400":
+          description: The body isn't a valid note, or is null.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        An access token for whoami's audience alone, from the gateway's token
+        exchange (ADR 0005, ADR 0006). whoami checks it itself (ADR 0007).
+  responses:
+    Unauthorized:
+      description: No token, or one that fails a check (ADR 0007).
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Forbidden:
+      description: A valid token without whoami's group.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Unavailable:
+      description: The database refused a connection, after one retry.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
