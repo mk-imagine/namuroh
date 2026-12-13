@@ -23,6 +23,7 @@ jobs:
     outputs:
       migrate: ${{ steps.filter.outputs.migrate }}
       contracts: ${{ steps.filter.outputs.contracts }}
+      whoami: ${{ steps.filter.outputs.whoami }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +39,11 @@ jobs:
           changed="$(git diff --name-only "$(git merge-base "$BASE" HEAD)" HEAD)"
           printf '%s\n' "$changed"
           match() { if printf '%s\n' "$changed" | grep -qE "$1"; then echo true; else echo false; fi; }
-          echo "migrate=$(match '^(migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
-          echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')" >> "$GITHUB_OUTPUT"
+          {
+            echo "migrate=$(match '^(migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')"
+            echo "whoami=$(match '^(services/whoami/|contracts/whoami/|\.github/workflows/ci\.yaml$)')"
+          } >> "$GITHUB_OUTPUT"
 
   migrate:
     name: migrate
@@ -81,10 +85,24 @@ jobs:
       - name: The check fails on each kind of breakage
         run: tools/contracts/test.sh
 
+  whoami:
+    name: whoami
+    needs: changes
+    if: needs.changes.outputs.whoami == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: go vet and the tests, with the race detector (#38)
+        run: docker build --progress=plain --target test --build-context contract=contracts/whoami services/whoami
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts]
+    needs: [changes, migrate, contracts, whoami]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
