@@ -27,6 +27,8 @@ jobs:
       whoami: ${{ steps.filter.outputs.whoami }}
       conformance: ${{ steps.filter.outputs.conformance }}
       keycloak: ${{ steps.filter.outputs.keycloak }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+      browser: ${{ steps.filter.outputs.browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +50,8 @@ jobs:
             echo "whoami=$(match '^(services/whoami/|contracts/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "conformance=$(match '^(services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "keycloak=$(match '^(services/keycloak/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
+            echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -142,10 +146,41 @@ jobs:
       - name: Keycloak from an empty database, its owner run, sign-in and claims (#86)
         run: services/keycloak/test.sh
 
+  gateway:
+    name: gateway
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: rustfmt, clippy and the unit tests (#87)
+        run: docker build --progress=plain --target test services/gateway
+
+      - name: The gateway's image builds
+        run: docker build --progress=plain services/gateway
+
+  browser:
+    name: browser
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: A browser signs in through the gateway, uses whoami, survives a restart, signs out (#34)
+        run: tools/browser/test.sh
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami, conformance, keycloak]
+    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
