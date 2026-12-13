@@ -35,3 +35,5 @@ services:
       ADMIN_USER: system
       ADMIN_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
       MIG_DATA_TS: USERS
+      MIG_SVC_WHOAMI_PASSWORD: ${SVC_WHOAMI_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_SVC_WHOAMI_APP_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
