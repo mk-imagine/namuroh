@@ -1,0 +1,58 @@
+# Dependency updates (ADR 0016, #72): one PR per dependency, each tested by
+# CI, so a break is reverted alone. GitHub Actions updates come grouped, as
+# they're low-risk. Dependabot holds each new release back 3 days by default.
+#
+# Each service or tool adds its folders here when it arrives. Oracle Free in
+# compose.yaml isn't updated here: it follows the release production runs,
+# by hand (ADR 0001).
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /services/whoami
+      - /tools/contracts
+      - /tools/migrate
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: gomod
+    directories:
+      - /services/whoami
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+
+  # requirements.in, compiled with hashes into requirements.txt by pip-compile.
+  - package-ecosystem: pip
+    directories:
+      - /tools/contracts
+      - /tools/migrate
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      actions:
+        patterns: ["*"]

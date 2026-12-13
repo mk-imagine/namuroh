@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check.
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -15,8 +15,11 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
 ## Decision
 
 **Dependabot updates everything it supports,** from `.github/dependabot.yml`:
-- `cargo` for the Rust services, `docker` for every Dockerfile's `FROM` (tag and digest, quay.io included) and `github-actions`. `gomod`, `pip` and `npm` are added as those services arrive.
-- One PR per dependency, so a break is reverted alone.
+- `docker` for every Dockerfile's `FROM` (tag and digest, quay.io included), `gomod`, `pip` (`requirements.in` compiled with hashes by pip-compile) and `github-actions`; `cargo` and `npm` as those services arrive. Each service or tool adds its folders to the file when it arrives.
+- One PR per dependency, so a break is reverted alone. **GitHub Actions updates come as one PR,** since they're low-risk.
+- **Weekly,** on Monday mornings, Pacific time. Dependabot holds each new release back by its default 3 days.
+- **Oracle Free isn't updated by Dependabot.** The local image follows the release production runs (ADR 0001), by hand. `compose.yaml` gets the `docker-compose` ecosystem, with Oracle Free ignored, once it holds an image Dependabot should update, such as Redis's.
+- **Dependabot's PRs skip the PR-text check,** since their text is Dependabot's, not the template's. The check's job still runs, so the required `pr-text` check passes.
 - Its PRs' CI runs get a read-only token and no secrets, and they need none: the database and Keycloak upgrade tests run against local containers, and `namuroh-dev`'s TLS check runs after the merge. No Dependabot secrets are added.
 
 **A small workflow of the repo's own updates the two driver files,** which no free bot can do:
@@ -43,6 +46,8 @@ Also found:
 - Renovate's hosted app asks for write access to code, issues, pull requests, checks and workflows.
 - With the workflow's own token, GitHub creates a PR's runs in an approval-required state; an App's or a personal token lets them run automatically.
 
+Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependabot schema (0.40.0), which fails a copy with a wrong interval. GitHub's docs don't say how Dependabot keeps pip-compile's hashes, which Python it compiles with, or which compose files its `docker-compose` ecosystem reads; the first `pip` PRs show the first two.
+
 ## Consequences
 
 - **Two mechanisms, not one:** Dependabot, and the workflow for the driver files. The workflow is a short script, the same one self-hosted Renovate would have needed.
@@ -59,7 +64,5 @@ Also found:
 
 ## Open for Phase 1
 
-- **`dependabot.yml`,** with Stage 1's CI, and its cadence.
 - **The driver workflow,** with Keycloak's image (#86).
 - **Which driver version to follow:** the newest on Maven Central, or the one Keycloak's database guide names (23.26.2.0.0 for Keycloak 26.8.2).
-- **Grouping GitHub Actions updates** into one PR, since they're low-risk.
