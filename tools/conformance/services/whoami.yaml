@@ -1,0 +1,45 @@
+# whoami under the conformance suite (#37), added to the root compose.yaml by
+# tools/conformance/run.sh. Paths are from the repository's root. whoami
+# trusts the suite's stand-in issuer instead of Keycloak.
+services:
+  issuer:
+    build: tools/conformance
+    entrypoint: ["python", "/suite/issuer.py", "serve"]
+    volumes: ["keys:/keys"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/keys')"]
+      interval: 1s
+      retries: 30
+
+  whoami:
+    build:
+      context: services/whoami
+      additional_contexts:
+        contract: contracts/whoami
+    depends_on:
+      issuer: { condition: service_healthy }
+    environment:
+      TOKEN_ISSUER: https://issuer.conformance.test/realms/namuroh
+      TOKEN_KEYS_URL: http://issuer:9000/keys
+      TOKEN_AUDIENCE: whoami
+      TOKEN_GROUP: whoami
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_whoami_app
+      DB_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run through tools/conformance/run.sh}
+      DB_SCHEMA: svc_whoami
+
+  suite:
+    build: tools/conformance
+    profiles: [tools]
+    volumes:
+      - keys:/keys
+      - ./contracts/whoami:/contract:ro
+    environment:
+      TARGET_URL: http://whoami:8080
+      CONTRACT_DIR: /contract
+      ISSUER: https://issuer.conformance.test/realms/namuroh
+      AUDIENCE: whoami
+      GROUP: whoami
+
+volumes:
+  keys:

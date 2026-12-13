@@ -51,6 +51,8 @@ services/whoami/test-db.sh                                                      
 
 CI's `whoami` job runs all four on every PR that touches whoami, its contract, the migrations or the local stack.
 
+CI's `conformance` job also runs the conformance suite against whoami, black box (`tools/conformance/run.sh whoami`, #37).
+
 ## The helper package
 
 `internal/platform` holds:

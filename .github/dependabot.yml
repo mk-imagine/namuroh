@@ -10,6 +10,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /services/whoami
+      - /tools/conformance
       - /tools/contracts
       - /tools/migrate
     schedule:
@@ -34,6 +35,7 @@ updates:
   # requirements.in, compiled with hashes into requirements.txt by pip-compile.
   - package-ecosystem: pip
     directories:
+      - /tools/conformance
       - /tools/contracts
       - /tools/migrate
     schedule:

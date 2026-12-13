@@ -1,0 +1,8 @@
+# The conformance suite's dependencies (#37), compiled with hashes into
+# requirements.txt: see tools/conformance/README.md.
+pytest==9.2.0
+pyjwt==2.15.1
+cryptography==51.0.1
+jsonschema==4.26.0
+rfc3339-validator==0.1.4
+pyyaml==6.0.4
