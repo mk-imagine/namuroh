@@ -1,6 +1,6 @@
 # ADR 0008: Contract format and generated types
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88).
 **Spike:** S4. Results in `spikes/s4/README.md`. Its code, `rust/gen/` and `check-generated.sh` included, is under the tag `archive/spike-s4`.
 
 ## Context
@@ -39,13 +39,13 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 - Adding an optional field is the one compatible change. Every other change is breaking, and is meant to fail a build. S4 tried four kinds (below); others, such as a new enum value, were not tried.
 
 **Rules per language,** for the per-service checklist beside ADR 0007's auth items:
-1. **Go services that produce contract types run exhaustruct on them,** so a new required field fails the lint instead of going out as a zero value. exhaustruct 4.0.0 is rebuilt with `golang.org/x/tools` 0.54.0, since the 0.35.0 it pins can't read Go 1.27's package data.
-2. **Go handlers refuse a body of `null` themselves.** Not built in S4.
+1. **Go services that produce contract types run exhaustruct on them,** so a new required field fails the lint instead of going out as a zero value. exhaustruct 4.0.0 is rebuilt with `golang.org/x/tools` 0.54.0, since the 0.35.0 it pins can't read Go 1.27's package data. Its command also ignores `-i` and `-e`: it compiles the patterns before parsing the flags, so it checks every struct literal, not only the contract's. A service's lint stage builds a small `main` that passes the pattern through the analyzer's `Config` instead (`services/whoami/Dockerfile`).
+2. **Go handlers refuse a body of `null` themselves.** Not built in S4; built in Go's helper package as `DecodeJSON` (#38).
 3. **TypeScript treats incoming JSON as unchecked.** `await response.json() as Manifest` is a cast, not a check.
 
-**Where the rules live** (proposed, not built in S4):
-- **One conformance suite for every service,** whatever its language. It's a black-box HTTP test run in CI, and covers S4's body checks (`null`, missing fields, out-of-range values) and ADR 0007's token checks. It is the one place the rules are checked across languages, and it sits outside the request path.
-- **A small helper package per language,** shared by that language's services. Each holds decoding that refuses `null`, ADR 0007's token check and the error shape, so each rule is written once per language, not once per service.
+**Where the rules live** (proposed after S4; the first two built in Phase 1):
+- **One conformance suite for every service,** whatever its language. It's a black-box HTTP test run in CI, and covers S4's body checks (`null`, missing fields, out-of-range values) and ADR 0007's token checks. It is the one place the rules are checked across languages, and it sits outside the request path. *Built* (`tools/conformance/`, #37): it reads each service's contract and, for every operation that takes a body, sends `null`, an array, each required field missing or `null`, each field of the wrong type, each length or range limit broken by one, a body that isn't JSON, two JSON values and an empty body, each expecting 400 with the error shape; and a valid body with an unknown field, which must be accepted. Every success, for a new user with no data, must match the contract, which catches an empty list sent as `null` instead of `[]`.
+- **A small helper package per language,** shared by that language's services. Each holds decoding that refuses `null`, ADR 0007's token check and the error shape, so each rule is written once per language, not once per service. *Built for Go* (#38).
 - **Optionally, a generic guard at the gateway:** refuse bodies that aren't JSON objects, and bodies over a size limit. It knows no contract, so contract changes never touch the gateway. It's a second line only; services keep their own checks.
 - **Not a single runtime handler for all languages.** Three were considered:
   - **The gateway validating every body against the contracts** would tie every service's releases to the gateway's, and miss calls between services.
@@ -80,6 +80,8 @@ Also checked:
 - Go's generated decoder refused heartbeats with a required field missing (400), a status outside the enum, `load` above its maximum, or a `sent_at` that isn't a date-time. It accepted a body of `null`: its required-field checks skip a null body, so `null` became a heartbeat with every field empty, and the service answered 200.
 - `--capitalization`, tried on whoami's contract 2026-12-12: `namuroh_uid` became `NamurohUID` and `id` became `ID`, and nothing else changed. In a test schema, `service_id`, `build_url` and `uid_list` became `ServiceID`, `BuildURL` and `UIDList`, while `identity`, `valid`, `fluid`, `ids` and `urls` kept their default names.
 - With open schemas, every reader ignored a field it didn't know (a newer service's `owner_team`). With `additionalProperties: false`, only Rust refused the newer manifest: typify added `deny_unknown_fields`, go-jsonschema generated identical code for open and closed schemas, datamodel-code-generator didn't make msgspec forbid unknown fields, and TypeScript can't check. Closed schemas would make every new field a breaking change for Rust readers only.
+
+**The conformance suite against whoami** (#37, 2026-12-13): every check passed. Broken on purpose, whoami failed it when it sent an empty list as `null` (5 failures). It still passed when it let a `null` body through: whoami's `NewNote` refuses `null` anyway, because the generated decoder turns it into an empty `text`, which `minLength` refuses. A contract like that can't show whether the service refuses `null` on purpose; the service's own unit tests have to.
 
 ## Consequences
 

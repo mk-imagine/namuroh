@@ -1,6 +1,6 @@
 # ADR 0010: The connection budget
 
-**Status:** Accepted (2026-12-11). Proposed the same day.
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62).
 **Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
 
 ## Context
@@ -38,6 +38,8 @@ Decided: the goal is sessions allocated on demand, not a way around the 30. Sess
 - **On demand, not reserved.** A quiet service holds no sessions, so its share is free for the backup and migrations. A busy service waits in its own pool once it reaches its cap, without taking another service's share.
 - **Why the caps add up to 22 or less.** A profile caps one user; nothing caps a group of users. If the services' caps added up to more, a surge could take ADMIN's and Oracle's seats. Keycloak would still be safe, since it holds its 5.
 - **Caps are enforced by the database, not only by each pool.** Each user is created with a profile whose `SESSIONS_PER_USER` is its cap, in the admin folder's migration that creates it (ADR 0003). A pool set higher than its cap gets `ORA-02391` on its extra sessions, instead of taking others' sessions. Profiles: one per service cap in use (for example `svc_app_2`), `svc_owner` (1), `svc_keycloak` (5) and `one_session` (1, for `keepalive` and `db_backup`'s own sign-ins).
+
+**CI checks the budget** (revision 2026-12-13, #61). After applying the migrations to Oracle Free, CI reads every user's profile from the database, so a later `ALTER PROFILE` or `ALTER USER` counts too. It fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user the migrations created has no capped profile from the list above (`DEFAULT` allows unlimited sessions). `tools/migrate/session_budget.py`, run by `apply-check.sh`.
 
 **Operations borrow and wait:**
 - **The backup** runs at the quietest hour. It starts only when at least 6 sessions are free: its 3, plus the 3 kept free for ADMIN and Oracle. Otherwise it tries again 15 minutes later. If no backup has succeeded for about 6 hours past its time, the outside freshness check alerts (ADR 0009). A surge of half an hour only delays it.
@@ -94,6 +96,17 @@ It could be revisited for Rust services alone.
 | Drivers' idle pools | Rust and Go hold no sessions; python-oracledb and node-oracledb hold theirs, even with `POOL_BOUNDARY` |
 | Cost from the Mac | A query on a held connection 8 ms; over DRCP 8–16 ms; a new dedicated connection 138 ms; a new DRCP connection 94 ms |
 
+**Go's pool and retry** (whoami's database tests, #12, #62, 2026-12-13, Oracle Free, runtime user on profile `svc_app_2`):
+
+| Check | Result |
+|---|---|
+| Sessions before any request | 0 |
+| The pool full (2 connections held) | 2 sessions; a third request waited, and got through as soon as one was freed |
+| A request past its time with the pool full | Refused, answered 503 |
+| Idle sessions, with the idle time set to 2 s | All closed |
+| A second pool taking the profile's 2 sessions | go-ora: `ORA-02391`, retried with backoff, then given up and answered 503; a session freed during the retries let the request through |
+| A wrong password | `ORA-01017`, not retried (ADR 0002) |
+
 ## Consequences
 
 - **Room for 11 services at a cap of 2,** or fewer with bigger caps. A quiet service costs no sessions.
@@ -105,9 +118,9 @@ It could be revisited for Rust services alone.
 ## Open for Phase 1
 
 - **The backup's check for room:** `db_backup` needs to read the session count (a grant on `v$session`), and the job needs its retry loop.
-- **A CI check that the services' caps add up to 22 or less,** read from the admin folder's profiles.
-- **The Rust crate's idle timeout,** and each language's pool tested against its profile cap.
-- **The retry on a refused connection** in each language: which error each driver raises, and for how long to retry.
+- **A CI check that the services' caps add up to 22 or less,** read from the admin folder's profiles. *Done (revision 2026-12-13):* read from the database after the migrations are applied (#61).
+- **The Rust crate's idle timeout,** and each language's pool tested against its profile cap. *Go's is done (revision 2026-12-13):* #12.
+- **The retry on a refused connection** in each language: which error each driver raises, and for how long to retry. *Go's is done (revision 2026-12-13):* `ORA-02391` at the cap, retried for 3 s (#62). Its error when all 30 sessions are taken isn't seen yet; any error taking a connection is retried the same way.
 - **Database Actions and other console tools:** whether they take sessions from the 30. Untested.
 - **An alert before the database fills,** for example the keep-alive reporting the session count.
 - **Overlapping deploys:** an idle old version holds nothing, so old and new might share the cap with retries. Untested.
