@@ -45,6 +45,19 @@ From an empty database, in its own Compose project: the migrations, the owner ru
 
 **Measured** (2026-12-13, arm64, Oracle Free 23.26.4): the owner run takes about 97 s from an empty database, and Keycloak is ready about 16 s later.
 
+## Upgrades
+
+Each Keycloak release comes as its own PR from Dependabot (ADR 0016). On that PR:
+- **the driver follows Keycloak:** a workflow moves the driver files to the version the new release names (`tools/keycloak-driver/`), and CI's check refuses a mismatch;
+- **CI tests the upgrade itself** (ADR 0004), with `upgrade-test.sh`: the base branch's Keycloak creates the schema and imports its realm, the new Keycloak's owner run upgrades the schema, and the new Keycloak runs `check.py`'s checks. The test reads each phase's version from Keycloak's own startup line, so it fails if the old phase didn't really run the old release. When the image is unchanged, there's nothing to test.
+
+```sh
+services/keycloak/upgrade-test.sh origin/main          # the base branch's Keycloak as the old one
+OLD_DIR=/path/to/old services/keycloak/upgrade-test.sh  # or an old services/keycloak folder
+```
+
+Measured from 26.7.5 (driver 23.26.0) to 26.8.2 (driver 23.26.2), 2026-12-13: the old owner run and realm import took about 100 s, the new owner run's upgrade about 30 s, and every check passed.
+
 ## Known warnings
 
 - **`DBA_RECYCLEBIN`, 75 of them, during the owner run only** (#25). Liquibase asks for `SELECT ON SYS.DBA_RECYCLEBIN` so it can fix constraint names when a dropped table is restored from the recycle bin. Nothing here restores tables that way, so the warnings are harmless. The grant can't be made locally: SYSTEM doesn't hold it with grant option (`ORA-01031`).
