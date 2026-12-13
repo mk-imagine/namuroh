@@ -1,7 +1,14 @@
-# The local stack (#84): Oracle Free and the migrations for now; Keycloak,
-# Redis, the gateway and whoami join it during Phase 1. Every run starts from
-# empty, the same on the Mac, on namurim and in CI. Start it with
-# `tools/stack.sh up`, which writes the passwords to .env (gitignored) first.
+# The local stack (#84): Oracle Free, the migrations, Keycloak and whoami;
+# Redis and the gateway join it during Phase 1. Every run starts from empty,
+# the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
+# up`, which writes the passwords and secrets to .env (gitignored) first.
+
+x-keycloak-db: &keycloak-db
+  KC_DB_URL: jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+  # In capitals, as Oracle stores it: Keycloak's index check passes the name to
+  # JDBC as written, so in lower case it finds no index and reports all of
+  # them missing (#21).
+  KC_DB_SCHEMA: SVC_KEYCLOAK
 
 services:
   db:
@@ -37,3 +44,80 @@ services:
       MIG_DATA_TS: USERS
       MIG_SVC_WHOAMI_PASSWORD: ${SVC_WHOAMI_PASSWORD:?run tools/stack.sh up, which writes .env}
       MIG_SVC_WHOAMI_APP_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+
+  # Keycloak's owner run (ADR 0004): runs once, after the migrations and
+  # before Keycloak starts, as the schema's owner. It creates Keycloak's
+  # tables, or changes them after an upgrade, then stops.
+  keycloak-owner:
+    build: services/keycloak
+    profiles: [deploy]
+    entrypoint: ["/opt/keycloak/bin/owner-run.sh"]
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 1400m
+    environment:
+      <<: *keycloak-db
+      KC_DB_USERNAME: svc_keycloak
+      KC_DB_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?run tools/stack.sh up, which writes .env}
+      # Keycloak creates its first admin only at its very first start, which
+      # is this run.
+      KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_DB_POOL_INITIAL_SIZE: "1"
+      KC_DB_POOL_MIN_SIZE: "1"
+      KC_DB_POOL_MAX_SIZE: "5"
+
+  # Keycloak (ADR 0004), as its runtime user: it validates the schema but
+  # can't change it, and holds its 5 sessions at all times (ADR 0010). Its
+  # issuer is http://keycloak:8080/realms/namuroh, inside this network.
+  keycloak:
+    build: services/keycloak
+    command: ["start", "--optimized", "--import-realm",
+              "--spi-connections-jpa--quarkus--migration-strategy=validate"]
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 1400m
+    volumes: ["./services/keycloak/realm/local:/opt/keycloak/data/import:ro"]
+    environment:
+      <<: *keycloak-db
+      KC_DB_USERNAME: svc_keycloak_app
+      KC_DB_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_DB_POOL_INITIAL_SIZE: "5"
+      KC_DB_POOL_MIN_SIZE: "5"
+      KC_DB_POOL_MAX_SIZE: "5"
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: http://keycloak:8080
+      # The realm file's placeholders.
+      KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
+      KC_GATEWAY_REDIRECT_URI: ${KC_GATEWAY_REDIRECT_URI:-http://localhost:8000/callback}
+      KC_LOCAL_CHECK_SECRET: ${KC_LOCAL_CHECK_SECRET:?run tools/stack.sh up, which writes .env}
+      KC_LOCAL_TEST_PASSWORD: ${KC_LOCAL_TEST_PASSWORD:?run tools/stack.sh up, which writes .env}
+    healthcheck:
+      # Ready is HTTP 200 from /health/ready on the management port; a DOWN
+      # body still holds sub-checks that are UP, so the status line decides.
+      # The image has no curl; bash's /dev/tcp reaches the port.
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && read -r status <&3 && [[ $$status == *" 200 "* ]]']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # whoami (#88), trusting Keycloak's tokens for its audience and group.
+  whoami:
+    build:
+      context: services/whoami
+      additional_contexts:
+        contract: contracts/whoami
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      TOKEN_ISSUER: http://keycloak:8080/realms/namuroh
+      TOKEN_KEYS_URL: http://keycloak:8080/realms/namuroh/protocol/openid-connect/certs
+      TOKEN_AUDIENCE: whoami
+      TOKEN_GROUP: whoami
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_whoami_app
+      DB_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      DB_SCHEMA: svc_whoami

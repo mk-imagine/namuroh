@@ -1,0 +1,61 @@
+#!/bin/sh
+# Keycloak in the local stack (#86), from an empty database, as its own Compose
+# project: the migrations, the owner run, Keycloak as its runtime user, and
+# whoami. Then check.py: sign-in, ADR 0005's claims, whoami accepting the
+# token, the sessions and the runtime user's rights. Last, it reports the
+# warnings ADR 0004 left open (#21, #25). Removes everything afterward.
+# Needs only Docker.
+set -eu
+cd "$(dirname "$0")"
+ROOT="$(cd ../.. && pwd)"
+RUN_ID="keycloak-test-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+ENV_FILE="$(mktemp)"
+LOG="$(mktemp)"
+compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+  compose --profile deploy down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+  rm -f "$ENV_FILE" "$LOG"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+../../tools/stack.sh env "$ENV_FILE"
+compose --profile deploy build -q
+compose up -d --quiet-pull --wait db
+compose run --rm -T migrate >/dev/null
+start=$(date +%s)
+compose --profile deploy run --rm -T keycloak-owner > "$LOG" 2>&1 || { cat "$LOG"; exit 1; }
+echo "owner run: $(( $(date +%s) - start )) s"
+start=$(date +%s)
+compose up -d --wait keycloak
+echo "Keycloak ready: $(( $(date +%s) - start )) s"
+compose up -d whoami
+
+# check.py's secrets, from the stack's env file.
+set -a
+# shellcheck source=/dev/null # a temporary file tools/stack.sh writes
+. "$ENV_FILE"
+set +a
+status=0
+compose run --rm -T --entrypoint python \
+  -v "$PWD/check.py:/check.py:ro" \
+  -e KC_LOCAL_CHECK_SECRET -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD -e SVC_KEYCLOAK_APP_PASSWORD \
+  migrate /check.py || status=$?
+compose stop keycloak >/dev/null 2>&1
+compose run --rm -T --entrypoint python -v "$PWD/check.py:/check.py:ro" -e SVC_KEYCLOAK_APP_PASSWORD \
+  migrate /check.py rights || status=$?
+
+compose logs --no-color keycloak >> "$LOG"   # still there after the stop
+# #21: with the schema named in capitals, Keycloak finds its indexes; a
+# "Missing database index" warning now means a real one.
+missing=$(grep -c 'Missing database index' "$LOG" || true)
+if [ "$missing" -ne 0 ]; then
+  echo "FAIL: Keycloak reports $missing missing indexes" >&2
+  status=1
+fi
+# #25: Liquibase's DBA_RECYCLEBIN warnings, during the owner run only;
+# harmless (services/keycloak/README.md).
+echo "warnings: $missing missing indexes (#21); $(grep -c 'DBA_RECYCLEBIN' "$LOG" || true) DBA_RECYCLEBIN (#25, harmless)"
+if [ -n "${KEEP_LOG:-}" ]; then cp "$LOG" "$KEEP_LOG"; fi
+exit "$status"

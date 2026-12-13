@@ -9,6 +9,7 @@ version: 2
 updates:
   - package-ecosystem: docker
     directories:
+      - /services/keycloak
       - /services/whoami
       - /tools/conformance
       - /tools/contracts

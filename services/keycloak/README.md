@@ -1,0 +1,51 @@
+# keycloak
+
+The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus Oracle's JDBC driver. No custom code. Its tokens carry ADR 0005's claims.
+
+## Files
+
+- `Dockerfile`: the image. The driver version is the one Keycloak names in its own `pom.xml` (`oracle-jdbc.version`), and the jars are pinned by SHA-256.
+- `owner-run.sh`: the owner run, a deploy step (below).
+- `realm/local/namuroh.json`: the local stack's realm. One realm file per environment; production's comes with its deploy (#92).
+- `test.sh`, `check.py`: the checks below.
+
+Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime user's grants in `migrations/svc_keycloak/`.
+
+## How it runs
+
+1. **The migrations** create `svc_keycloak` (the owner) and `svc_keycloak_app` (the runtime user), both on profile `svc_keycloak`: 5 sessions, passwords that don't expire or lock (ADR 0002, ADR 0010). The owner grants the runtime user read and write on every table in its schema before any table exists; schema privileges cover tables created later.
+2. **The owner run** (`keycloak-owner` in `compose.yaml`, profile `deploy`) starts Keycloak as the owner with `migration-strategy=update`. Liquibase creates the schema, or changes it after an upgrade; once `/health/ready` answers 200, the run stops Keycloak. It also creates the first admin, `bootstrap-admin`, since Keycloak does that only at its very first start. The owner's password never reaches the running service.
+3. **Keycloak** starts as the runtime user with `migration-strategy=validate`, imports the realm file if the realm doesn't exist yet, and holds its 5 sessions, pinned (`KC_DB_POOL_*` all 5).
+
+`tools/stack.sh up` runs all three. Locally, the issuer is `http://keycloak:8080/realms/namuroh`, inside the stack's network.
+
+**Settings that matter:**
+- `KC_DB_SCHEMA=SVC_KEYCLOAK`, in capitals, as Oracle stores it. Keycloak's index check passes the name to JDBC as written; in lower case it finds no index and reports every one missing (#21).
+- Heap capped at 512 MiB with `MALLOC_ARENA_MAX=2`, under a 1400 MiB container limit (ADR 0004).
+- Readiness is HTTP 200 from `/health/ready` on port 9000. A `DOWN` body still holds sub-checks that are `UP`, so the status line decides.
+
+## The local realm
+
+- Group `whoami`; the gateway's client, with PKCE and standard token exchange; whoami's audience-only client.
+- `local-check`, a direct-grant client for the checks. **Local only:** never in a real environment's realm file (ADR 0004).
+- Test users: `alice`, in `whoami`; `carol`, in no group (new users get no groups, ADR 0005). Their password, and the clients' secrets, are placeholders filled from `.env`.
+
+## Checks
+
+```sh
+services/keycloak/test.sh
+```
+
+From an empty database, in its own Compose project: the migrations, the owner run, Keycloak and whoami. Then:
+- alice signs in, and her token carries the realm's issuer, whoami's audience, a 5-minute expiry, `groups: ["whoami"]`, and her Keycloak user ID as `namuroh_uid`;
+- whoami accepts the token and names her; carol is refused with 403;
+- the runtime user holds exactly 5 sessions, the owner none, and a sixth is refused (`ORA-02391`);
+- after Keycloak stops, the runtime user can't create or drop a table (`ORA-01031`);
+- the log reports no missing index.
+
+**Measured** (2026-12-13, arm64, Oracle Free 23.26.4): the owner run takes about 97 s from an empty database, and Keycloak is ready about 16 s later.
+
+## Known warnings
+
+- **`DBA_RECYCLEBIN`, 75 of them, during the owner run only** (#25). Liquibase asks for `SELECT ON SYS.DBA_RECYCLEBIN` so it can fix constraint names when a dropped table is restored from the recycle bin. Nothing here restores tables that way, so the warnings are harmless. The grant can't be made locally: SYSTEM doesn't hold it with grant option (`ORA-01031`).
+- **"Unable to check for missing database indexes: Closed connection", during the owner run only.** The index check runs in the background after Keycloak is ready, and the run stops Keycloak under it. The runtime Keycloak runs the same check in full.

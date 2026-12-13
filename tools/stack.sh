@@ -1,10 +1,11 @@
 #!/bin/sh
 # The local stack in compose.yaml (#84), the same on the Mac, on namurim and in CI.
 #
-#   tools/stack.sh up         start it from empty, then apply the migrations
+#   tools/stack.sh up         start it from empty: the database, the migrations,
+#                             Keycloak's owner run, then Keycloak and whoami
 #   tools/stack.sh down       stop it and delete everything it held
-#   tools/stack.sh env FILE   add to FILE a random password for each *_PASSWORD
-#                             compose.yaml uses and FILE lacks
+#   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
+#                             *_SECRET compose.yaml uses and FILE lacks
 #
 # `up` writes .env at the repository's root (gitignored), adding passwords
 # compose.yaml has gained and keeping the ones already there. Needs only Docker.
@@ -13,7 +14,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 write_env() {
   ( umask 077; touch "$1" )
-  grep -oE '\$\{[A-Z][A-Z0-9_]*_PASSWORD' "$ROOT/compose.yaml" | cut -c3- | sort -u |
+  grep -oE '\$\{[A-Z][A-Z0-9_]*_(PASSWORD|SECRET)' "$ROOT/compose.yaml" | cut -c3- | sort -u |
     while read -r name; do
       grep -q "^$name=" "$1" ||
         printf '%s=Pw1%s\n' "$name" "$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')" >> "$1"
@@ -28,14 +29,18 @@ case "${1:-}" in
     write_env "$2" ;;
   up)
     write_env "$ROOT/.env"
-    compose down --volumes --remove-orphans
-    compose build
+    compose --profile deploy down --volumes --remove-orphans
+    compose --profile deploy build
     compose up -d --wait db
     compose run --rm migrate
+    compose --profile deploy run --rm keycloak-owner
+    compose up -d --wait keycloak
+    compose up -d whoami
     echo "Oracle Free: 127.0.0.1:$(compose port db 1521 | cut -d: -f2), service FREEPDB1"
-    echo "  (SYSTEM's password is ORACLE_PASSWORD in .env)" ;;
+    echo "  (SYSTEM's password is ORACLE_PASSWORD in .env)"
+    echo "Keycloak and whoami: inside the stack's network, at http://keycloak:8080 and http://whoami:8080" ;;
   down)
-    compose down --volumes --remove-orphans ;;
+    compose --profile deploy down --volumes --remove-orphans ;;
   *)
     echo "usage: tools/stack.sh up | down | env FILE" >&2
     exit 2 ;;

@@ -29,7 +29,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 ../stack.sh env "$ENV_FILE"
-compose --profile tools build -q
+compose --profile tools build -q migrate issuer suite "$SERVICE"
 compose up -d --quiet-pull --wait db issuer
 compose run --rm -T migrate >/dev/null
 compose up -d "$SERVICE"
