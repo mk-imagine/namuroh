@@ -49,7 +49,7 @@ jobs:
             echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')"
             echo "whoami=$(match '^(services/whoami/|contracts/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "conformance=$(match '^(services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
-            echo "keycloak=$(match '^(services/keycloak/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "keycloak=$(match '^(services/keycloak/|services/keycloak-config/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"

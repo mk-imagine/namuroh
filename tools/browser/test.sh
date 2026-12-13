@@ -35,6 +35,7 @@ compose up -d --quiet-pull --wait db
 compose run --rm -T migrate >/dev/null
 compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
+compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami
 compose up -d --wait redis gateway
 

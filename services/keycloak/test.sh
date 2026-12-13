@@ -15,7 +15,7 @@ compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
   compose --profile deploy down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
-  rm -f "$ENV_FILE" "$LOG"
+  rm -f "$ENV_FILE" "$LOG" "$LOG.config"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -30,6 +30,9 @@ echo "owner run: $(( $(date +%s) - start )) s"
 start=$(date +%s)
 compose up -d --wait keycloak
 echo "Keycloak ready: $(( $(date +%s) - start )) s"
+start=$(date +%s)
+compose --profile deploy run --rm -T keycloak-config > "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
+echo "realm applied: $(( $(date +%s) - start )) s"
 compose up -d whoami
 
 # check.py's secrets, from the stack's env file.
@@ -42,6 +45,31 @@ compose run --rm -T --entrypoint python \
   -v "$PWD/check.py:/check.py:ro" \
   -e KC_LOCAL_CHECK_SECRET -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD -e SVC_KEYCLOAK_APP_PASSWORD \
   migrate /check.py || status=$?
+
+# #20: the realm changes after its first start, through keycloak-config-cli.
+STATE="$(mktemp -d)"
+chmod 777 "$STATE"
+realm_check() {
+  compose run --rm -T --entrypoint python -v "$PWD/realm_check.py:/realm_check.py:ro" -v "$STATE:/state" \
+    -e STATE_DIR=/state -e KC_LOCAL_CHECK_SECRET -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+    migrate /realm_check.py "$1" || status=$?
+}
+mkdir -p "$STATE/changed"
+python3 - "$PWD/realm/local/namuroh.json" "$STATE/changed/namuroh.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r["displayName"] = "namuroh (changed)"
+r["groups"].append({"name": "notes", "path": "/notes"})
+json.dump(r, open(sys.argv[2], "w"), indent=2)
+PY
+chmod -R a+rX "$STATE/changed"
+realm_check start
+REALM_DIR="$STATE/changed" compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
+realm_check changed
+compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
+realm_check restored
+rm -rf "$STATE"
+
 compose stop keycloak >/dev/null 2>&1
 compose run --rm -T --entrypoint python -v "$PWD/check.py:/check.py:ro" -e SVC_KEYCLOAK_APP_PASSWORD \
   migrate /check.py rights || status=$?

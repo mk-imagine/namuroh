@@ -2,10 +2,11 @@
 # Keycloak's upgrade test (ADR 0004, #72), for a PR that changes Keycloak's
 # image. It runs the upgrade as a deploy would, from an empty database:
 #   1. the old Keycloak (the base branch's services/keycloak/) runs its owner
-#      run, then starts as its runtime user and imports its realm;
+#      run, then starts as its runtime user, and its realm file is applied;
 #   2. the new Keycloak's owner run upgrades that schema;
-#   3. the new Keycloak starts as its runtime user, the realm already there,
-#      and check.py checks sign-in, the claims, whoami, sessions and rights.
+#   3. the new Keycloak starts as its runtime user, the current realm file is
+#      applied over the old realm, and check.py checks sign-in, the claims,
+#      whoami, sessions and rights.
 # When the image is unchanged from the base, there's no upgrade to test.
 #
 #   services/keycloak/upgrade-test.sh [BASE_REF]    default origin/main
@@ -42,12 +43,6 @@ old_tag="$(tag_of "$old/Dockerfile")"
 new_tag="$(tag_of Dockerfile)"
 echo "upgrade: $old_tag -> $new_tag"
 
-# The old Keycloak imports the old realm file.
-cat > "$WORK/old.yaml" <<YAML
-services:
-  keycloak:
-    volumes: !override ["$old/realm/local:/opt/keycloak/data/import:ro"]
-YAML
 compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
@@ -71,8 +66,10 @@ compose run --rm -T migrate >/dev/null
 docker build -q -t "$RUN_ID-keycloak-owner" -t "$RUN_ID-keycloak" "$old" >/dev/null
 start=$(date +%s)
 compose --profile deploy run --rm -T keycloak-owner >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
-compose -f "$ROOT/compose.yaml" -f "$WORK/old.yaml" up -d --no-build --wait keycloak
-echo "old Keycloak: schema created and realm imported in $(( $(date +%s) - start )) s"
+compose up -d --no-build --wait keycloak
+# The old branch's realm file.
+REALM_DIR="$old/realm/local" compose --profile deploy run --rm -T keycloak-config >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
+echo "old Keycloak: schema created and realm applied in $(( $(date +%s) - start )) s"
 # The test means nothing unless the old phase really ran the old Keycloak.
 [ "$(ran keycloak)" = "$old_tag" ] || { echo "FAIL: the old phase ran Keycloak $(ran keycloak), not $old_tag" >&2; exit 1; }
 compose stop keycloak >/dev/null 2>&1
@@ -85,6 +82,7 @@ echo "new owner run: schema upgraded in $(( $(date +%s) - start )) s"
 
 # 3. The new Keycloak as its runtime user, then the same checks as test.sh.
 compose up -d --no-build --wait --force-recreate keycloak
+compose --profile deploy run --rm -T keycloak-config >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 compose up -d whoami
 [ "$(ran keycloak)" = "$new_tag" ] || { echo "FAIL: the new phase ran Keycloak $(ran keycloak), not $new_tag" >&2; exit 1; }
 echo "ran: Keycloak $old_tag, then $new_tag"
