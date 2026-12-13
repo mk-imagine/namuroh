@@ -1,6 +1,6 @@
 # ADR 0007: The per-service auth checklist
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): the tests every service passes are the conformance suite, run in CI (#37); Go's helper package is built (#38).
 **Spike:** S3. Results in `spikes/s3/README.md`; the services were `spikes/s3/svc-go/` and `spikes/s3/svc-py/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -46,6 +46,15 @@ Every service checks its own tokens (plan, decisions table), in Rust, Go, TypeSc
 - another service's token;
 - a token under a new signing key after a rotation.
 
+**They are the conformance suite** (`tools/conformance/`, revision 2026-12-13, #37). It runs each service black box, as it ships, against a stand-in issuer, and CI runs it against every service. It takes the operations from the service's contract, so every check runs at every operation. Beyond S3's list it checks:
+- no `exp`, no `iss` and no `aud`; a `namuroh_uid` that isn't a UUID, or is in capitals; no `groups` (403);
+- another issuer's token signed with the real key, so the issuer check itself is what refuses it (S3's failed at the key lookup);
+- what must be accepted: the audience in an array, claims the service doesn't read, the scheme in lower case;
+- `WWW-Authenticate: Bearer` on every 401, and the contract's error shape on every refusal;
+- item 12: afterward, the service's log must hold none of the tokens sent.
+
+Items 8, 10 and 11 are outside a black-box test.
+
 **Rotating the signing key**, an operation for Phase 1:
 1. Add the new key as passive, so Keycloak publishes it without signing with it.
 2. Wait longer than the services' timer, 15 minutes.
@@ -65,6 +74,8 @@ S3, locally, from an empty database. A (Go) and B (Python) answered:
 
 The other realm's token failed at the key lookup, before the issuer check, since that realm signs with other keys. The issuer check still matters if a service's key URL is set wrong.
 
+**The conformance suite against whoami** (Go, #37, 2026-12-13, Oracle Free): every check passed, 85 in all, and the log held none of the 74 tokens sent. Broken on purpose, whoami failed the suite each time: without its group check (6 failures, the 403s), and logging the `Authorization` header (the log check).
+
 ## Consequences
 
 - One checklist and one test set for every language, so a new service is checked the same way, whoever writes it.
@@ -73,7 +84,8 @@ The other realm's token failed at the key lookup, before the issuer check, since
 
 ## Open, for Phase 1
 
-- Package S3's direct-call checks as a test every service runs in CI, every check at every service. S3 skipped two at B. This becomes the one conformance suite for all languages that ADR 0008 proposes, with S4's body checks added.
-- A small helper package per language, shared by its services, holding the token check (items 1–10 and 12; item 11 is the network), so it's written once per language (ADR 0008).
+- Package S3's direct-call checks as a test every service runs in CI, every check at every service. *Done (revision 2026-12-13):* the conformance suite (#37).
+- A small helper package per language, shared by its services, holding the token check (items 1–10 and 12; item 11 is the network), so it's written once per language (ADR 0008). *Go's is built* (#38), inside whoami until a second Go service needs it (ADR 0012).
+- Paths with parameters (`/notes/{id}`) in the conformance suite: it needs example values for them, and stops with a message until it has them.
 - Choose and check the Rust and TypeScript token libraries.
 - Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook.

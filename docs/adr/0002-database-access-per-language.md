@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88).
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -15,11 +15,18 @@ Services in several languages each own one schema on the same database. Each nee
 - **The runtime user** (`svc_x_app`) is what the service signs in as. It owns nothing and has only `CREATE SESSION`. In its first migration, the owner grants it `SELECT`, `INSERT`, `UPDATE` and `DELETE` on every table in the schema, present and future, with a 23ai schema privilege (`... ANY TABLE ON SCHEMA svc_x`). It cannot create, change or drop any table.
 - Services name their tables through the owner's schema (`svc_x.items`), which they take from configuration.
 
+**Password limits** (revision 2026-12-13). Every service user's profile (ADR 0010's `svc_owner` and `svc_app_N`) sets, besides its session cap:
+- **`PASSWORD_LIFE_TIME UNLIMITED`.** Passwords don't expire. Otherwise a profile inherits `DEFAULT`'s limits, which on Autonomous Database expire a password after 360 days, with 30 days' grace. Nobody is prompted when a service's password expires: the grace period only raises a warning a driver may not surface, and then sign-ins fail and the service answers 503. Rotation runs from a runbook instead, on a schedule and whenever a password may have leaked (ADR 0013).
+- **`PASSWORD_ROLLOVER_TIME 1`.** After a change, the old password keeps working for a day beside the new one, so a rotation needs no downtime: change it, deploy the new one, and the old one stops working on its own.
+- **`FAILED_LOGIN_ATTEMPTS UNLIMITED`.** Failed sign-ins never lock the account. Autonomous Database's `DEFAULT` locks it for a day after 10, so one deploy with a wrong password would take the service down for a day. Guessing is already impractical: the database accepts connections only from its allow list (ADR 0001), the passwords are long and random, and Oracle delays each failed sign-in by about a second.
+
+Services don't retry a sign-in that waiting won't fix: a wrong password (`ORA-01017`), a locked account (`ORA-28000`) or an expired password (`ORA-28001`).
+
 **Drivers:**
 
 | Language | Driver | Notes |
 |---|---|---|
-| Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps` |
+| Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps`. `BuildJDBC` can't read an easy-connect string (`host:port/service`), which is one more reason every environment uses a full descriptor |
 | Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.6`) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs` |
 | Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check |
 | TypeScript | node-oracledb, thin mode (6.10.0) | Connected to Always Free and ran queries in the DRCP spike. Not yet run as a service (issue #12) |
@@ -42,6 +49,16 @@ Measured on both targets: the local container (arm64) and Always Free over TLS f
 | Runtime user dropping that table | Refused, ORA-01031 | Refused, ORA-01031 |
 | 200 sequential roundtrips per service | 0 failures | 0 failures; median 37 ms (Go), 39 ms (Rust) |
 | Database sessions after the burst | 1 per service | 1 per service |
+
+**Password limits** (whoami's database tests, #88, on Oracle Free 23.26.4, 2026-12-13):
+
+| Check | Result |
+|---|---|
+| Old and new password right after `ALTER USER ... IDENTIFIED BY` | Both sign in |
+| 12 failed sign-ins, then the right password | Signs in; each failed sign-in took about 1 s |
+| A wrong password, from whoami's pool | `ORA-01017`, not retried |
+
+Not yet tested on Autonomous Database. Its docs give the `DEFAULT` limits above and say rollover is supported for application schemas; the post-merge TLS check on namuroh-dev should confirm both.
 
 Sizes and memory:
 

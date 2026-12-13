@@ -1,0 +1,52 @@
+# conformance
+
+The one conformance suite every service passes in CI (#37), whatever its language: ADR 0007's token checks and ADR 0008's body checks, run black box over HTTP against the service as it ships.
+
+```sh
+tools/conformance/run.sh whoami                # the whole suite
+tools/conformance/run.sh whoami -k rotation    # extra arguments go to pytest
+```
+
+`run.sh` starts its own Compose project: Oracle Free with the repository's migrations applied, a stand-in issuer, and the service, configured to trust that issuer instead of Keycloak (`services/<name>.yaml`). It removes everything afterward and needs only Docker.
+
+## What it checks
+
+The checks come from the service's contract (`contracts/<name>/`), so a new operation is checked without new tests. Every operation the contract secures gets:
+
+- **401, with `WWW-Authenticate: Bearer` and the contract's error shape** (ADR 0007, items 1–6): no header; another scheme; an empty or malformed token; the four forgeries (another key under the real key ID, `alg: none`, HS256 keyed with the public key, a changed payload with the signature kept); an expired token, past the 30 s most leeway allowed; no `exp`; another issuer, signed with the real key, so the issuer check itself is what refuses it; no `iss`; another service's audience; no `aud`; no `namuroh_uid`, one that isn't a UUID, and one in capitals.
+- **403** for a valid token outside the service's group, or with no groups (item 7).
+- **Accepted:** the audience in an array, claims the service doesn't read, and the scheme in lower case.
+- **A key rotation** (item 9): a token under a key the issuer has only just published is accepted, with no restart. It is the suite's only unknown key ID, since a service may refresh for one only once a minute.
+- **The response matches the contract,** for a new user with no data. This catches an empty list sent as `null` instead of `[]`.
+
+Every operation that takes a body gets, with a valid token (ADR 0008):
+- **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one; also for a body that isn't JSON, two JSON values, and an empty body.
+- **Accepted:** a valid body with a field the service doesn't know, since schemas stay open.
+
+Afterward, `run.sh` checks that the service's log holds none of the tokens the suite sent (item 12).
+
+**What it can't show.** A contract whose types refuse `null` by chance can't show that the service refuses it on purpose. whoami's `NewNote` is one: the generated decoder turns `null` into an empty `text`, which `minLength` refuses. A whoami that lets `null` through still passes; its own unit tests check `DecodeJSON`. Item 8 (no other claims read), item 10 (configuration) and item 11 (reachable only through the gateway) are outside a black-box test.
+
+## Adding a service
+
+Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Paths with parameters (`/notes/{id}`) need example values, which the suite doesn't support yet; it stops with a message when it meets one.
+
+## Mutation checks, 2026-12-13
+
+Against whoami, each change made the suite fail as it should:
+
+| Broken on purpose | Result |
+|---|---|
+| An empty list sent as `null` | 5 failures: every success of `GET /notes` breaks the contract |
+| The `Authorization` header logged | The log check failed |
+| The group check removed | 6 failures, the 403 checks |
+| `null` bodies let through | **Not caught,** for the reason above |
+
+## Dependencies
+
+`requirements.txt` is pinned with hashes, generated from `requirements.in`:
+
+```sh
+docker run --rm -v "$PWD/tools/conformance:/w" -w /w python:3.14-slim-trixie sh -c 'pip install -q pip-tools &&
+  pip-compile -q --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements.txt requirements.in'
+```

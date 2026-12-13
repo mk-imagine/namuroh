@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge. Proposed the same day.
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge. Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88).
 **Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
 
 ## Context
@@ -40,6 +40,18 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 
 **Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
 
+**Database passwords rotate by runbook, not by expiry** (revision 2026-12-13). Service users' passwords never expire (ADR 0002), so nothing forces a rotation; the runbook is what does. Each service user's password rotates on a schedule and at once whenever it may have leaked. Their profiles keep the old password working for a day after a change (ADR 0002), so a rotation has no downtime:
+1. Add the new value as a pending version of the secret.
+2. `ALTER USER ... IDENTIFIED BY` the new value. The old one still works.
+3. Promote the pending version, then redeploy the service, which reads the new one.
+4. A day later the old password stops working on its own.
+
+To undo a rotation within the day, promote the previous version back and redeploy.
+
+**After a leak, the old password must stop at once.** Oracle can't know a password leaked; the runbook is how it learns. After step 3:
+1. End the rollover: `ALTER USER ... EXPIRE PASSWORD ROLLOVER PERIOD`. The leaked password stops working for new sign-ins.
+2. End the user's open sessions, since a changed password doesn't end sessions already signed in: find them in `v$session` and `ALTER SYSTEM KILL SESSION` each one. The service's pool reconnects with the new password.
+
 ## Evidence
 
 The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, read from namurim:
@@ -76,5 +88,7 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 
 - **How the deployer hands secrets over** (#92): files on a root-only in-memory filesystem, mounted read-only into each container, is the expected shape.
 - **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested).
-- **Runbooks:** rotating a database password (a pending version, `ALTER USER`, promote, restart) and the gateway's client secret; and what to do if a secret leaks.
+- **Runbooks:** rotating a database password (the steps above, tried once on namuroh-dev) and the gateway's client secret; and what to do if a secret leaks.
+- **How often database passwords rotate,** and what reminds us: for example yearly, through the alert channel (ADR 0015).
+- **Detecting a leak.** The database accepts connections only from its allow list (ADR 0001), so a leaked password is useful only from the VM, where the deployer's secrets are already within reach. The likelier leaks are a password pasted where it shouldn't be (a log, a PR, a chat) and a compromised VM. GitHub's secret scanning catches some of the first. Beyond that, auditing sign-ins and alerting on unusual ones (an unexpected user, client or time) is not designed yet.
 - **Vault's automatic rotation** for some target systems, seen in the console, not tried.

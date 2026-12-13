@@ -54,6 +54,8 @@ tools/migrate/apply-check.sh     # the repository's migrations, as CI applies th
 
 `apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each `*_PASSWORD` in `compose.yaml` a random value. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree.
 
+`session_budget.py` is ADR 0010's budget check (#61), run by `apply-check.sh` after the migrations are applied. It reads each user's profile from the database and fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user has no capped profile from ADR 0010.
+
 `check_changes.py` is CI's check of a branch against `main` (#15, #16). It needs only Python's standard library and git, with `main`'s history: `python3 tools/migrate/check_changes.py --base origin/main`.
 
 ## Dependencies

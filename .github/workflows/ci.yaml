@@ -25,6 +25,7 @@ jobs:
       migrate: ${{ steps.filter.outputs.migrate }}
       contracts: ${{ steps.filter.outputs.contracts }}
       whoami: ${{ steps.filter.outputs.whoami }}
+      conformance: ${{ steps.filter.outputs.conformance }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +44,8 @@ jobs:
           {
             echo "migrate=$(match '^(migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')"
-            echo "whoami=$(match '^(services/whoami/|contracts/whoami/|\.github/workflows/ci\.yaml$)')"
+            echo "whoami=$(match '^(services/whoami/|contracts/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "conformance=$(match '^(services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -91,19 +93,43 @@ jobs:
     needs: changes
     if: needs.changes.outputs.whoami == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: go vet and the tests, with the race detector (#38)
+      - name: gofmt, go vet and the unit tests, with the race detector (#38, #88)
         run: docker build --progress=plain --target test --build-context contract=contracts/whoami services/whoami
+
+      - name: exhaustruct on the contract types whoami builds (ADR 0008)
+        run: docker build --progress=plain --target lint --build-context contract=contracts/whoami services/whoami
+
+      - name: The database tests, against Oracle Free with the migrations applied (#12, #62)
+        run: services/whoami/test-db.sh
+
+      - name: The service's image builds
+        run: docker build --progress=plain --build-context contract=contracts/whoami services/whoami
+
+  conformance:
+    name: conformance
+    needs: changes
+    if: needs.changes.outputs.conformance == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # One step per service; each service adds its own (#37).
+      - name: whoami passes the conformance suite (ADR 0007, ADR 0008)
+        run: tools/conformance/run.sh whoami
 
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami]
+    needs: [changes, migrate, contracts, whoami, conformance]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:

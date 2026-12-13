@@ -31,7 +31,9 @@ services:
       # MIGRATIONS replaces the folder, to try another tree.
       - ${MIGRATIONS:-./migrations}:/migrations:ro
     environment:
-      DB_DSN: db:1521/FREEPDB1
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       ADMIN_USER: system
       ADMIN_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
       MIG_DATA_TS: USERS
+      MIG_SVC_WHOAMI_PASSWORD: ${SVC_WHOAMI_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_SVC_WHOAMI_APP_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
