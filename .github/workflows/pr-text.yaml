@@ -26,8 +26,10 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts
 
       # The PR text goes through an environment variable, never into the
-      # script's text, so nothing in it can run.
+      # script's text, so nothing in it can run. Dependabot's PRs carry its
+      # own text, not the template's (ADR 0016), so they skip this step.
       - name: Check the PR text
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 .github/scripts/check_pr_text.py .github/pull_request_template.md

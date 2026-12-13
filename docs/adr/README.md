@@ -21,4 +21,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted, pending the cost check |
 | [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
-| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted |
+| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-12 |
