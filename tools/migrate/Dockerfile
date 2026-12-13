@@ -5,7 +5,7 @@ RUN useradd --system --uid 10001 --home-dir /nonexistent --no-create-home --shel
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --root-user-action=ignore --require-hashes -r requirements.txt
-COPY rules.py migrate.py ./
+COPY rules.py migrate.py session_budget.py ./
 USER migrate
 ENTRYPOINT ["python", "/app/migrate.py"]
 CMD ["apply", "/migrations"]
