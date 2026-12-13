@@ -1,6 +1,6 @@
 # ADR 0004: Sign-in provider, its configuration and its exit path
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built in the local stack (#86): both of Keycloak's users on one profile, how the owner run works, the schema named in capitals (#21), and the recycle-bin warnings documented as harmless (#25).
 **Spike:** S2. Results in `spikes/s2/README.md`.
 
 ## Context
@@ -15,15 +15,17 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 ## Decision
 
 **The image.** Keycloak 26.8.2, pinned by index digest, plus Oracle's `ojdbc17` and `orai18n` 23.26.2.0.0, fetched with `ADD --checksum`.
+- **The driver follows Keycloak** (decided 2026-12-13): its version is always the one Keycloak's own `pom.xml` names for the release in use, as its `oracle-jdbc.version` property. Keycloak tests each release with that driver, so the two move together, in Keycloak's upgrade PR, as a tested pair. Following the newest driver on Maven Central instead would run pairings Keycloak never tested, through a second stream of PRs, for little gain: Keycloak's patch releases, about monthly, keep the lag short. How the driver files are updated: ADR 0016.
 - Build options: `db=oracle`; `cache=local` (one instance, so no clustering and no `jdbc-ping` table); health and metrics.
 - It runs `start --optimized --import-realm`. Readiness is HTTP 200 from `/health/ready` on the management port (9000), not the "started" log line, which comes before the schema is created.
 - No custom code. The only addition to the stock image is the drivers. A plugin to retry colliding user IDs was tested and not adopted (S2, "Colliding user IDs").
 - Upgrades are deliberate: a new version means a new digest, and comes as its own PR (Upgrades, below).
 
-**The database.** Keycloak gets the schema `svc_keycloak` and the users of ADR 0002. The admin folder creates both, as `_admin/004` and `005` in S2.
+**The database.** Keycloak gets the schema `svc_keycloak` and the users of ADR 0002. The admin folder creates both (`_admin/007`–`011`), and both are on profile `svc_keycloak`: 5 sessions, with ADR 0002's password limits. The runtime user holds its 5 at all times. The owner signs in only during the owner run, while Keycloak is stopped, so it uses the seats Keycloak has freed; its pool opens connections as needed, up to 5 (revision 2026-12-13). Measured from an empty database: with up to 5 allowed, the owner run peaked at 4 sessions; with 2 it also succeeded, in the same time; with 1 it failed, since Liquibase holds one connection while another startup task waits for a second ("acquisition timeout"). A smaller cap was considered and not taken: it holds nothing back while Keycloak is stopped, and a later Keycloak release that needs more connections at startup would fail its owner run.
 - **The owner, `svc_keycloak`,** has S1's owner privileges. That is enough for Keycloak's Liquibase to create its 101 tables.
-- **Keycloak runs as the runtime user `svc_keycloak_app`.** It uses `--db-schema=svc_keycloak` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, with the owner's 23ai schema privileges granted in `svc_keycloak/001`. It cannot change its schema.
-- **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service.
+- **Keycloak runs as the runtime user `svc_keycloak_app`.** It uses `--db-schema=SVC_KEYCLOAK` and `--spi-connections-jpa--quarkus--migration-strategy=validate`, with the owner's 23ai schema privileges granted in `svc_keycloak/001` and `002`, before Keycloak creates any table. It cannot change its schema.
+- **The schema is named in capitals** (revision 2026-12-13, #21). Keycloak's index check passes `db-schema` to JDBC as written, and Oracle stores names in capitals, so in lower case it found no index and reported all of them missing.
+- **The schema is created, and changed on each Keycloak upgrade, by one run as the owner** with `migration-strategy=update`. That run is a deploy step, like migrations (ADR 0003), so the owner's password stays out of the running service. Keycloak has no command that only migrates, so the run starts Keycloak, waits for `/health/ready` to answer 200, and stops it (`services/keycloak/owner-run.sh`). It also creates the first admin user: Keycloak does that only at its very first start, which is this run (revision 2026-12-13).
 - **Its pool is 5/5/5, pinned** (initial, minimum, maximum; `KC_DB_POOL_*`): it always holds 5 of the database's 30 sessions, so nothing else can take them (ADR 0010). S2 measured it at 1/1/5, where it held 3–5.
 
 **Upgrades** (decided 2026-12-11). Each new release of Keycloak, and of Oracle's driver files, comes as its own PR, as for the Rust driver (ADR 0002): Keycloak's from Dependabot, the driver files' from the repo's own workflow (ADR 0016, issue #72). Two things differ from a service's upgrade:
@@ -79,6 +81,20 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 - **Sessions are bounded.** The retained heap stops growing at about 10,000 sessions, where the local sessions cache appears to cap.
 - **Sign-ins are CPU-bound** (Argon2), not limited by the pool. On the VM's shape, Keycloak signs in about 50 users a second, using about 360% of 400% CPU. 100 users signing in at once wait about 2–3 s.
 
+**Built in the local stack** (#86, 2026-12-13, arm64, Oracle Free 23.26.4), from an empty database through the owner run, checked in CI by `services/keycloak/test.sh`:
+
+| Check | Result |
+|---|---|
+| The owner run, schema creation included | About 97 s, within profile `svc_keycloak`'s 5 sessions |
+| Ready as the runtime user, after it | About 16 s |
+| alice's token | The realm's issuer, whoami's audience, 300 s, `groups: ["whoami"]`, and her Keycloak user ID as `namuroh_uid` |
+| whoami, with that token | 200, naming her; carol, in no group, 403 |
+| Sessions | The runtime user holds 5, the owner none; a sixth is refused (`ORA-02391`) |
+| The runtime user changing a table | Refused (`ORA-01031`) |
+| Missing-index warnings | None, with the schema in capitals; every index, with it in lower case |
+| `DBA_RECYCLEBIN` warnings | 75, during the owner run only |
+| The owner run's sessions, by its pool's maximum | 5 allowed: peak 4, 111 s. 2: peak 2, 111 s. 1: failed after 33–39 s (no second connection) |
+
 ## Consequences
 
 - Keycloak reserves 1400 MiB of the VM's 24 GB and 5 of the database's 30 sessions (ADR 0010 divides the rest).
@@ -98,7 +114,7 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 ## Open, for Phase 1
 
 - **Changing a realm after its first start.** Import only creates, and skips a realm that exists. Options: scripted admin API calls, a tool such as keycloak-config-cli, or a partial import with overwrite. None tested.
-- **The runtime user's false index warnings.** Keycloak reports 125 indexes as missing at every start, but all exist. It looks in the session's own schema. Such a warning would hide a real missing index. A fix to try: a logon trigger that sets `CURRENT_SCHEMA` for `svc_keycloak_app`.
+- **The runtime user's false index warnings.** Keycloak reports 125 indexes as missing at every start, but all exist. *Resolved (revision 2026-12-13, #21):* the cause was the schema name's case, not the session's schema (above). Setting `CURRENT_SCHEMA` on each connection didn't help.
 - **`migration-strategy=manual`** writes the upgrade SQL to a file, which our runner could apply, keeping all DDL in one tool. Not tried. The runner's statement splitting may not handle it (ADR 0003).
 - **Not measured:** many users (the users cache has its own cap), more clients or realms, and stored events. S3 tried identity brokering, through a stand-in provider (ADR 0005).
 - **What to watch:**
@@ -106,4 +122,6 @@ Memory, with no OOM kills and no failed sign-ins in any run:
   - anonymous memory against the limit;
   - OOM kills;
   - GC pause time.
-- **The `DBA_RECYCLEBIN` warnings** at a first start (75 of them, harmless). A `select` grant to the owner would probably silence them. Not tried.
+- **The `DBA_RECYCLEBIN` warnings** at a first start (75 of them, harmless). *Documented as harmless (revision 2026-12-13, #25):* they come from the owner run only. Liquibase wants the view to fix constraint names when a dropped table is restored from the recycle bin, which nothing here does. The grant can't be made locally: SYSTEM doesn't hold it with grant option (`ORA-01031`). Whether ADMIN can grant it on Autonomous Database is untested.
+- **Which driver version the driver workflow follows** (ADR 0016, #72). *Decided (revision 2026-12-13):* the version Keycloak's `pom.xml` names (above).
+- **Replacing the bootstrap admin.** The owner run creates `bootstrap-admin` in the master realm, since Keycloak creates its first admin only at its very first start. Keycloak treats that account as temporary, to be replaced by a permanent admin. Who creates the permanent one, how it signs in, and when the bootstrap account is removed are not decided. Until then, production's owner run needs the bootstrap admin's password as well as the owner's, both from Vault through the deployer (ADR 0013).

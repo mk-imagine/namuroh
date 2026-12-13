@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72).
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -22,10 +22,15 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
 - **Dependabot's PRs skip the PR-text check,** since their text is Dependabot's, not the template's. The check's job still runs, so the required `pr-text` check passes.
 - Its PRs' CI runs get a read-only token and no secrets, and they need none: the database and Keycloak upgrade tests run against local containers, and `namuroh-dev`'s TLS check runs after the merge. No Dependabot secrets are added.
 
-**A small workflow of the repo's own updates the two driver files,** which no free bot can do:
-- Once a week, it reads Maven Central's metadata for `com.oracle.database.jdbc:ojdbc17` and `com.oracle.database.nls:orai18n`.
-- When both have the same newer version, it downloads both jars, checks each against Central's published SHA-256, rewrites both `ADD --checksum` lines (URL and checksum), and opens one PR.
-- It opens the PR with the workflow's own token (`contents` and `pull-requests` write; the repository setting that lets Actions create pull requests is on). That PR's CI waits for one approval click. Driver releases are rare; a GitHub App's token can remove the click later.
+**The driver files follow Keycloak** (revision 2026-12-13; ADR 0004). Their version is always the one Keycloak's own `pom.xml` names for the release in the Dockerfile's `FROM` line (its `oracle-jdbc.version` property), never simply the newest on Maven Central. They move in Keycloak's upgrade PR, so CI's upgrade test runs on the pair Keycloak tested. Two parts:
+- **A check in CI,** on every PR that touches `services/keycloak/`: it reads the Keycloak tag from the `FROM` line, reads `oracle-jdbc.version` from Keycloak's `pom.xml` at that tag, and fails when the Dockerfile's driver version differs. A Keycloak upgrade can't merge with the old driver.
+- **A small workflow of the repo's own** updates the driver files on Dependabot's Keycloak PR, which no free bot can do. When such a PR changes the `FROM` line, it reads the new version the same way, downloads both jars from Maven Central, checks each against Central's published SHA-256, rewrites both `ADD --checksum` lines (URL and checksum), and pushes one commit to the PR's branch.
+  - Dependabot's PRs get a read-only token, so the workflow runs on `pull_request_target`, from `main`'s copy of the workflow, with `contents: write`. That trigger is safe only while the workflow keeps three guards, so each is stated here:
+    1. **It runs for Dependabot's PRs only:** the PR's author must be `dependabot[bot]`, so a PR that edits the Dockerfile by hand never triggers it.
+    2. **The tag is untrusted text until checked:** it must match a strict version pattern (such as `26.8.2`) before it goes into a URL or a command.
+    3. **It never checks out or runs the PR's code,** and never puts a PR's fields into a shell command through `${{ … }}`; values go through environment variables.
+  - A commit pushed with the workflow's token doesn't start CI on its own, so the PR's CI then waits for one click to run again. Keycloak's releases are about monthly; a GitHub App's token can remove the click later.
+  - If the new release names the same driver version, the workflow does nothing.
 
 **Renovate isn't used.**
 
@@ -52,7 +57,8 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 
 - **Two mechanisms, not one:** Dependabot, and the workflow for the driver files. The workflow is a short script, the same one self-hosted Renovate would have needed.
 - **Bot PRs never see secrets.** If a test on a bot PR ever needs one, it goes in Dependabot's own store, decided then.
-- **A driver PR waits for a click** before its CI runs.
+- **A Keycloak PR whose driver changes waits for a click** before its CI runs again.
+- **Driver fixes released between Keycloak releases wait for Keycloak's next release,** about a month at most. A driver release that fixes a security problem can still be taken by hand, as a PR that changes the driver alone; the CI check then fails, so that PR states why it differs from Keycloak's version.
 - **#72 closes in Stage 1,** once each mechanism has opened a PR and CI ran the matching test on it.
 
 ## Alternatives considered
@@ -61,8 +67,10 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 - **Renovate, self-hosted in Actions:** covers everything, but needs a GitHub App or a personal token with the `workflow` scope, its runs use Actions minutes, and the checksum script is still ours.
 - **A `pom.xml` for the driver files, updated by Dependabot:** bumps the version, but drops the SHA-256 pin or leaves it wrong.
 - **Updating the driver files by hand:** easily forgotten; ADR 0004 wants each release as a PR.
+- **Following the newest driver on Maven Central,** with a weekly workflow opening its own PRs (this ADR before its 2026-12-13 revision): it would run pairings Keycloak never tested, through a second stream of PRs, for little gain.
 
 ## Open for Phase 1
 
-- **The driver workflow,** with Keycloak's image (#86).
-- **Which driver version to follow:** the newest on Maven Central, or the one Keycloak's database guide names (23.26.2.0.0 for Keycloak 26.8.2).
+- **The driver workflow and its CI check** (#72).
+- **Which driver version to follow.** *Decided (revision 2026-12-13):* the one Keycloak's `pom.xml` names.
+- **A driver differing from Keycloak's on purpose,** as in a security fix taken by hand: how the CI check lets such a PR through. Not designed yet.
