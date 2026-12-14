@@ -34,6 +34,12 @@ class Pick(unittest.TestCase):
     def test_everything_when_the_list_changes(self):
         self.assertEqual(len(names(["tools/release/images.json"])), len(IMAGES))
 
+    def test_a_record_for_any_image_or_the_compose_file(self):
+        self.assertTrue(changed.needs_record(changed.pick(IMAGES, ["services/redis/start.sh"]), ["services/redis/start.sh"]))
+        self.assertTrue(changed.needs_record([], ["deploy/release/compose.yaml"]))
+        self.assertTrue(changed.needs_record([], None))
+        self.assertFalse(changed.needs_record([], ["docs/adr/0011-ci-and-releases.md", "deploy/README.md", "deploy/cosign.pub"]))
+
     def test_every_image_has_a_dockerfile(self):
         root = Path(changed.__file__).resolve().parents[2]
         for i in IMAGES:

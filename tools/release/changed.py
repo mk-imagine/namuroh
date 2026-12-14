@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Which images a push to main changed (ADR 0011, #91), for the release
-workflow's matrix:
+"""Which images changed since the last release (ADR 0011, #91, #92), for the
+release workflow:
 
-    changed.py BEFORE AFTER     prints images=<JSON list> for $GITHUB_OUTPUT
+    changed.py BEFORE AFTER     prints, for $GITHUB_OUTPUT,
+                                images=<JSON list> and record=true|false
 
-An image changed when a file under one of its paths (images.json) changed
-between the two commits. Every image is released when there is no usable
-BEFORE (a first push, or a manual run) or when images.json itself changed.
-Standard library only.
+BEFORE is the last release record's commit, not the push's own "before": a
+run that GitHub cancelled while it waited, or one that failed, published no
+record, so the next run releases its changes too. An image changed when a
+file under one of its paths (images.json) changed between the two commits.
+Every image is released when there is no usable BEFORE (no record yet, one
+that didn't verify, or a manual run) or when images.json itself changed. A
+record is published when any image is released, or production's compose
+file (under deploy/release/) changed. Standard library only.
 """
 
 from __future__ import annotations
@@ -20,6 +25,9 @@ from pathlib import Path
 
 IMAGES = Path(__file__).with_name("images.json")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# What the record carries besides the digests (ADR 0011): production's
+# compose file.
+RECORD_FILES = "deploy/release/"
 
 
 def changed_files(before: str, after: str) -> list[str] | None:
@@ -38,13 +46,19 @@ def pick(images: list[dict], files: list[str] | None) -> list[dict]:
     return [i for i in images if any(f.startswith(p) for f in files for p in i["paths"])]
 
 
+def needs_record(chosen: list[dict], files: list[str] | None) -> bool:
+    return bool(chosen) or files is None or any(f.startswith(RECORD_FILES) for f in files)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     images = json.loads(IMAGES.read_text())
-    chosen = pick(images, changed_files(argv[0], argv[1]))
+    files = changed_files(argv[0], argv[1])
+    chosen = pick(images, files)
     print("images=" + json.dumps(chosen, separators=(",", ":")))
+    print(f"record={'true' if needs_record(chosen, files) else 'false'}")
     print(f"releasing: {', '.join(i['name'] for i in chosen) or 'nothing'}", file=sys.stderr)
     return 0
 

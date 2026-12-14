@@ -2,14 +2,22 @@
 
 Releasing images (ADR 0011, #91). After a push to `main`, `.github/workflows/release.yaml` builds each changed image for arm64, pushes it to `ghcr.io/mk-imagine/namuroh-<name>`, signs its digest with cosign, and verifies the signature as the VM will. **A release is a digest**; the tags `sha-<commit>` and `main` are labels for people.
 
+The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-release`, one small signed image holding `release.json` (the commit, and a digest for every image) and production's compose file from `deploy/release/`. It's tagged `main` only once it verifies, and the deployer polls that tag, so production gets whole releases, in order. If any image's job fails, no record is published.
+
+**What a push releases:** each image changed since the **last record's commit**, not since the push's own "before". GitHub keeps only the newest run waiting behind a running one, and cancels the rest, so a cancelled run's changes, or a failed run's, are released by the next. A manual run, or a last record that's missing or doesn't verify (say, after a key rotation), releases every image.
+
 | File | What |
 |---|---|
 | `images.json` | Each released image: its build context, any named build contexts, and the paths whose changes rebuild it |
-| `changed.py` | Which images a push changed: every image when there's no usable previous commit (a first push, a manual run) or `images.json` itself changed |
+| `changed.py` | Which images changed since the last record's commit, and whether a record is due: every image when there's no usable last commit or `images.json` itself changed |
+| `last-record.sh` | The last record, verified, and the commit it recorded; or none, with a warning |
+| `record.py` | Writes `release.json`: this run's digests, and the previous record's for every image the run didn't release. Refuses an image `images.json` doesn't list, a reference outside the registry, and a record missing an image |
+| `record.sh` | Publishes the record: verifies each released image for this commit, pushes the record as `sha-<commit>`, signs and verifies it, then tags it `main` |
 | `sign.sh` | Signs one digest with the private key, recording `commit=<sha>` and `ref=refs/heads/main` as annotations; the empty `signing-config.json` keeps signatures off Sigstore's public log |
 | `check-key.sh` | Run first, before anything is built or pushed: the private key must decrypt with its password and be the private half of `deploy/cosign.pub`, or the run stops in seconds |
 | `verify.sh` | Exit 0 only for a digest signed by the given public key with `ref=refs/heads/main`, and the given commit if one is passed. The deployer (#92) uses it before every deploy |
 | `cosign.sh` | cosign 3.1.6, pinned by digest, run in Docker as whoever owns the caller's files, with the caller's registry credentials read-only |
+| `crane.sh` | crane, pinned by digest, run the same way: resolves tags to digests, and writes and reads the record's one layer |
 | `test.sh` | The scripts against a throwaway registry and throwaway keys, on a Docker network with no internet |
 
 ## Setting it up, on the Mac (once)
@@ -37,11 +45,11 @@ The private key never touches namurim or the repository (ADR 0001, ADR 0011).
 ## Tests
 
 ```sh
-tools/release/test.sh                                         # sign and verify, 12 checks
-python3 -m unittest discover -s tools/release -p 'test_*.py'  # which images a push releases
+tools/release/test.sh                                         # sign, verify and records, 28 checks
+python3 -m unittest discover -s tools/release -p 'test_*.py'  # which images a push releases; records
 ```
 
-`test.sh` (16 checks) checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign; and `check-key.sh` passes the right key and password for its public key, and refuses a wrong password, a trailing newline, and another key's public key. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/`.
+`test.sh` (28 checks) checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign; and `check-key.sh` passes the right key and password for its public key, and refuses a wrong password, a trailing newline, and another key's public key. For release records: the first needs every image; a later one keeps the previous digest of each image it didn't release; an unsigned image, one signed for another commit, or a missing one publishes nothing and leaves `main` where it was; and `last-record.sh` finds the last record's commit, or none for a record that doesn't verify. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/`.
 
 ## Not yet
 
