@@ -1,7 +1,7 @@
 # ADR 0017: Production's front door and admin access
 
-**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36).
-**Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89).
+**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126).
+**Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89); WireGuard is set up on the VM (#126).
 
 ## Context
 
@@ -29,11 +29,18 @@ Production's VM (ADR 0001, #89) needs two ways in: one for everyone, over the we
 - **No public SSH.** Port 22 opens only while setting up WireGuard, or for break-glass access, and only from one address (`allow_public_ssh`, `ssh_source_cidr`). Then it closes again.
 - **Admin-only tools are reached over WireGuard,** never through the proxy or a public port.
 - **Alternatives:** OCI Bastion opens no port at all, but every session goes through the console or CLI; SSH from one address breaks when that address changes, and leaves SSH open to it.
+- **As built** (revision 2026-12-14, #126), by the scripts in `infra/host/` and `infra/client/` (runbook: `infra/README.md`, "Admin access"):
+  - **The tunnel is `10.89.0.0/24`** (decided 2026-12-14): the VM at `.1`, admin devices from `.2`. It stays clear of namurim's `10.88.0.0/24`, the VCN's `10.44.0.0/16` and Docker's `172.17.0.0/16`. Each device has its own key pair and a preshared key, both made on the admin's Mac.
+  - **sshd as on namurim** (decided 2026-12-14): key-only logins, no root login, no X11, and post-quantum hybrid key exchange only (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`).
+  - **The VM's own firewall keeps port 22 open** (decided 2026-12-14), as on namurim: only the security list closes it, so break-glass access needs only `allow_public_ssh`.
+  - **Production's tunnel on the Mac is its own, used only while administering production** (decided 2026-12-14). WireGuard's Mac app runs one tunnel at a time: activating one deactivates the other and turns off its On-Demand. So the `namuroh` tunnel has On-Demand off, and switching back means turning namurim's On-Demand on again. The other option, one tunnel holding both servers, keeps both up, but ties namurim's setup on the Mac to production's and needs a new peer on namurim.
 
 ## Consequences
 
 - **Two things on the VM face the internet:** Caddy, on ports 80 and 443, and WireGuard, on its UDP port.
 - **WireGuard's keys** are another secret per admin device, kept as on namurim.
+- **The Mac is never on both tunnels at once.** Reaching production means switching away from namurim's tunnel, and back afterward by hand. Remote Control sessions on namurim don't need the tunnel, so only SSH to namurim waits.
+- **A rebuilt VM has new host keys and a new WireGuard key.** Its host key comes from the console's capture of the serial console, never from a first connection, and each device's tunnel is made again.
 - **Caddy's certificates** live on the data volume, so a rebuilt VM keeps them, and Let's Encrypt's rate limits don't bite.
 - **Caddy's rate-limit plugin** means our own image (built with xcaddy). Dependabot follows Caddy's image, and the plugin moves with it.
 - **A dashboard for admins through the website** is shelved. It would be another service behind the gateway and its sign-in, decided when it comes.
@@ -57,7 +64,21 @@ Built in `services/proxy/` (Caddy 2.11.9 with caddy-ratelimit, pinned by commit)
 
 **The local stack runs behind Caddy too** (revision 2026-12-14), over HTTPS with Caddy's own CA, under `namuroh.test` and `auth.namuroh.test`. Inside the stack's network those names point at Caddy, so the issuer, the cookie and the limits are tested as production runs them. The gateway trusts the local CA through `EXTRA_CA_FILE`, which production leaves unset. Only the CA's root certificate is shared with it, never Caddy's data volume, which holds the CA's private key.
 
+**WireGuard on the VM** (revision 2026-12-14, #126), set up and checked on production's VM, 2026-12-14:
+
+| Check | Result |
+|---|---|
+| The host key on first contact | Matched the ED25519 key cloud-init printed to the serial console at first boot (the console's console history), with strict checking against that key alone |
+| Opening and closing public SSH | Each was one plan with one change to the security list: TCP 22 from one `/32` added, then removed |
+| A fresh login after `base.sh` | Key exchange `mlkem768x25519-sha256`. A client offering only `curve25519-sha256` was refused |
+| SSH through the tunnel | From `10.89.0.2` to `10.89.0.1`, the host key checked under its alias |
+| Public port 22, once closed | Timed out |
+| A reboot, onto the new kernel | The tunnel, SSH, the firewall rule and sshd's settings came back by themselves, in about 30 s |
+| Both host scripts run again | Nothing changed: one firewall rule, the same server key, one peer |
+| rpcbind | Removed: nothing listens on port 111 |
+| WireGuard's Mac app with two tunnels | Activating a tunnel deactivates the active one and turns off its On-Demand (`TunnelsManager.swift`, `startActivation`, in WireGuard's Apple source, read 2026-12-14) |
+
 ## Open
 
 - **#35 and #36, built and tested.** *Done (revision 2026-12-14):* see Evidence.
-- **The VM's own setup:** WireGuard, Docker on the data volume, and the firewall rule that keeps containers off the metadata endpoint (ADR 0013). Scripted, as namurim's host scripts are.
+- **The VM's own setup,** scripted as namurim's host scripts are (#126). *WireGuard done (revision 2026-12-14):* see Evidence. Still to come: Docker on the data volume, and the firewall rule that keeps containers off the metadata endpoint (ADR 0013).

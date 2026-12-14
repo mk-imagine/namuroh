@@ -1,6 +1,6 @@
 # ADR 0012: The repository's layout
 
-**Status:** Accepted (2026-12-11). Proposed the same day.
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the VM's setup scripts live in `infra/` (#126).
 **Spike:** none. Folders move with `git mv`, and CI's path filters are a standard GitHub Actions feature, so nothing here is risky to try in place.
 
 ## Context
@@ -24,7 +24,7 @@ The spikes already used the shapes this ADR adopts: S1 and S2 kept migrations in
 | `libs/` | A shared helper package per language, `libs/<language>/` (ADR 0008), once a second service in that language needs one |
 | `migrations/` | One folder per schema, applied as that schema's owner, plus `_admin` (ADR 0003): `migrations/_admin/`, `migrations/svc_whoami/` |
 | `tools/` | Tools that run in CI or the deploy, not as services: the migration runner (#83), the contract generators and the check that committed generated code is current |
-| `infra/` | Terraform (#89) |
+| `infra/` | Terraform (#89), and the VM's setup scripts (#126): `infra/host/` runs on the VM, `infra/client/` on an admin's Mac (revision 2026-12-14) |
 | `deploy/` | What production runs from: its compose file, the deployer's settings, and the public key that verifies releases (ADR 0011) |
 | `compose.yaml` | The local stack (#84), at the root so `docker compose up` works there |
 | `docs/`, `spikes/`, `.github/` | As now |
@@ -37,7 +37,7 @@ The spikes already used the shapes this ADR adopts: S1 and S2 kept migrations in
 **How CI builds only what changed:**
 - A change under `services/<name>/` rebuilds and tests that image.
 - A change under `contracts/<service>/` rebuilds the services that use that contract. A change under `libs/<language>/` rebuilds that language's services.
-- A change under `migrations/` runs the migration checks. A change under `infra/` runs Terraform's checks.
+- A change under `migrations/` runs the migration checks. A change under `infra/` runs Terraform's checks and shellcheck.
 - Each image builds with its own folder as the Docker build context. `contracts/` and `libs/` are added as named build contexts, so an image's build sees only what it declares.
 
 **Folder names:** lowercase, with hyphens. Schema folders keep the schema's name (`svc_whoami`), so each folder says which schema it changes.
