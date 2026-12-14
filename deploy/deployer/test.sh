@@ -14,8 +14,10 @@
 #   a Keycloak of another version than its schema's is held back (#94); a
 #   rebuild at the same version is deployed, with its owner run;
 #   a record signed with another key, a compose file asking for privileged
-#   mode, and a container that reaches the "metadata endpoint" each stop the
-#   deploy with nothing changed.
+#   mode, a container that reaches the "metadata endpoint", and a probe that
+#   can't run each stop the deploy with nothing changed;
+#   after a "reboot" (every container stopped, every secret file gone), the
+#   next run repairs the running release, without its migrations.
 # Its own registry, keys, Compose project and volumes, removed afterward.
 # Needs only Docker (and python3, flock, which a VM has).
 set -eu
@@ -106,6 +108,7 @@ PROJECT=$RUN_ID
 RUN_DIR=$WORK
 METADATA_HOST=$1
 METADATA_PORT=$2
+${3:+PROBE_IMAGE=$3}
 COSIGN_NETWORK=host
 COSIGN_REGISTRY_FLAGS=--allow-http-registry
 CRANE_FLAGS=--insecure
@@ -211,9 +214,28 @@ settings "$RUN_ID-metadata" 8080
 check "a container reaching the metadata endpoint: refused" refused
 check "a container reaching the metadata endpoint: said why" said "the firewall rule (ADR 0013) is missing"
 check "a container reaching the metadata endpoint: nothing ran" added_is ""
+settings 192.0.2.1 80 "$RUN_ID-no-such-image:0"
+check "a probe that can't run: refused, not taken for out of reach" refused
+check "a probe that can't run: said why" said "couldn't check whether a container"
+check "a probe that can't run: nothing ran" added_is ""
 settings 192.0.2.1 80
 check "the endpoint out of reach again: R6 deploys" ok
 check "the endpoint out of reach again: whoami v3" added_is "migrate v2" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+
+# A reboot: /run is emptied, so the secrets are gone, and every container
+# has stopped.
+docker ps -q --filter "label=com.docker.compose.project=$RUN_ID" | xargs -r docker stop >/dev/null
+find "$WORK/secrets" -type f -delete
+mark
+check "after a reboot: the deployer repairs the running release" ok
+check "after a reboot: said what it lacked" said "which lacks: secret whoami_secret service keycloak service whoami"
+check "after a reboot: no migrations; Keycloak, its realm, and whoami with its secret" \
+  added_is "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+check "after a reboot: the secret is back" test -s "$WORK/secrets/whoami_secret"
+mark
+check "after the repair: up to date" ok
+check "after the repair: said so" said "up to date"
+check "after the repair: nothing ran" added_is ""
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

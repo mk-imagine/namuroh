@@ -20,11 +20,13 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013).
-5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule).
+5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
 6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
 7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
 A failure stops the run where it is, and the next run tries again. Migrations aren't undone (ADR 0003).
+
+**When nothing new is released,** each run still checks the running release is whole: every secret file there, every service running. A reboot empties `/run`, and so `SECRETS_DIR`, and Docker can't restart a service whose secret is gone. So the first run after a reboot (the timer runs two minutes after boot) redeploys the running release: it writes the secrets again and starts each service, without the migrations, which are already applied.
 
 ```sh
 deployer.sh                 # deploy namuroh-release:main, if it isn't running
@@ -60,13 +62,15 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist and the record's images
-deploy/deployer/test.sh                                          # 34 checks
+deploy/deployer/test.sh                                          # 49 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
 - **A first deploy:** it runs in order, the secret arrives as a file, and the next run finds nothing to do.
 - **A changed service:** only that service restarts.
 - **Rollback:** it skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
+- **A probe that can't run:** refused, like a reachable endpoint.
+- **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 
