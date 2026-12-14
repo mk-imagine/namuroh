@@ -29,6 +29,7 @@ jobs:
       keycloak: ${{ steps.filter.outputs.keycloak }}
       gateway: ${{ steps.filter.outputs.gateway }}
       browser: ${{ steps.filter.outputs.browser }}
+      infra: ${{ steps.filter.outputs.infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,7 @@ jobs:
             echo "keycloak=$(match '^(services/keycloak/|services/keycloak-config/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -189,10 +191,24 @@ jobs:
       - name: A browser signs in through the gateway, uses whoami, survives a restart, signs out (#34)
         run: tools/browser/test.sh
 
+  infra:
+    name: infra
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: terraform fmt and validate, with the version Resource Manager runs (#89)
+        run: infra/package.sh --check
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser]
+    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
