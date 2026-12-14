@@ -125,13 +125,13 @@ PartOf=docker.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=-/usr/sbin/iptables -N DOCKER-USER
-ExecStart=/bin/sh -c '<-C check || insert the three rules>'
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.0.0/16 -j REJECT 2>/dev/null || { iptables -I DOCKER-USER 1 -d 169.254.169.254/32 -p udp --dport 53 -j RETURN && iptables -I DOCKER-USER 2 -d 169.254.169.254/32 -p tcp --dport 53 -j RETURN && iptables -I DOCKER-USER 3 -d 169.254.0.0/16 -j REJECT; }'
 ExecStart=/bin/sh -c 'iptables -C FORWARD -j DOCKER-USER 2>/dev/null || iptables -I FORWARD 1 -j DOCKER-USER'
 [Install]
 WantedBy=docker.service
 ```
 
-The second `ExecStart` is shown abridged, as reported: an `iptables -C` check, and the three rules above inserted if it fails. `After=netfilter-persistent.service` matters: netfilter-persistent's restore replaces the whole filter table, so it would wipe a chain made before it.
+`After=netfilter-persistent.service` matters: netfilter-persistent's restore replaces the whole filter table, so it would wipe a chain made before it.
 
 The reboot, in order:
 - 08:03:46.03 UTC: netfilter-persistent done.
