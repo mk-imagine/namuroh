@@ -1,5 +1,6 @@
 {
   "realm": "namuroh",
+  "displayName": "namuroh",
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,
@@ -17,22 +18,22 @@
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "${KC_GATEWAY_SECRET}",
+      "secret": "$(env:KC_GATEWAY_SECRET)",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "${KC_GATEWAY_REDIRECT_URI}"
+        "$(env:KC_GATEWAY_REDIRECT_URI)"
       ],
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "standard.token.exchange.enabled": "true",
-        "backchannel.logout.url": "${KC_GATEWAY_BACKCHANNEL_URL}",
+        "backchannel.logout.url": "$(env:KC_GATEWAY_BACKCHANNEL_URL)",
         "backchannel.logout.session.required": "true",
         "backchannel.logout.revoke.offline.tokens": "false",
-        "access.token.lifespan": "${KC_GATEWAY_TOKEN_LIFESPAN}"
+        "access.token.lifespan": "$(env:KC_GATEWAY_TOKEN_LIFESPAN)"
       },
       "protocolMappers": [
         {
@@ -88,7 +89,7 @@
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "${KC_LOCAL_CHECK_SECRET}",
+      "secret": "$(env:KC_LOCAL_CHECK_SECRET)",
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "implicitFlowEnabled": false,
@@ -149,7 +150,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "${KC_LOCAL_TEST_PASSWORD}",
+          "value": "$(env:KC_LOCAL_TEST_PASSWORD)",
           "temporary": false
         }
       ],
@@ -170,7 +171,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "${KC_LOCAL_TEST_PASSWORD}",
+          "value": "$(env:KC_LOCAL_TEST_PASSWORD)",
           "temporary": false
         }
       ],

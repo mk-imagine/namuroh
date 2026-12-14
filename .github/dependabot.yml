@@ -11,6 +11,7 @@ updates:
     directories:
       - /services/gateway
       - /services/keycloak
+      - /services/keycloak-config
       - /services/redis
       - /services/whoami
       - /tools/browser

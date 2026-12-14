@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72).
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's.
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -71,6 +71,7 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 
 ## Open for Phase 1
 
-- **The driver workflow and its CI check** (#72).
+- **The driver workflow and its CI check** (#72). *Built (revision 2026-12-13):* `tools/keycloak-driver/driver.py` (`check` and `update`), the check in CI's `keycloak` job, and `.github/workflows/keycloak-driver.yml`. Central publishes a SHA-256 beside each driver jar from 23.26.2 on; `update` refuses a jar without one. Not yet seen on a real Dependabot PR: #72 stays open until one arrives.
+- **keycloak-config-cli follows Keycloak too** (ADR 0004, #20): its tag names the Keycloak release it was tested against (`6.6.0-26.8.1`). Dependabot updates it, but nothing yet checks that its release matches Keycloak's.
 - **Which driver version to follow.** *Decided (revision 2026-12-13):* the one Keycloak's `pom.xml` names.
 - **A driver differing from Keycloak's on purpose,** as in a security fix taken by hand: how the CI check lets such a PR through. Not designed yet.

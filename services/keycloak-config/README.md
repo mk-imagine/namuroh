@@ -1,0 +1,13 @@
+# keycloak-config
+
+[keycloak-config-cli](https://github.com/adorsys/keycloak-config-cli), pinned by digest: how a realm file reaches Keycloak, first and every time after (#20, ADR 0004). Keycloak's own import only creates a realm, and skips one that exists, so it isn't used.
+
+It runs as a deploy step once Keycloak is ready (`keycloak-config` in `compose.yaml`, profile `deploy`), signs in to Keycloak's admin API, and makes the realm match its file:
+
+- **It creates the realm** the first time, and **changes it in place** after: clients keep their internal IDs, so sessions and refresh tokens survive a change.
+- **It deletes only what it created itself** (its "remote state", kept in realm attributes), and **never users**. A group, client or role the file stops listing, and that it created, is deleted; one added by hand in the console is left alone.
+- **Realm settings are authoritative only where the file names them.** A setting left out of the file keeps whatever value Keycloak has, so the file names each one it means to own (`displayName`, for one).
+- **Placeholders** are `$(env:NAME)`, from the step's environment; `$(file:UTF-8:/path)` reads a secret from a file, for production (ADR 0013). An undefined placeholder is an error.
+- **Its tag names the Keycloak release it was tested against** (`6.6.0-26.8.1` for Keycloak 26.8.x). It should follow `services/keycloak`'s release.
+
+**The admin credential** is the bootstrap admin the owner run creates (ADR 0004). Replacing that account with a permanent one is open in ADR 0004, and this step's credential moves with it.

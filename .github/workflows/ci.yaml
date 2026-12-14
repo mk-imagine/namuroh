@@ -49,7 +49,7 @@ jobs:
             echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')"
             echo "whoami=$(match '^(services/whoami/|contracts/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "conformance=$(match '^(services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
-            echo "keycloak=$(match '^(services/keycloak/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "keycloak=$(match '^(services/keycloak/|services/keycloak-config/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
@@ -137,14 +137,26 @@ jobs:
     needs: changes
     if: needs.changes.outputs.keycloak == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: The driver files are the version Keycloak names (ADR 0016)
+        run: |
+          python3 -m unittest discover -s tools/keycloak-driver -p 'test_*.py'
+          python3 tools/keycloak-driver/driver.py check services/keycloak/Dockerfile
 
       - name: Keycloak from an empty database, its owner run, sign-in and claims (#86)
         run: services/keycloak/test.sh
+
+      # Only when the PR changes Keycloak's image (ADR 0004, #72).
+      - name: The upgrade from the base branch's Keycloak, through the new owner run
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: services/keycloak/upgrade-test.sh "$BASE"
 
   gateway:
     name: gateway
