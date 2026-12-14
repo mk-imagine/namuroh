@@ -39,3 +39,8 @@ output "alerts_topic_id" {
 output "public_ssh_open" {
   value = var.allow_public_ssh ? "yes, from ${var.ssh_source_cidr}" : "no"
 }
+
+output "compartment_id" {
+  description = "The namuroh compartment: the deployer posts its heartbeat here (ADR 0015), as COMPARTMENT_ID."
+  value       = oci_identity_compartment.namuroh.id
+}

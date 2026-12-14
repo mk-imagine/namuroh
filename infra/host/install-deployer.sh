@@ -10,6 +10,8 @@
 # from Vault, and nothing here takes or writes one.
 #   VAULT_ID       the vault's OCID, the stack's output vault_id
 #   OCI_REGION     the vault's region, the stack's region
+#   COMPARTMENT_ID the namuroh compartment, the stack's output compartment_id,
+#                  where the deployer posts its heartbeat (ADR 0015)
 #   REGISTRY_USER  the GitHub account whose token is Vault's
 #                  deployer-registry-token
 #   DB_DSN         the database's TLS descriptor, (description=...)
@@ -59,6 +61,7 @@ echo "== settings"
 installed() { if [ -f "$2" ]; then sed -n "s/^$1=//p" "$2" | tail -1; fi; }
 VAULT_ID=${VAULT_ID:-$(installed VAULT_ID "$DEPLOYER_ENV")}
 OCI_REGION=${OCI_REGION:-$(installed OCI_REGION "$DEPLOYER_ENV")}
+COMPARTMENT_ID=${COMPARTMENT_ID:-$(installed COMPARTMENT_ID "$DEPLOYER_ENV")}
 REGISTRY_USER=${REGISTRY_USER:-$(installed REGISTRY_USER "$DEPLOYER_ENV")}
 DB_DSN=${DB_DSN:-$(installed DB_DSN "$SETTINGS_FILE")}
 SITE_HOST=${SITE_HOST:-$(installed SITE_HOST "$SETTINGS_FILE")}
@@ -70,6 +73,7 @@ AUTH_HOST=${AUTH_HOST:-auth.namuroh.com}
 host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 [[ $VAULT_ID =~ ^ocid1\.vault\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set VAULT_ID to the vault's OCID (ocid1.vault.oc1...): '$VAULT_ID'"
 [[ $OCI_REGION =~ ^[a-z]+(-[a-z]+)+-[0-9]+$ ]] || die "set OCI_REGION to a region, such as us-sanjose-1: '$OCI_REGION'"
+[[ $COMPARTMENT_ID =~ ^ocid1\.compartment\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set COMPARTMENT_ID to the stack's compartment_id (ocid1.compartment.oc1...): '$COMPARTMENT_ID'"
 [[ $REGISTRY_USER =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] || die "set REGISTRY_USER to a GitHub account: '$REGISTRY_USER'"
 [[ $SITE_HOST =~ $host_re ]] || die "SITE_HOST isn't a host name: '$SITE_HOST'"
 [[ $AUTH_HOST =~ $host_re ]] || die "AUTH_HOST isn't a host name: '$AUTH_HOST'"
@@ -145,6 +149,7 @@ SETTINGS_FILE=$SETTINGS_FILE
 SECRET_SOURCE=vault
 VAULT_ID=$VAULT_ID
 OCI_REGION=$OCI_REGION
+COMPARTMENT_ID=$COMPARTMENT_ID
 REGISTRY_USER=$REGISTRY_USER
 EOF
 put "$SETTINGS_FILE" 600 <<EOF

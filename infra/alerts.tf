@@ -74,3 +74,37 @@ resource "oci_budget_alert_rule" "forecast" {
   recipients     = join(",", var.alert_emails)
   message        = "namuroh: the tenancy is forecast to spend at least $1 this month."
 }
+
+# The deployer's heartbeat (ADR 0015, #92): deploy_ok, posted after every run,
+# 1 when it ended well and 0 when it failed (deploy/deployer/deployer.sh).
+resource "oci_monitoring_alarm" "deploys_failing" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: deploys are failing"
+  namespace             = "namuroh"
+  # No run ended well for 15 minutes: three runs in a row. One failure that
+  # the next run fixes never fires.
+  query            = "deploy_ok[5m]{source = \"deployer\"}.max() < 1"
+  pending_duration = "PT15M"
+  severity         = "CRITICAL"
+  body             = "Every run of the deployer on production's VM has failed for 15 minutes. Production keeps running the release it had. See why on the VM: sudo journalctl -u namuroh-deployer -n 100 (deploy/README.md)."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+resource "oci_monitoring_alarm" "deployer_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the deployer stopped reporting"
+  namespace             = "namuroh"
+  # It runs every five minutes; a deploy can take up to 45. No heartbeat for
+  # an hour means the VM, Docker or the deployer's timer is down.
+  query            = "deploy_ok[1m]{source = \"deployer\"}.absent(1h)"
+  pending_duration = "PT1M"
+  severity         = "CRITICAL"
+  body             = "No heartbeat from production's deployer for an hour: the VM may be down, or its timer stopped. Check the VM in the console, then over WireGuard: systemctl status namuroh-deployer.timer docker."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
