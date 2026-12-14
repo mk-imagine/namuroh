@@ -1,0 +1,12 @@
+# The backups' outside check (ADR 0009, #50): the newest dump's age, posted
+# for the alarm "no recent backup". Started hourly by its timer.
+[Unit]
+Description=namuroh's backups: post the newest one's age
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/namuroh/deploy/deployer/backup-age.sh
+TimeoutStartSec=5min

@@ -24,6 +24,7 @@ with open(f"{sys.argv[3]}/env", "w") as f:
     for n, ref in images.items():
         f.write(f"IMAGE_{n.upper().replace('-', '_')}={ref}\n")
     f.write("SITE_HOST=namuroh.com\nAUTH_HOST=auth.namuroh.com\nSECRETS_DIR=/run/namuroh/secrets\n")
+    f.write("BACKUP_BUCKET_URI=https://objectstorage.us-sanjose-1.oraclecloud.com/n/example/b/namuroh-backups/o/\n")
     f.write("DB_DSN=(description=(address=(protocol=tcps)(port=1521)(host=adb.example.oraclecloud.com))"
             "(connect_data=(service_name=x_namuroh_tp.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))\n")
 PY

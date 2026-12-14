@@ -28,6 +28,11 @@ output "database_id" {
   value = length(oci_database_autonomous_database.namuroh) == 0 ? "not created yet: set admin_password_secret_id" : oci_database_autonomous_database.namuroh[0].id
 }
 
+output "backup_bucket_uri" {
+  description = "The backup bucket's address, as the backup job uploads to it: the settings file's BACKUP_BUCKET_URI (ADR 0009)."
+  value       = "https://objectstorage.${var.region}.oraclecloud.com/n/${data.oci_objectstorage_namespace.ns.namespace}/b/${oci_objectstorage_bucket.backups.name}/o/"
+}
+
 output "backup_bucket" {
   value = "${data.oci_objectstorage_namespace.ns.namespace}/${oci_objectstorage_bucket.backups.name}"
 }

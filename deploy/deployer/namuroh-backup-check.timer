@@ -1,0 +1,11 @@
+# Hourly, so the alarm sees a steady value (ADR 0009, ADR 0015).
+[Unit]
+Description=Post the age of namuroh's newest backup, hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

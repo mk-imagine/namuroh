@@ -34,7 +34,7 @@ SERVICES = TOTAL - KEYCLOAK - ADMIN_SEATS - ORACLE_SEATS  # 22
 
 SERVICE_PROFILE = re.compile(r"^SVC_APP_([1-9][0-9]*)$")
 # ADR 0010's other profiles, and their caps.
-OTHER_PROFILES = {"SVC_OWNER": 1, "SVC_KEYCLOAK": 5, "ONE_SESSION": 1}
+OTHER_PROFILES = {"SVC_OWNER": 1, "SVC_KEYCLOAK": 5, "ONE_SESSION": 1, "DB_BACKUP": 3}
 # The database's own admin users, not created by the migrations: ADMIN on
 # Autonomous Database (its seat is in the budget), PDBADMIN in Oracle Free.
 IGNORED_USERS = {"ADMIN", "PDBADMIN"}

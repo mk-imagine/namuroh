@@ -28,3 +28,5 @@ again="$(compose run --rm -T migrate apply /migrations)"
 echo "$again"
 [ "$again" = "nothing to apply" ] || { echo "a second run applied something" >&2; exit 1; }
 compose run --rm -T --entrypoint python migrate /app/session_budget.py
+# The nightly backup's job, its lock and its retries (ADR 0009, #94).
+compose run --rm -T -v "$PWD/backup_check.py:/backup_check.py:ro" --entrypoint python migrate /backup_check.py

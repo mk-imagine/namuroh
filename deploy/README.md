@@ -9,6 +9,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/plan.py` | Its reading of a record: the images it lists, and the allowlist for its compose file |
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". Its test: `backup-age-test.sh` |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
 

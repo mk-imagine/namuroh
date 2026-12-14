@@ -17,6 +17,8 @@
 #   DB_DSN         the database's TLS descriptor, (description=...)
 #   SITE_HOST      the site's name, namuroh.com unless set
 #   AUTH_HOST      Keycloak's name, auth.namuroh.com unless set
+#   BACKUP_BUCKET_URI  the backup bucket, the stack's output backup_bucket_uri
+#                  (ADR 0009): for the migrations, and the backups' check
 # Each one left unset keeps the value already installed, so a re-run after a
 # change to the deployer needs none of them.
 set -euo pipefail
@@ -39,13 +41,13 @@ SECRETS_DIR=/run/namuroh/secrets
 # What the deployer runs, by their paths in the repository. It finds the
 # release tools at ../../tools/release from itself (RELEASE_TOOLS), so the
 # layout stays the repository's.
-CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
-UNITS="namuroh-deployer.service namuroh-deployer.timer"
+CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
+UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer"
 
 die() { echo "install-deployer.sh: $*" >&2; exit 1; }
 
 echo "== prerequisites"
-for f in $CODE deploy/cosign.pub deploy/deployer/namuroh-deployer.service deploy/deployer/namuroh-deployer.timer; do
+for f in $CODE deploy/cosign.pub $(for u in $UNITS; do echo "deploy/deployer/$u"; done); do
   [ -f "$src/$f" ] || die "$f isn't in $src"
 done
 grep -q '^-----BEGIN PUBLIC KEY-----$' "$src/deploy/cosign.pub" || die "deploy/cosign.pub isn't a public key"
@@ -68,6 +70,7 @@ SITE_HOST=${SITE_HOST:-$(installed SITE_HOST "$SETTINGS_FILE")}
 SITE_HOST=${SITE_HOST:-namuroh.com}
 AUTH_HOST=${AUTH_HOST:-$(installed AUTH_HOST "$SETTINGS_FILE")}
 AUTH_HOST=${AUTH_HOST:-auth.namuroh.com}
+BACKUP_BUCKET_URI=${BACKUP_BUCKET_URI:-$(installed BACKUP_BUCKET_URI "$SETTINGS_FILE")}
 # Strict shapes: deployer.env is read by sh, and settings.env by Docker, one
 # value a line, taken literally.
 host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
@@ -77,6 +80,8 @@ host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 [[ $REGISTRY_USER =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] || die "set REGISTRY_USER to a GitHub account: '$REGISTRY_USER'"
 [[ $SITE_HOST =~ $host_re ]] || die "SITE_HOST isn't a host name: '$SITE_HOST'"
 [[ $AUTH_HOST =~ $host_re ]] || die "AUTH_HOST isn't a host name: '$AUTH_HOST'"
+[[ $BACKUP_BUCKET_URI =~ ^https://objectstorage\.[a-z0-9-]+\.oraclecloud\.com/n/[a-z0-9]+/b/[A-Za-z0-9._-]+/o/$ ]] ||
+  die "set BACKUP_BUCKET_URI to the stack's output backup_bucket_uri (https://objectstorage...oraclecloud.com/n/.../b/.../o/): '$BACKUP_BUCKET_URI'"
 # The descriptor the console shows for TLS (ADR 0001): one line, TCPS.
 dsn=${DB_DSN,,}
 tcps_re='\(protocol *= *tcps\)'
@@ -158,6 +163,7 @@ put "$SETTINGS_FILE" 600 <<EOF
 # infra/host/install-deployer.sh. No secrets: they go in Vault.
 SITE_HOST=$SITE_HOST
 AUTH_HOST=$AUTH_HOST
+BACKUP_BUCKET_URI=$BACKUP_BUCKET_URI
 DB_DSN=$DB_DSN
 EOF
 # The deployer reads it as sh does.
@@ -176,5 +182,8 @@ systemctl daemon-reload
 exec 9>&-
 systemctl enable --quiet namuroh-deployer.timer
 systemctl start namuroh-deployer.timer
-systemctl list-timers --no-pager namuroh-deployer.timer
+# The backups' outside check, hourly (ADR 0009, #50).
+systemctl enable --quiet namuroh-backup-check.timer
+systemctl start namuroh-backup-check.timer
+systemctl list-timers --no-pager namuroh-deployer.timer namuroh-backup-check.timer
 echo "== done: follow its runs with journalctl -u namuroh-deployer -f"
