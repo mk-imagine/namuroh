@@ -13,8 +13,10 @@ resource "oci_database_autonomous_database" "namuroh" {
   db_workload    = "OLTP"
   is_free_tier   = true
   # Required by the API with a compute model; Always Free fixes the real size.
+  # It reports 1 ECPU, so the count says 1: a 2 accepted at creation showed as
+  # a change on every later plan (first build, 2026-12-14).
   compute_model            = "ECPU"
-  compute_count            = 2
+  compute_count            = 1
   data_storage_size_in_tbs = 1 # ignored for Always Free (20 GB)
   is_auto_scaling_enabled  = false
 

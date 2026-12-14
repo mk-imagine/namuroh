@@ -22,18 +22,19 @@ The database needs ADMIN's password from a Vault secret that doesn't exist until
 
 1. Run `infra/package.sh`: `terraform fmt` and `validate` in Docker, then `dist/namuroh-stack.zip`.
 2. In the `namuroh` tenancy's Resource Manager, create stack `namuroh` from the zip, and set `ssh_public_key`, `alert_emails` (two addresses) and, while setting up WireGuard, `allow_public_ssh = true` with `ssh_source_cidr` as your current address `/32`.
-3. **Plan**, read it, then **Apply** with that plan job. This builds everything but the database.
-4. In the vault the apply made (output `vault_id`), create the secret `db-admin` with ADMIN's password, encrypted with `namuroh-secrets-key`. Autonomous Database's rules: 12 to 30 characters, with upper and lower case and a digit, no double quote.
-5. Set `admin_password_secret_id` to that secret's OCID, then plan and apply again: the database, its dynamic group and its backup policy.
-6. Confirm both subscriptions from their inboxes.
-7. **Take over from the console:** once the new topic and budget work, delete the console's old topic, its subscriptions and its budget, so alerts don't arrive twice.
-8. Set up WireGuard on the VM over SSH, then set `allow_public_ssh = false` and apply again.
+3. **Plan**, and read it.
+4. **Take over from the console:** delete any topic `namuroh-alerts` made in the console, with its subscriptions, and any budget on the tenancy. Terraform creates both, and the apply fails while they exist: a topic's name must be unique across the tenancy, and a compartment can't have a second budget. A deleted topic takes a few minutes to go. Until step 8, nothing reaches the topic.
+5. **Apply** with the plan job from step 3. This builds everything but the database.
+6. In the vault the apply made (output `vault_id`), create the secret `db-admin` with ADMIN's password, encrypted with `namuroh-secrets-key`. Autonomous Database's rules: 12 to 30 characters, with upper and lower case and a digit, no double quote.
+7. Set `admin_password_secret_id` to that secret's OCID, then plan and apply again: the database, its dynamic group and its backup policy.
+8. Confirm both subscriptions from their inboxes.
+9. Set up WireGuard on the VM over SSH, then set `allow_public_ssh = false` and apply again.
 
 **Later changes:** edit the `.tf` files, run `infra/package.sh`, upload the zip to the stack (**Edit**), then plan, read, and apply that plan job. CI runs `infra/package.sh --check` on every PR that touches `infra/`.
 
-## To verify at the first plan
+## Checked at the first build
 
-`validate` checks the configuration against the provider's schema, not against Oracle's API. Watch the first plan and apply for:
-- the database's sizing fields (`compute_model`, `compute_count`, `data_storage_size_in_tbs`), which Always Free mostly ignores but the API may still require or refuse;
-- the dynamic groups and their policies in a tenancy with identity domains (`'Default'/'<group>'`; `identity_domain` changes the domain's name);
-- the Events rule's four event types, taken from Oracle's Autonomous Database events page on 2026-12-14.
+`validate` checks the configuration against the provider's schema, not against Oracle's API. The first build (2026-12-14) checked the rest:
+- **The database's sizing fields.** The API accepted `compute_model = "ECPU"`, a count of 2 and 1 TB, and created the database with 1 ECPU and 20 GB. The count of 2 then showed as a change on every plan, so the count is now 1. The storage reads back empty and shows no change.
+- **The dynamic groups' policies** with identity domains: IAM accepted both, naming `'Default'/'<group>'`.
+- **The Events rule** was accepted with its four event types, taken from Oracle's Autonomous Database events page on 2026-12-14. Whether they match Oracle's events shows only when one fires.
