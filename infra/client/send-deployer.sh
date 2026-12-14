@@ -4,7 +4,7 @@
 # key's public half, from this checkout, then runs
 # infra/host/install-deployer.sh there as root.
 #
-#   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 REGISTRY_USER=<account> \
+#   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \
 #     DB_DSN='(description=...)' infra/client/send-deployer.sh
 #
 # The settings are install-deployer.sh's. Each one left unset keeps the
@@ -44,7 +44,7 @@ echo "sending the deployer from $(git -C "$root" rev-parse --short HEAD) ($(git 
 # A value, quoted for the VM's shell.
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 settings=""
-for name in VAULT_ID OCI_REGION REGISTRY_USER DB_DSN SITE_HOST AUTH_HOST; do
+for name in VAULT_ID OCI_REGION COMPARTMENT_ID REGISTRY_USER DB_DSN SITE_HOST AUTH_HOST; do
   eval "value=\${$name:-}"
   if [ -n "$value" ]; then settings="$settings $name=$(shq "$value")"; fi
 done

@@ -24,7 +24,7 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
 7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
-A failure stops the run where it is, and the next run tries again. Migrations aren't undone (ADR 0003).
+A failure stops the run where it is, and the next run tries again. **Every run ends with a heartbeat** (ADR 0015): the metric `deploy_ok` in the namespace `namuroh`, 1 when the run ended well (deployed, repaired or up to date), 0 when it failed. Two alarms email the alert topic (`infra/alerts.tf`): **deploys are failing** (no run ended well for 15 minutes), and **the deployer stopped reporting** (no heartbeat for an hour: the VM, Docker or the timer is down). Migrations aren't undone (ADR 0003).
 
 **When nothing new is released,** each run still checks the running release is whole: every secret file there, every service running. A reboot empties `/run`, and so `SECRETS_DIR`, and Docker can't restart a service whose secret is gone. So the first run after a reboot (the timer runs two minutes after boot) redeploys the running release: it writes the secrets again and starts each service, without the migrations, which are already applied.
 
@@ -51,7 +51,8 @@ deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahea
 | `SECRETS_DIR` | The in-memory folder for secrets, such as `/run/namuroh/secrets` |
 | `SETTINGS_FILE` | Production's settings for its compose file, `NAME=value` lines (Docker's `--env-file` format), such as the database's connection string and the site's names. No secrets: they go in Vault |
 | `SECRET_SOURCE` | `vault`; or `dir:PATH`, a folder of files (tests) |
-| `VAULT_ID`, `OCI_REGION` | The vault's OCID, and the region if the CLI needs it (`vault` only) |
+| `VAULT_ID`, `OCI_REGION` | The vault's OCID, and its region |
+| `COMPARTMENT_ID` | Where the heartbeat goes (below); unset, no heartbeat. `HEARTBEAT_FILE` collects them in a file instead (tests) |
 | `REGISTRY_USER` | The account for the registry's sign-in; its token is the Vault secret `deployer-registry-token`, which no container ever gets. Unset: no sign-in (tests) |
 | `PROJECT` | The Compose project, `namuroh` by default |
 | `METADATA_HOST`, `METADATA_PORT` | The endpoint no container may reach: `169.254.169.254`, `80` |

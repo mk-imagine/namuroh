@@ -18,7 +18,8 @@
 #   mode, a container that reaches the "metadata endpoint", and a probe that
 #   can't run each stop the deploy with nothing changed;
 #   after a "reboot" (every container stopped, every secret file gone), the
-#   next run repairs the running release, without its migrations.
+#   next run repairs the running release, without its migrations;
+#   every run posts its heartbeat: 1 when it ended well, 0 when it failed.
 # Its own registry, keys, Compose project and volumes, removed afterward.
 # Needs only Docker (and python3, flock, which a VM has).
 set -eu
@@ -114,6 +115,7 @@ COSIGN_NETWORK=host
 COSIGN_REGISTRY_FLAGS=--allow-http-registry
 CRANE_FLAGS=--insecure
 COSIGN_DOCKER_CONFIG=$WORK/docker
+HEARTBEAT_FILE=$WORK/heartbeats
 EOF
 }
 # An unroutable address (TEST-NET-1): no container reaches it.
@@ -139,6 +141,8 @@ said() { grep -q "$1" "$WORK/out"; }
 ok() { deployer "$@"; }
 refused() { ! deployer "$@"; }
 is() { [ "$1" = "$2" ]; }
+# The last heartbeat posted (ADR 0015): 1 for a run that ended well, 0 not.
+beat() { [ "$(tail -1 "$WORK/heartbeats" 2>/dev/null)" = "$1" ]; }
 
 C1=1111111111111111111111111111111111111111 C2=2222222222222222222222222222222222222222
 C3=3333333333333333333333333333333333333333 C4=4444444444444444444444444444444444444444
@@ -150,6 +154,7 @@ check "first deploy: runs and records R1" ok
 check "first deploy: migrations, owner run, Keycloak, realm, whoami with its secret and setting" \
   added_is "migrate v1" "keycloak-owner v1" "keycloak v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
 check "first deploy: R1 is current" is "$(current)" "$R1"
+check "first deploy: its heartbeat says it ended well" beat 1
 check "the secret's file: readable by the container, in a folder only the deployer opens" \
   is "$(stat -c '%a' "$WORK/secrets" "$WORK/secrets/whoami_secret" | tr '\n' ' ')" "700 444 "
 mark
@@ -206,6 +211,7 @@ check "a record signed with another key: refused" refused
 check "a record signed with another key: said why" said "the record doesn't verify"
 check "a record signed with another key: nothing ran" added_is ""
 check "a record signed with another key: R4 still current" is "$(current)" "$R4"
+check "a record signed with another key: its heartbeat says it failed" beat 0
 
 release A "$C5" privileged keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
 check "privileged mode: refused by the allowlist" refused
@@ -242,6 +248,7 @@ mark
 check "after the repair: up to date" ok
 check "after the repair: said so" said "up to date"
 check "after the repair: nothing ran" added_is ""
+check "after the repair: its heartbeat says it ended well" beat 1
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

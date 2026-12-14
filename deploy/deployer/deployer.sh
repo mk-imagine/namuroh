@@ -59,11 +59,33 @@ mkdir -p "$STATE_DIR/records"
 exec 9>"$STATE_DIR/lock"
 flock -n 9 || die "another deploy is running"
 
+# A heartbeat after every run (ADR 0015): deploy_ok, 1 when the run ended
+# well (deployed, repaired, or up to date) and 0 when it failed, in the
+# metric namespace namuroh. Two alarms watch it (infra/alerts.tf): one when
+# every run fails for a while, one when it stops arriving at all, as when
+# the VM is gone. Posted with Oracle's CLI on the host's network, through the
+# VM's instance principal. No COMPARTMENT_ID: no heartbeat (HEARTBEAT_FILE
+# collects them instead, for tests).
+heartbeat() {
+  if [ -n "${HEARTBEAT_FILE:-}" ]; then echo "$1" >> "$HEARTBEAT_FILE"; return 0; fi
+  [ -n "${COMPARTMENT_ID:-}" ] || return 0
+  docker run --rm --network host "$OCI_CLI_IMAGE" monitoring metric-data post --auth instance_principal \
+    --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
+    --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"deploy_ok\", \"dimensions\": {\"source\": \"deployer\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $1}]}]" \
+    >/dev/null 2>&1 || echo "deployer: couldn't post its heartbeat" >&2
+}
+
 # This run's scratch space, in memory where /run is: the registry sign-in
-# lives here, never on disk.
+# lives here, never on disk. On the way out, the heartbeat, then the scratch
+# space goes.
 WORK="$(mktemp -d "${RUN_DIR:-/run}/namuroh-deployer.XXXXXX")"
-# shellcheck disable=SC2064 # expand now: the folder to remove is this one
-trap "rm -rf '${WORK:?}'" EXIT
+finish() {
+  rc=$?
+  if [ "$rc" -eq 0 ]; then heartbeat 1; else heartbeat 0; fi
+  rm -rf "${WORK:?}"
+  exit "$rc"
+}
+trap finish EXIT
 DEPLOY_DIR="$HERE"
 # crane.sh and cosign.sh take HERE as their own folder.
 HERE="$RELEASE_TOOLS"

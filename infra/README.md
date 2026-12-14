@@ -77,7 +77,7 @@ After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. 
    Where Docker runs already (the spike installed it), its data moves to `/data`, starting empty. It names the folders left behind; remove them by hand: `ssh namuroh 'sudo rm -rf /var/lib/docker /var/lib/containerd'`. Then run `metadata-block.sh` again: it checks the rule from a container.
 4. **The deployer.** First: Vault holds every secret in `vm_secret_names` (`deploy/README.md` says who gets each), the database exists, and DNS names the reserved IP (ADR 0014). Then, from a clean checkout of `main`:
    ```sh
-   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 REGISTRY_USER=<account> \
+   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \
      DB_DSN='<descriptor>' infra/client/send-deployer.sh
    ```
    The timer runs the deployer at once, then every five minutes: `ssh namuroh 'journalctl -u namuroh-deployer -f'`.
@@ -99,6 +99,7 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 |---|---|
 | `VAULT_ID` | The stack's output `vault_id` |
 | `OCI_REGION` | The stack's region, `us-sanjose-1` |
+| `COMPARTMENT_ID` | The stack's output `compartment_id`: where the deployer posts its heartbeat (ADR 0015) |
 | `REGISTRY_USER` | The GitHub account whose `read:packages` token is Vault's `deployer-registry-token` (ADR 0011) |
 | `DB_DSN` | The database's TLS descriptor: in the console, the database's **Database connection**, TLS selected, the `namuroh_tp` string. In single quotes |
 | `SITE_HOST`, `AUTH_HOST` | `namuroh.com` and `auth.namuroh.com` unless set |
