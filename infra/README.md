@@ -49,8 +49,66 @@ Terraform builds the VM; these scripts set it up over SSH, once and again after 
 | `host/wireguard-server.sh` | the VM, as root | `wg0` at `10.89.0.1/24` on UDP 51820. Prints the server's public key |
 | `host/wg-add-peer.sh` | the VM, as root | Adds or replaces one device on `wg0` without dropping the others. `client/wg-new-peer.sh` installs it as `/usr/local/sbin/namuroh-wg-add-peer` |
 | `client/wg-new-peer.sh` | an admin's Mac | Makes a device's keys in a throwaway container, registers the device on the VM, and writes its tunnel file |
+| `host/data-volume.sh` | the VM, as root | Formats the data volume only when it's the one blank disk, and refuses otherwise. Mounts it at `/data` by UUID, `nofail` |
+| `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, it writes `DOCKER-USER` whole, three rules that keep every container off `169.254.0.0/16`, DNS aside (ADR 0013). Docker requires it, so if it fails, Docker doesn't start. A re-run repairs the chain without restarting Docker. Checks the chain, and from a container when Docker runs |
+| `host/docker.sh` | the VM, as root | Rootful Docker 29 from Docker's apt repository, with Compose. Its data and containerd's on `/data`, the iptables firewall backend, rotated logs |
+| `host/install-deployer.sh` | the VM, as root | The deployer and its release tools in `/opt/namuroh`, `cosign.pub` and its two settings files in `/etc/namuroh`, and its timer, started |
+| `client/send-deployer.sh` | an admin's Mac | Sends the deployer's files from a clean checkout and runs `host/install-deployer.sh` with the settings given |
 
-CI runs shellcheck on them. Not here yet: Docker on the data volume, the firewall rule that keeps containers off the metadata endpoint (ADR 0013), and the deployer (ADR 0011).
+CI runs shellcheck on them.
+
+### Docker and the deployer
+
+After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. The firewall spike came first (#126, `spikes/docker-metadata`, 2026-12-14). The rule's unit builds on the form it tested, with two changes: `RequiredBy=docker.service` in place of `WantedBy=`, so Docker fails closed; and the chain written whole on each run, made if missing, emptied, then the three rules, in place of a check on the REJECT rule alone. `iptables-restore` does that in one step, so the chain is never empty, even when the rules are applied again while Docker runs. `metadata-block.sh`'s own check, and its first run on the VM, confirm them.
+
+1. **The data volume:**
+   ```sh
+   ssh namuroh 'sudo bash -s' < infra/host/data-volume.sh
+   ```
+   A volume it formatted before carries the label `namuroh-data`, so after a rebuild it's mounted again, never formatted.
+2. **The metadata rule,** before Docker, so Docker never starts without it, not even on a rebuilt VM whose volume holds containers:
+   ```sh
+   ssh namuroh 'sudo bash -s' < infra/host/metadata-block.sh
+   ```
+3. **Docker:**
+   ```sh
+   ssh namuroh 'sudo bash -s' < infra/host/docker.sh
+   ```
+   Where Docker runs already (the spike installed it), its data moves to `/data`, starting empty. It names the folders left behind; remove them by hand: `ssh namuroh 'sudo rm -rf /var/lib/docker /var/lib/containerd'`. Then run `metadata-block.sh` again: it checks the rule from a container.
+4. **The deployer.** First: Vault holds every secret in `vm_secret_names` (`deploy/README.md` says who gets each), the database exists, and DNS names the reserved IP (ADR 0014). Then, from a clean checkout of `main`:
+   ```sh
+   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 REGISTRY_USER=<account> \
+     DB_DSN='<descriptor>' infra/client/send-deployer.sh
+   ```
+   The timer runs the deployer at once, then every five minutes: `ssh namuroh 'journalctl -u namuroh-deployer -f'`.
+
+**If the rule fails, Docker stays down.** Docker requires `namuroh-metadata-block.service`, so if the unit fails (at boot, or when Docker restarts), Docker doesn't start, and the site stays down until the rule is fixed. To see why:
+```sh
+ssh namuroh 'systemctl status namuroh-metadata-block docker'
+ssh namuroh 'sudo journalctl -u namuroh-metadata-block -n 50'
+```
+To fix it, run `metadata-block.sh` again: it rewrites the rules file (`/etc/namuroh/docker-user.rules`) and the unit, and starts the unit. Then start Docker. `reset-failed` clears the count of failed starts, which Docker's own unit limits to 3 a minute:
+```sh
+ssh namuroh 'sudo systemctl reset-failed docker.service && sudo systemctl start docker.service'
+```
+Never restart or stop the unit while Docker runs: Docker restarts or stops with it. To apply the rules again, run `metadata-block.sh`, or `sudo systemctl reload namuroh-metadata-block`.
+
+**The deployer's settings.** None is a secret. On a re-run, each one left unset keeps the VM's value, so updating the deployer is `infra/client/send-deployer.sh` alone.
+
+| Setting | From |
+|---|---|
+| `VAULT_ID` | The stack's output `vault_id` |
+| `OCI_REGION` | The stack's region, `us-sanjose-1` |
+| `REGISTRY_USER` | The GitHub account whose `read:packages` token is Vault's `deployer-registry-token` (ADR 0011) |
+| `DB_DSN` | The database's TLS descriptor: in the console, the database's **Database connection**, TLS selected, the `namuroh_tp` string. In single quotes |
+| `SITE_HOST`, `AUTH_HOST` | `namuroh.com` and `auth.namuroh.com` unless set |
+
+**Where things live:**
+- **`/data`,** the data volume: Docker's data-root `/data/docker` (volumes, containers, their logs), and containerd's root `/data/containerd`. Docker 29's containerd image store keeps images and layers there, which data-root doesn't move. Its fstab entry is `nofail`, so a missing volume doesn't stop the VM from booting; Docker and containerd then don't start, rather than start empty on the boot volume.
+- **`/opt/namuroh`:** the deployer and the release tools, in the repository's layout. **`/etc/namuroh`:** `cosign.pub`, and the root-only `deployer.env` and `settings.env`.
+- **`/var/lib/namuroh-deployer`,** the deployer's state, on the boot volume: it records what this VM deployed. A rebuilt VM starts without it, so its first run deploys the newest release whole, secrets included.
+
+**Docker's version:** 29, pinned by apt to its major. `base.sh`'s upgrades bring its patch releases. A new major waits for its release notes, then `ssh namuroh 'sudo env DOCKER_MAJOR=30 bash -s' < infra/host/docker.sh`. Logs rotate at 10 MB, five files a container.
 
 ## Admin access
 
@@ -88,6 +146,7 @@ Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Pub
    Import the file it names in the WireGuard app (**+**, **Import Tunnel(s) from File…**, and ⌘⇧G to paste the path), activate it, then delete the folder. After a rebuild, remove the old `namuroh` tunnel from the app first: the new VM has a new server key. Check `ssh namuroh`.
 5. Close public SSH: set `allow_public_ssh = false`, then plan, read and apply. Check `ssh namuroh` again.
 6. If `base.sh` printed "reboot required": `ssh namuroh 'sudo systemctl reboot'`.
+7. Docker and the deployer ("Docker and the deployer", above).
 
 **Adding a device:** with the tunnel up, `NAMUROH_ENDPOINT=<public_ip>:51820 infra/client/wg-new-peer.sh <name> 10.89.0.<n>`. Used so far: `.1` the VM, `.2` mac.
 
@@ -98,4 +157,4 @@ Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Pub
 
 The last resort is the serial console, which needs a local password; none is set.
 
-**Re-running the setup:** `ssh namuroh 'sudo bash -s' < infra/host/<script>.sh`.
+**Re-running the setup:** `ssh namuroh 'sudo bash -s' < infra/host/<script>.sh`. The deployer, after any change to it: `infra/client/send-deployer.sh`.
