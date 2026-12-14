@@ -47,6 +47,12 @@ updates:
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    ignore:
+      # rand stays at 0.8, the version openidconnect uses, so the gateway
+      # carries one copy. Drop this once openidconnect moves to a newer rand.
+      # A range, since Dependabot counts 0.8 -> 0.10 as a minor update.
+      - dependency-name: rand
+        versions: [">= 0.9"]
 
   # requirements.in, compiled with hashes into requirements.txt by pip-compile.
   - package-ecosystem: pip
