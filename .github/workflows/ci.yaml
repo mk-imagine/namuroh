@@ -31,6 +31,7 @@ jobs:
       browser: ${{ steps.filter.outputs.browser }}
       infra: ${{ steps.filter.outputs.infra }}
       release: ${{ steps.filter.outputs.release }}
+      deployer: ${{ steps.filter.outputs.deployer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +57,7 @@ jobs:
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
             echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
+            echo "deployer=$(match '^(deploy/|tools/release/|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -224,10 +226,27 @@ jobs:
       - name: Signing and verifying, with a throwaway registry and keys (#91)
         run: tools/release/test.sh
 
+  deployer:
+    name: deployer
+    needs: changes
+    if: needs.changes.outputs.deployer == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The allowlist and the record's images
+        run: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
+
+      - name: Deploys from signed records, with a throwaway registry (#92)
+        run: deploy/deployer/test.sh
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra, release]
+    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra, release, deployer]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:

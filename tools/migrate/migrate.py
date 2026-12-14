@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -310,6 +311,31 @@ def run(command: str, root: Path, env: Mapping[str, str], lock_timeout: int, cou
         admin.close()  # ends the session, which releases the lock
 
 
+def keycloak_version(env: Mapping[str, str]) -> int:
+    """Prints the Keycloak version its schema records (its MIGRATION_MODEL
+    table, newest row), or `none` for an empty schema. The deployer asks
+    before an owner run: an upgrade waits for a backup of the schema (ADR
+    0011, ADR 0004). KEYCLOAK_SCHEMA names the schema (default svc_keycloak)."""
+    if missing := [v for v in ("DB_DSN", "ADMIN_USER", "ADMIN_PASSWORD") if not env.get(v)]:
+        return report([f"set {', '.join(missing)}"])
+    schema = env.get("KEYCLOAK_SCHEMA", "svc_keycloak")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", schema):
+        return report([f"KEYCLOAK_SCHEMA isn't a schema name: {schema!r}"])
+    try:
+        with connect(env, env["ADMIN_USER"], env["ADMIN_PASSWORD"]) as admin, admin.cursor() as cur:
+            cur.execute("select count(*) from all_tables where owner = upper(:s) and table_name = 'MIGRATION_MODEL'", s=schema)
+            if cur.fetchone()[0] == 0:
+                print("none", flush=True)
+                return EXIT_OK
+            cur.execute(f"select version from {schema}.migration_model order by update_time desc, version desc "
+                        "fetch first 1 rows only")
+            row = cur.fetchone()
+    except oracledb.DatabaseError as e:
+        return report([first_line(e)])
+    print(row[0] if row else "none", flush=True)
+    return EXIT_OK
+
+
 def report(problems: list[str]) -> int:
     for p in problems:
         print(f"error: {p}", file=sys.stderr, flush=True)
@@ -318,8 +344,8 @@ def report(problems: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Apply namuroh's migrations (ADR 0003).")
-    parser.add_argument("command", choices=["plan", "apply"])
-    parser.add_argument("migrations", type=Path, help="the migrations folder")
+    parser.add_argument("command", choices=["plan", "apply", "keycloak-version"])
+    parser.add_argument("migrations", type=Path, nargs="?", help="the migrations folder (plan and apply)")
     parser.add_argument("--lock-timeout", type=int, default=30, metavar="SECONDS",
                         help="how long to wait for another run to finish (default 30)")
     parser.add_argument("--count-ddl", action="store_true",
@@ -329,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         env = rules.with_secret_files(os.environ)
     except rules.RuleError as e:
         return report(e.problems)
+    if args.command == "keycloak-version":
+        return keycloak_version(env)
+    if args.migrations is None:
+        parser.error(f"{args.command} needs the migrations folder")
     return run(args.command, args.migrations, env, args.lock_timeout, args.count_ddl)
 
 

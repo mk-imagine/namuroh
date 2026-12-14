@@ -25,9 +25,20 @@ trap 'exit 130' INT TERM
 compose --profile deploy build -q
 compose up -d --quiet-pull --wait db
 compose run --rm -T migrate >/dev/null
+# The deployer's Keycloak rule (ADR 0011, #92): the schema's recorded version,
+# none before the owner run and the image's own after it.
+kc_version() { compose run --rm -T migrate keycloak-version 2>&1 | tail -1; }
+# Compose names a built service's image <project>-<service>.
+image_version=$(docker image inspect "$RUN_ID-keycloak-owner" \
+  --format '{{index .Config.Labels "org.opencontainers.image.version"}}')
+[ "$(kc_version)" = none ] || { echo "FAIL: keycloak-version before the owner run: $(kc_version)" >&2; exit 1; }
 start=$(date +%s)
 compose --profile deploy run --rm -T keycloak-owner > "$LOG" 2>&1 || { cat "$LOG"; exit 1; }
 echo "owner run: $(( $(date +%s) - start )) s"
+schema_version=$(kc_version)
+[ -n "$image_version" ] && [ "$schema_version" = "$image_version" ] ||
+  { echo "FAIL: keycloak-version is '$schema_version' after the owner run; the image says '$image_version'" >&2; exit 1; }
+echo "PASS keycloak-version: none before the owner run, $schema_version after, the image's own"
 start=$(date +%s)
 compose up -d --wait keycloak
 echo "Keycloak ready: $(( $(date +%s) - start )) s"

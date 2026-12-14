@@ -1,0 +1,37 @@
+# The release record test.sh uses to see the allowlist refuse: whoami asks
+# for privileged mode.
+services:
+  migrate:
+    image: ${IMAGE_MIGRATE:?}
+    profiles: [deploy]
+    command: ["step", "migrate"]
+    volumes: ["events:/events"]
+  keycloak-owner:
+    image: ${IMAGE_KEYCLOAK:?}
+    profiles: [deploy]
+    command: ["owner"]
+    volumes: ["events:/events"]
+  keycloak:
+    image: ${IMAGE_KEYCLOAK:?}
+    command: ["serve", "keycloak"]
+    volumes: ["events:/events"]
+    healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 30 }
+  keycloak-config:
+    image: ${IMAGE_KEYCLOAK_CONFIG:?}
+    profiles: [deploy]
+    command: ["step", "keycloak-config"]
+    volumes: ["events:/events"]
+  whoami:
+    image: ${IMAGE_WHOAMI:?}
+    command: ["serve", "whoami"]
+    privileged: true
+    environment:
+      SECRET_FILE: /run/secrets/whoami_secret
+      SETTING: ${TEST_SETTING:?}
+    secrets: [whoami_secret]
+    volumes: ["events:/events"]
+    healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 30 }
+volumes:
+  events: {}
+secrets:
+  whoami_secret: { file: "${SECRETS_DIR:?}/whoami_secret" }

@@ -11,6 +11,7 @@ docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuro
 ```
 
 - `plan` checks everything and lists the files it would apply. `apply` checks everything, then applies.
+- `keycloak-version` (no folder) prints the Keycloak version its schema records, from Keycloak's own `MIGRATION_MODEL` table, or `none` for an empty schema. The deployer asks before an owner run, since an upgrade waits for a backup of the schema (ADR 0011). `KEYCLOAK_SCHEMA` names the schema, `svc_keycloak` by default.
 - Every check runs before anything is applied:
   - file and folder names;
   - each schema's history: an applied file that changed, a recorded file missing from disk (#19), or an unapplied file sorting before the newest applied one (#15);

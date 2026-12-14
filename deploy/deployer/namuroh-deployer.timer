@@ -1,0 +1,12 @@
+# Every five minutes after the last run finished, and once after boot, so a
+# rebuilt VM deploys the newest release by itself (ADR 0011, #92).
+[Unit]
+Description=Run namuroh's deployer every few minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
