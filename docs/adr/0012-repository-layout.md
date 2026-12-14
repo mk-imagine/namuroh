@@ -1,6 +1,6 @@
 # ADR 0012: The repository's layout
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the VM's setup scripts live in `infra/` (#126).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): where the deployer lives (#92). **Revised again 2026-12-14** (proposed and accepted the same day): the VM's setup scripts live in `infra/` (#126).
 **Spike:** none. Folders move with `git mv`, and CI's path filters are a standard GitHub Actions feature, so nothing here is risky to try in place.
 
 ## Context
@@ -58,5 +58,5 @@ The spikes already used the shapes this ADR adopts: S1 and S2 kept migrations in
 
 ## Open for Phase 1
 
-- **Where the deployer lives** (#92): in `services/` if it's our own, or only settings in `deploy/` if it's an existing tool.
+- **Where the deployer lives** (#92): in `services/` if it's our own, or only settings in `deploy/` if it's an existing tool. *Decided (revision 2026-12-14, ADR 0011):* in `deploy/`. It's our own, but a script on the VM rather than a service with an image, and the signed release record is built from `deploy/`.
 - **The CI workflows' paths** for each image, written with Stage 1's CI (#82).
