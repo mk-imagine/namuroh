@@ -50,7 +50,7 @@ Terraform builds the VM; these scripts set it up over SSH, once and again after 
 | `host/wg-add-peer.sh` | the VM, as root | Adds or replaces one device on `wg0` without dropping the others. `client/wg-new-peer.sh` installs it as `/usr/local/sbin/namuroh-wg-add-peer` |
 | `client/wg-new-peer.sh` | an admin's Mac | Makes a device's keys in a throwaway container, registers the device on the VM, and writes its tunnel file |
 | `host/data-volume.sh` | the VM, as root | Formats the data volume only when it's the one blank disk, and refuses otherwise. Mounts it at `/data` by UUID, `nofail` |
-| `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, three rules in `DOCKER-USER` keep every container off `169.254.0.0/16`, DNS aside (ADR 0013). Checks them, and from a container when Docker runs |
+| `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, it writes `DOCKER-USER` whole, three rules that keep every container off `169.254.0.0/16`, DNS aside (ADR 0013). Docker requires it, so if it fails, Docker doesn't start. A re-run repairs the chain without restarting Docker. Checks the chain, and from a container when Docker runs |
 | `host/docker.sh` | the VM, as root | Rootful Docker 29 from Docker's apt repository, with Compose. Its data and containerd's on `/data`, the iptables firewall backend, rotated logs |
 | `host/install-deployer.sh` | the VM, as root | The deployer and its release tools in `/opt/namuroh`, `cosign.pub` and its two settings files in `/etc/namuroh`, and its timer, started |
 | `client/send-deployer.sh` | an admin's Mac | Sends the deployer's files from a clean checkout and runs `host/install-deployer.sh` with the settings given |
@@ -59,7 +59,7 @@ CI runs shellcheck on them.
 
 ### Docker and the deployer
 
-After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. The firewall spike came first (#126, `spikes/docker-metadata`, 2026-12-14): the rule's unit is the form it tested.
+After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. The firewall spike came first (#126, `spikes/docker-metadata`, 2026-12-14). The rule's unit builds on the form it tested, with two changes: `RequiredBy=docker.service` in place of `WantedBy=`, so Docker fails closed; and the chain written whole on each run, made if missing, emptied, then the three rules, in place of a check on the REJECT rule alone. `iptables-restore` does that in one step, so the chain is never empty, even when the rules are applied again while Docker runs. `metadata-block.sh`'s own check, and its first run on the VM, confirm them.
 
 1. **The data volume:**
    ```sh
@@ -81,6 +81,17 @@ After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. 
      DB_DSN='<descriptor>' infra/client/send-deployer.sh
    ```
    The timer runs the deployer at once, then every five minutes: `ssh namuroh 'journalctl -u namuroh-deployer -f'`.
+
+**If the rule fails, Docker stays down.** Docker requires `namuroh-metadata-block.service`, so if the unit fails (at boot, or when Docker restarts), Docker doesn't start, and the site stays down until the rule is fixed. To see why:
+```sh
+ssh namuroh 'systemctl status namuroh-metadata-block docker'
+ssh namuroh 'sudo journalctl -u namuroh-metadata-block -n 50'
+```
+To fix it, run `metadata-block.sh` again: it rewrites the rules file (`/etc/namuroh/docker-user.rules`) and the unit, and starts the unit. Then start Docker. `reset-failed` clears the count of failed starts, which Docker's own unit limits to 3 a minute:
+```sh
+ssh namuroh 'sudo systemctl reset-failed docker.service && sudo systemctl start docker.service'
+```
+Never restart or stop the unit while Docker runs: Docker restarts or stops with it. To apply the rules again, run `metadata-block.sh`, or `sudo systemctl reload namuroh-metadata-block`.
 
 **The deployer's settings.** None is a secret. On a re-run, each one left unset keeps the VM's value, so updating the deployer is `infra/client/send-deployer.sh` alone.
 
