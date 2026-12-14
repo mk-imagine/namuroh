@@ -7,18 +7,19 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | # | Decision | Spike | Status |
 |---|---|---|---|
 | [0001](0001-database-version-and-connection-mode.md) | Database version and connection mode | S0 | Accepted |
-| [0002](0002-database-access-per-language.md) | Database access per language | S1 | Accepted |
+| [0002](0002-database-access-per-language.md) | Database access per language | S1 | Accepted, revised 2026-12-13 |
 | [0003](0003-migrations.md) | Migrations | S1, migrations | Accepted, revised 2026-12-12 |
-| [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted |
+| [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted, revised 2026-12-14 |
 | [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted |
-| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted |
-| [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted |
-| [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-12 |
+| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-13 |
+| [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted, revised 2026-12-13 |
+| [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-13 |
 | [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted |
-| [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted |
+| [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted, revised 2026-12-13 |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted |
 | [0012](0012-repository-layout.md) | The repository's layout | none | Accepted |
-| [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted, pending the cost check |
+| [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted, pending the cost check; revised 2026-12-13 |
 | [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
-| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-12 |
+| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-14 |
+| [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted |
