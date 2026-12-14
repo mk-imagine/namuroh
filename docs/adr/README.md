@@ -17,7 +17,7 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted |
 | [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted, revised 2026-12-13 |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted, revised 2026-12-14 |
-| [0012](0012-repository-layout.md) | The repository's layout | none | Accepted |
+| [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-14 |
 | [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted; revised 2026-12-13 |
 | [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
