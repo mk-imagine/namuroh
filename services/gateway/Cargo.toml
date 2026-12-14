@@ -7,7 +7,7 @@ description = "namuroh's gateway (ADR 0006): browser sign-in, sessions in Redis,
 
 [dependencies]
 axum = "0.8.9"
-base64 = "0.22"
+base64 = "0.23"
 futures-util = "0.3.34"
 # The one OpenID Connect client library (ADR 0006). Its oauth2 5 uses reqwest
 # 0.12, so the gateway uses the same reqwest, with rustls and no OpenSSL.
