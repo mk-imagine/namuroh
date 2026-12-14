@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge. Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88).
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88).
 **Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
 
 ## Context
@@ -23,7 +23,7 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 ## Decision
 
 **Secrets live in OCI Vault, in the `namuroh` tenancy.**
-- A default vault, not a virtual private one, with a software-protected key. Always Free includes both (pending the spike's cost check).
+- A default vault, not a virtual private one, with a software-protected key. Always Free includes both: the spike's cost check found no charge.
 - One secret per credential, named for what it unlocks, such as `db-svc-whoami-runtime`, `db-svc-whoami-owner`, `db-admin` and `keycloak-client-gateway`.
 - Terraform (#89) creates the vault, the key, the dynamic group and the policy, never a secret's value: Terraform's state would hold any value it sets.
 - Values go in through the console. Where only machines need a value, Vault generates it, so no one ever sees it.
@@ -65,7 +65,8 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 | A firewall rule on the containers' traffic | Blocked their reads; another user on the same VM still reached the endpoint |
 | Rotation | A new version was current at once and read next; the old one stayed, as "previous", and could be promoted back |
 | Removing the policy and dynamic group | The next read was refused |
-| Cost | **Pending:** Cost Analysis a day after the run |
+| Cost | No charge: qweezy's costs for 2026-12-11 to 2026-12-13 show $0.00 for every service, and no line at all for Vault, Key Management or Secrets (read 2026-12-14 UTC) |
+| Deletion | The secrets were scheduled 1 day out and the key and vault 7 days out, the shortest periods allowed: gone on 2026-12-15 and 2026-12-21 |
 
 ## Consequences
 
