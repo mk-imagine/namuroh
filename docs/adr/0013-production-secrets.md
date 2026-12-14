@@ -1,7 +1,7 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92). **Revised again 2026-12-14** (proposed and accepted the same day): production's Docker is rootful (#92, #126).
-**Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92). **Revised again 2026-12-14** (proposed and accepted the same day): production's Docker is rootful (#92, #126). **Revised once more 2026-12-14** (proposed and accepted the same day): the metadata rule, tested, and its unit, failing closed (#126).
+**Spike:** the secrets spike (#78), results in `spikes/secrets/README.md`; the metadata rule under rootful Docker (#126), results in `spikes/docker-metadata/README.md`.
 
 ## Context
 
@@ -48,7 +48,13 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 - **The deployer reads Vault with Oracle's CLI in a container on the host's network,** so nothing beyond Docker is installed on the VM. The firewall rule filters only traffic Docker forwards from its own networks, so that container still reaches the metadata endpoint, and no service container does. Under rootless Docker, every container's traffic leaves the VM as the daemon's user, which the rule must block, so the CLI would have to be installed on the VM itself.
 - **Caddy sees each client's address with no tuning,** which its per-client rate limits need (ADR 0017). Rootless Docker passes it on only with RootlessKit 3.0 or later and Docker's userland proxy turned off: a change from this year, whose regressions were still being fixed in 3.3 and 3.4. Rootless Docker also needs a kernel setting, or a capability, to bind ports 80 and 443.
 - **The deployer runs as root anyway,** to reach Vault, so a rootless daemon would protect little the deployer doesn't already hold.
-- **The rule goes in `DOCKER-USER`:** traffic from Docker's networks to `169.254.169.254` is dropped. Docker's documentation names `DOCKER-USER` as the chain for an administrator's own rules on container traffic, with the iptables backend, Docker's default. Its nftables backend, experimental since Docker 29, has no such chain, so production stays on iptables. **Not tested yet:** #126 tries the rule first, as a small spike on the VM, before anything relies on it.
+- **The rule goes in `DOCKER-USER`:** traffic from Docker's networks to `169.254.169.254` is dropped. Docker's documentation names `DOCKER-USER` as the chain for an administrator's own rules on container traffic, with the iptables backend, Docker's default. Its nftables backend, experimental since Docker 29, has no such chain, so production stays on iptables. **Tested on production's VM** (revision 2026-12-14, #126; see Evidence):
+  - **The rules:** port 53 to `169.254.169.254` is let through first, then everything to `169.254.0.0/16` is refused. The port-53 exception keeps DNS working: a container on Docker's default bridge asks the VCN's resolver at that address directly. Containers on Compose's networks ask Docker's own resolver, which works either way.
+  - **A unit, `namuroh-metadata-block.service`, puts them in place before Docker starts:** after netfilter-persistent's restore, which replaces the whole filter table, it creates `DOCKER-USER`, its rules and `FORWARD`'s jump to it. Docker keeps all three, adding none twice. A unit run after Docker left about a second at each boot when a restarted container could reach the endpoint.
+  - **It fails closed, and rebuilds the chain each time** (decided 2026-12-14).
+    - **Failing closed:** Docker requires the unit (`RequiredBy=`), so if the rule can't be put in place, Docker stays down, and the site with it, rather than run with every secret in reach.
+    - **Rebuilding:** `DOCKER-USER` is ours alone, so each run flushes it and adds the three rules again, and a partly broken chain comes back whole.
+    - **Not yet run on the VM:** both differ slightly from the spike's tested form. #126's setup script checks the result there.
 - **A container on the host's network bypasses the rule,** so the allowlist refuses `network_mode: host` for every service (ADR 0011). Only the deployer's Vault reader uses it.
 
 **Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
@@ -81,6 +87,20 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 | Cost | No charge: qweezy's costs for 2026-12-11 to 2026-12-13 show $0.00 for every service, and no line at all for Vault, Key Management or Secrets (read 2026-12-14 UTC) |
 | Deletion | The secrets were scheduled 1 day out and the key and vault 7 days out, the shortest periods allowed: gone on 2026-12-15 and 2026-12-21 |
 
+**The metadata rule under rootful Docker** (revision 2026-12-14, #126), the spike in `spikes/docker-metadata/README.md`. It ran on production's VM, 2026-12-14 UTC: Ubuntu 26.04.1 LTS, kernel 7.0.0-1017-oracle, iptables v1.8.11 (nf_tables), Docker 29.10.2 with its iptables firewall backend.
+
+| Check | Result |
+|---|---|
+| Containers before the rule | On the default bridge and a user-defined network, each reached the endpoint; one read the instance's OCID |
+| The rule in `DOCKER-USER` | Both networks cut off: "Connection refused" |
+| DNS through the VCN resolver | Worked from both networks. Without the port-53 exception, the default bridge's failed: its `resolv.conf` names the VCN resolver itself. A user-defined network's worked anyway, through Docker's embedded resolver |
+| Ordinary internet | Worked from the user-defined network (`ghcr.io:443`) |
+| The host, and a container on the host's network | Both still reached the endpoint; the host read it (200) |
+| `systemctl restart docker` | The rules survived on their own, once each, still first |
+| A reboot, with a unit ordered after Docker | The rules came back, but Docker restarted a probe container about 1 s before the unit ran, and the probe reached the endpoint 5 times |
+| A reboot, with a unit ordered after netfilter-persistent and before Docker | The unit made `DOCKER-USER`, its rules and `FORWARD`'s jump 3.75 s before the probe restarted, and the probe never reached the endpoint. Docker kept all three, with none twice. The same across a Docker restart |
+| Tidying up | `iptables-save` differed from the baseline only by Docker's own rules |
+
 ## Consequences
 
 - **The deployer holds every secret's key.** Taking over the deployer means reading every secret the VM may read, so it stays small and does nothing else.
@@ -105,7 +125,8 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 ## Open for Phase 1
 
 - **How the deployer hands secrets over** (#92). *Decided (revision 2026-12-14):* see How a secret reaches a container.
-- **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested). *Decided (revision 2026-12-14):* rootful, with the rule in `DOCKER-USER`; see Production's Docker is rootful. The rule's spike is part of #126.
+- **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested). *Decided (revision 2026-12-14):* rootful, with the rule in `DOCKER-USER`; see Production's Docker is rootful. *Tested (revision 2026-12-14):* the spike in `spikes/docker-metadata/`.
+- **If the rule's unit fails at boot** (revision 2026-12-14, #126): whether Docker starts anyway (`WantedBy=`, as tested) or stays down until it's fixed (`RequiredBy=`, failing closed; untested). Started anyway, every container could reach the endpoint, and the deployer's check would refuse deploys, but running services would keep running. *Decided (2026-12-14):* Docker stays down; see The rule goes in `DOCKER-USER`.
 - **Runbooks:** rotating a database password (the steps above, tried once on namuroh-dev) and the gateway's client secret; and what to do if a secret leaks.
 - **How often database passwords rotate,** and what reminds us: for example yearly, through the alert channel (ADR 0015).
 - **Detecting a leak.** The database accepts connections only from its allow list (ADR 0001), so a leaked password is useful only from the VM, where the deployer's secrets are already within reach. The likelier leaks are a password pasted where it shouldn't be (a log, a PR, a chat) and a compromised VM. GitHub's secret scanning catches some of the first. Beyond that, auditing sign-ins and alerting on unusual ones (an unexpected user, client or time) is not designed yet.
