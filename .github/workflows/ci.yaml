@@ -207,6 +207,12 @@ jobs:
       - name: terraform fmt and validate, with the version Resource Manager runs (#89)
         run: infra/package.sh --check
 
+      - name: shellcheck the VM's setup scripts (#126)
+        run: >-
+          docker run --rm -v "$PWD":/mnt:ro -w /mnt
+          koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+          infra/package.sh infra/host/*.sh infra/client/*.sh
+
   release:
     name: release-tools
     needs: changes
