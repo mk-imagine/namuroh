@@ -138,6 +138,7 @@ print(json.dumps({"images": dict(line.split() for line in open(sys.argv[1]) if l
     "$images_file" > "$RECORD/deploying.json"
   python3 -I "$DEPLOY_DIR/plan.py" check "$RECORD/resolved.json" "$RECORD/deploying.json" "$SECRETS_DIR" \
     > "$RECORD/plan.json" || die "the record's compose file asks for more than ordinary settings; nothing deployed"
+  say "rendered the compose file; the allowlist passed"
 }
 
 plan() { python3 -I -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$RECORD/plan.json" "$1"; }
@@ -181,6 +182,7 @@ deploy() {
     chmod 444 "$SECRETS_DIR/.$name.new"
     mv -f "$SECRETS_DIR/.$name.new" "$SECRETS_DIR/$name"
   done
+  say "wrote $(plan secrets | grep -c .) secrets to $SECRETS_DIR"
 
   # 4. No container may reach the metadata endpoint (ADR 0013).
   compose up --no-start --no-recreate >/dev/null 2>&1 || die "can't create the project's networks"
@@ -195,6 +197,7 @@ deploy() {
       *) die "couldn't check whether a container on $net reaches $METADATA_HOST:$METADATA_PORT (the probe exited $rc); nothing deployed" ;;
     esac
   done
+  say "no container reaches $METADATA_HOST:$METADATA_PORT"
 
   # 4b. A rollback first asks the older release's runner which migrations it
   #     lacks: the older code will run against them (ADR 0011, #93).
