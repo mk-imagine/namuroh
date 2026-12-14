@@ -14,7 +14,7 @@ services/      one folder per container image: gateway, keycloak, whoami
 libs/          a shared helper package per language, once needed
 migrations/    one folder per schema, plus _admin
 tools/         the migration runner, the contract generators and their check
-infra/         Terraform
+infra/         Terraform, and the VM's setup scripts
 deploy/        production's compose file, the deployer's settings, the release public key
 compose.yaml   the local stack
 docs/          plans and decisions
