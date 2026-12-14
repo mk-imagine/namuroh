@@ -1,6 +1,6 @@
 # ADR 0006: Gateway responsibilities
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34). **Revised 2026-12-14** (proposed and accepted the same day): TLS in front and rate limiting, through Caddy (#35, #36).
 **Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -96,6 +96,6 @@ The image is 62.6 MB (distroless cc). Its unit tests cover the configuration, lo
 - **Not yet tested:**
   - a gateway restart with sessions intact. *Tested (revision 2026-12-13, #33),* with Redis restarted too;
   - a real browser. *Tested (revision 2026-12-13, #34)*;
-  - TLS in front of the gateway (#35);
-  - rate limiting (#36), decided to come with the TLS proxy, since the client's address comes from it.
-- **The browser's own address for Keycloak.** Locally, the browser test runs inside the stack's network, where Keycloak is `http://keycloak:8080` for the gateway and the browser alike. A browser outside it, such as a developer's, needs Keycloak and the gateway under names it can reach; production has them (ADR 0014).
+  - TLS in front of the gateway. *Tested (revision 2026-12-14, #35):* Caddy, ADR 0017; the cookie takes `__Host-` and `Secure` over HTTPS;
+  - rate limiting. *Done at the proxy (revision 2026-12-14, #36):* ADR 0017.
+- **The browser's own address for Keycloak.** Locally, the browser test runs inside the stack's network, where `namuroh.test` and `auth.namuroh.test` point at Caddy for the gateway and the browser alike (revision 2026-12-14). A browser outside it, such as a developer's, needs Keycloak and the gateway under names it can reach; production has them (ADR 0014).

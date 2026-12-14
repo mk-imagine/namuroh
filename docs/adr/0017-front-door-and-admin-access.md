@@ -1,6 +1,6 @@
 # ADR 0017: Production's front door and admin access
 
-**Status:** Accepted (2026-12-14). Proposed the same day.
+**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36).
 **Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89).
 
 ## Context
@@ -38,7 +38,26 @@ Production's VM (ADR 0001, #89) needs two ways in: one for everyone, over the we
 - **Caddy's rate-limit plugin** means our own image (built with xcaddy). Dependabot follows Caddy's image, and the plugin moves with it.
 - **A dashboard for admins through the website** is shelved. It would be another service behind the gateway and its sign-in, decided when it comes.
 
+## Evidence
+
+Built in `services/proxy/` (Caddy 2.11.9 with caddy-ratelimit, pinned by commit), and checked by the browser test against the local stack over HTTPS, 2026-12-14:
+
+| Check | Result |
+|---|---|
+| Plain HTTP, and `www`, to the gateway's name | Permanent redirects to `https://` and the bare name |
+| HSTS | On the gateway's answers and Keycloak's |
+| The session cookie | `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax` |
+| Keycloak's issuer, through Caddy | `https://auth.namuroh.test/realms/namuroh` |
+| Sign-in, notes, sign-out, back-channel logout, a restart | All as before, over HTTPS |
+| 25 sign-in requests from one client | No more than 20 let through, the rest refused with 429 |
+| Two clients at once, 15 sign-in requests each | None refused: the limit is per address, not global |
+| The Caddyfile in `acme` and `local` modes | Both valid |
+
+**The limits' values** (revision 2026-12-14): `/login` and `/callback`, and Keycloak's password form, 20 a minute per address; everything else on the gateway's name, 600 a minute per address. Keycloak's token endpoint isn't limited: every refresh and token exchange comes from the gateway, one address for every user.
+
+**The local stack runs behind Caddy too** (revision 2026-12-14), over HTTPS with Caddy's own CA, under `namuroh.test` and `auth.namuroh.test`. Inside the stack's network those names point at Caddy, so the issuer, the cookie and the limits are tested as production runs them. The gateway trusts the local CA through `EXTRA_CA_FILE`, which production leaves unset. Only the CA's root certificate is shared with it, never Caddy's data volume, which holds the CA's private key.
+
 ## Open
 
-- **#35 and #36, built and tested:** HTTPS only, HSTS, the redirects, the gateway's cookie `Secure`, and the limits' values.
+- **#35 and #36, built and tested.** *Done (revision 2026-12-14):* see Evidence.
 - **The VM's own setup:** WireGuard, Docker on the data volume, and the firewall rule that keeps containers off the metadata endpoint (ADR 0013). Scripted, as namurim's host scripts are.
