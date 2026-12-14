@@ -7,7 +7,8 @@ The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus 
 - `Dockerfile`: the image. The driver version is the one Keycloak names in its own `pom.xml` (`oracle-jdbc.version`), and the jars are pinned by SHA-256.
 - `owner-run.sh`: the owner run, a deploy step (below).
 - `file-env.sh`: the image's start script. Secrets arrive as files (ADR 0013), and Keycloak reads only environment variables, so it reads each `<NAME>_FILE` that points into `/run/secrets/` into `<NAME>`, then starts Keycloak, or the owner run. Only `/run/secrets/` counts: Keycloak's own options ending in `_FILE`, such as `KC_HTTPS_CERTIFICATE_FILE`, pass through untouched. keycloak-config-cli's image uses it too.
-- `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. One realm file per environment; production's comes with its deploy (#92).
+- `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. The local stack mounts it.
+- `realm/production/namuroh.json`: production's realm, the local one minus its test users and the `local-check` client. keycloak-config's image carries it (#92), since production mounts no host folders. `realm_drift.py` (CI's `keycloak` job) fails if the two differ in anything else, so a change goes in both.
 - `test.sh`, `check.py`: the checks below.
 
 Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime user's grants in `migrations/svc_keycloak/`.

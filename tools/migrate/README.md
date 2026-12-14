@@ -5,11 +5,12 @@ The migration runner (ADR 0003). It applies `migrations/`: the `_admin` folder a
 ## Commands
 
 ```sh
-docker build -t namuroh-migrate tools/migrate
+docker build --build-context migrations=migrations -t namuroh-migrate tools/migrate
 docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuroh-migrate plan /migrations
 docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuroh-migrate apply /migrations
 ```
 
+- **The migrations are in the image,** at `/migrations`, from the build context `migrations` (`--build-context migrations=migrations`), so production runs the ones its release was built from (#92). Mounting a folder at `/migrations`, as above and in the local stack, takes their place.
 - `plan` checks everything and lists the files it would apply. `apply` checks everything, then applies.
 - `keycloak-version` (no folder) prints the Keycloak version its schema records, from Keycloak's own `MIGRATION_MODEL` table, or `none` for an empty schema. The deployer asks before an owner run, since an upgrade waits for a backup of the schema (ADR 0011). `KEYCLOAK_SCHEMA` names the schema, `svc_keycloak` by default.
 - Every check runs before anything is applied:

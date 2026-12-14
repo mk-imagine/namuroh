@@ -1,0 +1,44 @@
+#!/bin/sh
+# Production's compose file (deploy/release/compose.yaml) passes the
+# deployer's allowlist (#92): rendered in the same sandbox the deployer uses,
+# with a made-up digest for each image in tools/release/images.json and
+# made-up settings, then checked by plan.py; and every secret it names is one
+# the VM's policy allows (infra/variables.tf, vm_secret_names). Prints the
+# plan: the secrets Vault must hold, by name, and the order services start
+# in. Needs Docker.
+set -eu
+cd "$(dirname "$0")"
+HERE="$(pwd)"
+ROOT="$(cd ../.. && pwd)"
+DOCKER_CLI_IMAGE="$(sed -n 's/^DOCKER_CLI_IMAGE="\(.*\)"$/\1/p' deployer.sh)"
+WORK="$(mktemp -d)"
+# shellcheck disable=SC2064 # expand now: the folder to remove is this one
+trap "rm -rf '${WORK:?}'" EXIT
+REGISTRY=ghcr.io/mk-imagine
+python3 -I - "$ROOT/tools/release/images.json" "$REGISTRY" "$WORK" <<'PY'
+import hashlib, json, sys
+names = [i["name"] for i in json.load(open(sys.argv[1]))]
+images = {n: f"{sys.argv[2]}/namuroh-{n}@sha256:{hashlib.sha256(n.encode()).hexdigest()}" for n in names}
+json.dump({"commit": "0" * 40, "images": images}, open(f"{sys.argv[3]}/release.json", "w"))
+with open(f"{sys.argv[3]}/env", "w") as f:
+    for n, ref in images.items():
+        f.write(f"IMAGE_{n.upper().replace('-', '_')}={ref}\n")
+    f.write("SITE_HOST=namuroh.com\nAUTH_HOST=auth.namuroh.com\nSECRETS_DIR=/run/namuroh/secrets\n")
+    f.write("DB_DSN=(description=(address=(protocol=tcps)(port=1521)(host=adb.example.oraclecloud.com))"
+            "(connect_data=(service_name=x_namuroh_tp.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))\n")
+PY
+docker run --rm --network none -v "$ROOT/deploy/release:/r:ro" -w /r --env-file "$WORK/env" "$DOCKER_CLI_IMAGE" \
+  docker compose -p namuroh -f compose.yaml --profile '*' config --format json > "$WORK/resolved.json"
+python3 -I "$HERE/plan.py" check "$WORK/resolved.json" "$WORK/release.json" /run/namuroh/secrets > "$WORK/plan.json"
+python3 -I -c 'import json, re, sys
+p = json.load(open(sys.argv[1]))
+tf = open(sys.argv[2]).read()
+block = re.search(r"variable \"vm_secret_names\".*?default = \[(.*?)\]", tf, re.S).group(1)
+allowed = set(re.findall(r"^\s*\"([^\"]+)\",", block, re.M))
+missing = sorted(set(p["secrets"]) - allowed)
+if missing:
+    sys.exit("check-release.sh: Vault'"'"'s policy (infra/variables.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
+print("check-release.sh: production'"'"'s compose file passes the allowlist, and Vault'"'"'s policy names its secrets")
+print("  secrets Vault must hold:", " ".join(p["secrets"]))
+print("  deploy steps:", " ".join(p["steps"]))
+print("  services, in order:", " ".join(p["services"]))' "$WORK/plan.json" "$ROOT/infra/variables.tf"

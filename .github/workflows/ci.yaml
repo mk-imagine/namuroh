@@ -57,7 +57,7 @@ jobs:
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
             echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
-            echo "deployer=$(match '^(deploy/|tools/release/|\.github/workflows/ci\.yaml$)')"
+            echo "deployer=$(match '^(deploy/|tools/release/|infra/variables\.tf$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -149,6 +149,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Production's realm is the local one minus its test-only parts (#92)
+        run: python3 services/keycloak/realm_drift.py
 
       - name: The driver files are the version Keycloak names (ADR 0016)
         run: |
@@ -245,6 +248,9 @@ jobs:
 
       - name: The allowlist and the record's images
         run: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
+
+      - name: Production's compose file passes the allowlist, and Vault's policy names its secrets
+        run: deploy/deployer/check-release.sh
 
       - name: Deploys from signed records, with a throwaway registry (#92)
         run: deploy/deployer/test.sh

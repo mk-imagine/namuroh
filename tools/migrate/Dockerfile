@@ -6,6 +6,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --root-user-action=ignore --require-hashes -r requirements.txt
 COPY rules.py migrate.py session_budget.py ./
+# The migrations travel in the image, from the build context `migrations`
+# (the repository's migrations/), so production runs the ones its release
+# was built from: its compose file mounts no host folders (ADR 0011). The
+# local stack mounts its own tree over them.
+COPY --from=migrations . /migrations
 USER migrate
 ENTRYPOINT ["python", "/app/migrate.py"]
 CMD ["apply", "/migrations"]

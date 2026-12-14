@@ -13,7 +13,7 @@ in order, the one-off steps (profile `deploy`), and the project's networks.
 Exit 1 prints each refusal on stderr. Refused, among others: privileged
 mode, added capabilities, devices, host folders, the host's network or
 process namespaces, an image the record doesn't list, a secret outside
-SECRETS_DIR or named for the deployer itself, and any setting not on the
+SECRETS_DIR or named for the deployer itself (deployer-...), and any setting not on the
 lists below. Standard library only.
 """
 
@@ -39,11 +39,12 @@ SECRET = {"name", "file"}
 SERVICE_VOLUME = {"type", "source", "target", "read_only", "volume", "tmpfs"}
 LOGGING_DRIVERS = {"json-file", "local"}
 DEPLOY = {"resources", "restart_policy"}
-SECRET_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+# Vault's names, as infra/'s vm_secret_names lists them (db-admin, ...).
+SECRET_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
 IMAGE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # The deployer's own secrets, such as the registry token, never reach a
 # container (ADR 0013).
-RESERVED = "deployer_"
+RESERVED = re.compile(r"^deployer[-_]")
 
 
 def check(resolved: dict, release: dict, secrets_dir: str) -> tuple[list[str], dict]:
@@ -75,7 +76,7 @@ def check(resolved: dict, release: dict, secrets_dir: str) -> tuple[list[str], d
         for key in sec:
             if key not in SECRET:
                 bad(f"secret {name}: {key} isn't allowed")
-        if not SECRET_NAME.match(name) or name.startswith(RESERVED):
+        if not SECRET_NAME.match(name) or RESERVED.match(name):
             bad(f"secret {name}: not a name a service may have")
         if sec.get("file") != f"{secrets_dir}/{name}":
             bad(f"secret {name}: must be the deployer's file {secrets_dir}/{name}, not {sec.get('file')}")
