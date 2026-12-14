@@ -1,6 +1,6 @@
 # ADR 0011: CI and releases
 
-**Status:** Accepted (2026-12-11). Proposed the same day.
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91).
 **Spike:** the CI spike (#67). Results in `spikes/ci/README.md`.
 
 ## Context
@@ -31,6 +31,12 @@ The repository is private and owned by a personal account on the Pro plan, with 
 
 **The VM** holds the public key, and a classic token with only `read:packages`. Before deploying a digest, the deployer (#92) verifies its signature with the public key (`cosign verify --key … --insecure-ignore-tlog=true`), and checks that the signature's annotations name `main`. It refuses an image without a valid signature from `main`.
 
+**As built** (revision 2026-12-14, #91; `.github/workflows/release.yaml`, `tools/release/`):
+- **What a push releases:** each image whose paths changed (`tools/release/images.json`), or every image on a manual run. Images go to `ghcr.io/mk-imagine/namuroh-<name>`, tagged `sha-<commit>` and `main` for people; the digest is the release.
+- **The annotations** are `commit=<sha>` and `ref=refs/heads/main`. `tools/release/verify.sh` accepts only `ref=refs/heads/main`, and a given commit when asked; the deployer uses the same script.
+- **The workflow is off until the repository variable `RELEASE_ENABLED` is true.** A workflow naming an environment that doesn't exist makes GitHub create it with no branch rule, so nothing names `release` before it exists, restricted to `main`, holding the key's secrets.
+- **cosign 3.1.6 runs in Docker,** pinned by digest, as whoever owns the caller's files, so the same scripts work on CI's rootful runners and under rootless Docker.
+
 ## Evidence
 
 The CI spike, 2026-12-11, on this repository:
@@ -45,6 +51,8 @@ The CI spike, 2026-12-11, on this repository:
 | The same workflow from another branch | Refused before any step ran: "Branch "spike/ci-other" is not allowed to deploy to spike-release due to environment protection rules." |
 | From outside GitHub, with a `read:packages` token | Pulled and ran the image by digest; cosign verified its signature; it refused an unsigned image ("no signatures found") |
 | The same token, pushing or reading code | Refused both: "The token provided does not match expected scopes", and HTTP 404 |
+
+**The release scripts** (revision 2026-12-14), against a throwaway registry and throwaway keys, with cosign on a Docker network with no internet, so signing couldn't reach the public log: a release signed for `main` and a commit verifies; another commit, another key, an unsigned image and a signature recording another branch are each refused for that reason, as are a tag in place of a digest and a wrong password.
 
 ## Consequences
 
