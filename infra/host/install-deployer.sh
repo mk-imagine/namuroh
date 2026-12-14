@@ -1,0 +1,175 @@
+#!/bin/bash
+# Installs the deployer on production's VM (ADR 0011, #92, #126): its code in
+# /opt/namuroh, the release key's public half, its two settings files, and
+# its timer. Run as root by infra/client/send-deployer.sh, which sends the
+# repository's files in SRC. Run it again after any change to the deployer.
+#
+#   install-deployer.sh SRC
+#
+# Settings, from the environment. None is a secret: the deployer reads those
+# from Vault, and nothing here takes or writes one.
+#   VAULT_ID       the vault's OCID, the stack's output vault_id
+#   OCI_REGION     the vault's region, the stack's region
+#   REGISTRY_USER  the GitHub account whose token is Vault's
+#                  deployer-registry-token
+#   DB_DSN         the database's TLS descriptor, (description=...)
+#   SITE_HOST      the site's name, namuroh.com unless set
+#   AUTH_HOST      Keycloak's name, auth.namuroh.com unless set
+# Each one left unset keeps the value already installed, so a re-run after a
+# change to the deployer needs none of them.
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "install-deployer.sh: run as root (sudo)" >&2; exit 1; }
+[ $# -eq 1 ] || { echo "usage: install-deployer.sh SRC" >&2; exit 2; }
+src=$1
+
+REGISTRY=ghcr.io/mk-imagine
+OPT=/opt/namuroh
+ETC=/etc/namuroh
+DEPLOYER_ENV=$ETC/deployer.env
+SETTINGS_FILE=$ETC/settings.env
+PUBLIC_KEY=$ETC/cosign.pub
+# On the boot volume, not the data volume: it records what this VM deployed.
+# A rebuilt VM starts without it, so its first run deploys the newest release
+# whole, secrets included, as the timer means it to (ADR 0011).
+STATE_DIR=/var/lib/namuroh-deployer
+# In memory (ADR 0013).
+SECRETS_DIR=/run/namuroh/secrets
+# What the deployer runs, by their paths in the repository. It finds the
+# release tools at ../../tools/release from itself (RELEASE_TOOLS), so the
+# layout stays the repository's.
+CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
+UNITS="namuroh-deployer.service namuroh-deployer.timer"
+
+die() { echo "install-deployer.sh: $*" >&2; exit 1; }
+
+echo "== prerequisites"
+for f in $CODE deploy/cosign.pub deploy/deployer/namuroh-deployer.service deploy/deployer/namuroh-deployer.timer; do
+  [ -f "$src/$f" ] || die "$f isn't in $src"
+done
+grep -q '^-----BEGIN PUBLIC KEY-----$' "$src/deploy/cosign.pub" || die "deploy/cosign.pub isn't a public key"
+for c in docker python3 flock base64 tar; do command -v "$c" >/dev/null || die "no $c"; done
+systemctl is-active --quiet docker.service || die "Docker isn't running: run docker.sh first"
+systemctl is-active --quiet namuroh-metadata-block.service ||
+  die "namuroh-metadata-block.service isn't active: run metadata-block.sh first"
+echo "ok"
+
+echo "== settings"
+# The value installed already, from a NAME=value line; nothing on a first
+# install.
+installed() { if [ -f "$2" ]; then sed -n "s/^$1=//p" "$2" | tail -1; fi; }
+VAULT_ID=${VAULT_ID:-$(installed VAULT_ID "$DEPLOYER_ENV")}
+OCI_REGION=${OCI_REGION:-$(installed OCI_REGION "$DEPLOYER_ENV")}
+REGISTRY_USER=${REGISTRY_USER:-$(installed REGISTRY_USER "$DEPLOYER_ENV")}
+DB_DSN=${DB_DSN:-$(installed DB_DSN "$SETTINGS_FILE")}
+SITE_HOST=${SITE_HOST:-$(installed SITE_HOST "$SETTINGS_FILE")}
+SITE_HOST=${SITE_HOST:-namuroh.com}
+AUTH_HOST=${AUTH_HOST:-$(installed AUTH_HOST "$SETTINGS_FILE")}
+AUTH_HOST=${AUTH_HOST:-auth.namuroh.com}
+# Strict shapes: deployer.env is read by sh, and settings.env by Docker, one
+# value a line, taken literally.
+host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+[[ $VAULT_ID =~ ^ocid1\.vault\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set VAULT_ID to the vault's OCID (ocid1.vault.oc1...): '$VAULT_ID'"
+[[ $OCI_REGION =~ ^[a-z]+(-[a-z]+)+-[0-9]+$ ]] || die "set OCI_REGION to a region, such as us-sanjose-1: '$OCI_REGION'"
+[[ $REGISTRY_USER =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] || die "set REGISTRY_USER to a GitHub account: '$REGISTRY_USER'"
+[[ $SITE_HOST =~ $host_re ]] || die "SITE_HOST isn't a host name: '$SITE_HOST'"
+[[ $AUTH_HOST =~ $host_re ]] || die "AUTH_HOST isn't a host name: '$AUTH_HOST'"
+# The descriptor the console shows for TLS (ADR 0001): one line, TCPS.
+dsn=${DB_DSN,,}
+tcps_re='\(protocol *= *tcps\)'
+[[ $dsn == "(description"*")" && $dsn =~ $tcps_re && $DB_DSN != *[[:cntrl:]]* ]] ||
+  die "set DB_DSN to the database's TLS descriptor, (description=...(protocol=tcps)...)"
+
+umask 022
+install -d -m 755 "$ETC"
+install -d -m 700 "$STATE_DIR"
+
+# put PATH MODE: writes stdin to PATH if it differs, by rename, so a reader
+# never sees half a file.
+put() {
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX")
+  cat >"$tmp"
+  chmod "$2" "$tmp"
+  if cmp -s "$tmp" "$1"; then rm -f "$tmp"; echo "unchanged: $1"; return; fi
+  mv -f "$tmp" "$1"
+  echo "wrote $1"
+}
+
+echo "== waiting for any running deploy"
+# Nothing changes under a deploy: the timer stops, and the deployer's own
+# lock is taken, so a deploy already running finishes first. However this
+# ends, a timer that ran before runs again, without the lock held.
+timer_was=inactive
+if systemctl is-active --quiet namuroh-deployer.timer; then timer_was=active; fi
+stage=""
+cleanup() {
+  [ -z "$stage" ] || rm -rf "$stage"
+  exec 9>&-
+  if [ "$timer_was" = active ]; then systemctl start namuroh-deployer.timer || true; fi
+}
+trap cleanup EXIT
+systemctl stop namuroh-deployer.timer 2>/dev/null || true
+exec 9>"$STATE_DIR/lock"
+flock 9
+echo "ok"
+
+echo "== the deployer, in $OPT"
+stage=$(mktemp -d "$OPT.new.XXXXXX")
+for f in $CODE; do
+  case "$f" in *.py|tools/release/cosign.sh|tools/release/crane.sh) mode=644 ;; *) mode=755 ;; esac
+  install -D -o root -g root -m "$mode" "$src/$f" "$stage/$f"
+done
+chmod 755 "$stage"
+if [ -d "$OPT" ] && diff -r -q "$stage" "$OPT" >/dev/null; then
+  echo "unchanged: $OPT"
+else
+  # Whole, by rename: never a mix of old and new files.
+  if [ -d "$OPT" ]; then mv "$OPT" "$OPT.old"; fi
+  mv "$stage" "$OPT"
+  rm -rf "$OPT.old"
+  echo "wrote $OPT"
+fi
+put "$PUBLIC_KEY" 644 <"$src/deploy/cosign.pub"
+echo "the release key: sha256 $(sha256sum "$PUBLIC_KEY" | cut -d' ' -f1)"
+
+echo "== its settings, root-only"
+put "$DEPLOYER_ENV" 600 <<EOF
+# namuroh's deployer (deploy/README.md, Settings). Written by
+# infra/host/install-deployer.sh; run it again to change a value. No secrets:
+# the deployer reads them from Vault.
+REGISTRY=$REGISTRY
+PUBLIC_KEY=$PUBLIC_KEY
+STATE_DIR=$STATE_DIR
+SECRETS_DIR=$SECRETS_DIR
+SETTINGS_FILE=$SETTINGS_FILE
+SECRET_SOURCE=vault
+VAULT_ID=$VAULT_ID
+OCI_REGION=$OCI_REGION
+REGISTRY_USER=$REGISTRY_USER
+EOF
+put "$SETTINGS_FILE" 600 <<EOF
+# Production's settings for its compose file (deploy/README.md), in Docker's
+# --env-file format: NAME=value, taken literally. Written by
+# infra/host/install-deployer.sh. No secrets: they go in Vault.
+SITE_HOST=$SITE_HOST
+AUTH_HOST=$AUTH_HOST
+DB_DSN=$DB_DSN
+EOF
+# The deployer reads it as sh does.
+# shellcheck disable=SC2016 # $1 is the inner shell's
+env -i sh -c 'set -a; . "$1"' sh "$DEPLOYER_ENV" || die "$DEPLOYER_ENV doesn't read as sh"
+
+echo "== its timer"
+for u in $UNITS; do
+  put "/etc/systemd/system/$u" 644 <"$src/deploy/deployer/$u"
+done
+systemctl daemon-reload
+# The service has no [Install] section: the timer starts it. Starting the
+# timer runs the deployer at once (its OnBootSec= has passed), then every
+# five minutes after each run. The lock goes first, or that run would find
+# it taken.
+exec 9>&-
+systemctl enable --quiet namuroh-deployer.timer
+systemctl start namuroh-deployer.timer
+systemctl list-timers --no-pager namuroh-deployer.timer
+echo "== done: follow its runs with journalctl -u namuroh-deployer -f"
