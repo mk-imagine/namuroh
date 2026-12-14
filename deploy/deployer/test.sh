@@ -7,8 +7,10 @@
 #   Keycloak, its realm, then whoami with its secret, as a file, and a
 #   setting; a second run finds nothing to do;
 #   a release changing whoami restarts whoami alone, after the migrations;
-#   a rollback redeploys the release before, and holds there while main is
-#   still the release rolled back from;
+#   a rollback (#93) redeploys the release before without its migrations,
+#   which its older runner would refuse, and holds there while main is still
+#   the release rolled back from; the same release deployed as an ordinary
+#   deploy is refused at the migrations; a newer release ends the hold;
 #   a Keycloak of another version than its schema's is held back (#94); a
 #   rebuild at the same version is deployed, with its owner run;
 #   a record signed with another key, a compose file asking for privileged
@@ -150,46 +152,53 @@ mark
 check "a second run: up to date" ok
 check "a second run: nothing ran" added_is ""
 
-R2="$(release A "$C2" release whoami=v2-1)"
+R2="$(release A "$C2" release migrate=v2-1 whoami=v2-1)"
 mark
-check "whoami changed: deploys R2" ok
-check "whoami changed: migrations and realm, then whoami alone" \
-  added_is "migrate v1" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
-check "whoami changed: R2 is current" is "$(current)" "$R2"
+check "a migration and whoami changed: deploys R2" ok
+check "a migration and whoami changed: migrations and realm, then whoami alone" \
+  added_is "migrate v2" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+check "a migration and whoami changed: R2 is current" is "$(current)" "$R2"
 
 mark
-check "rollback: redeploys R1" ok rollback
-check "rollback: whoami back to v1" added_is "migrate v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
+check "rollback (#93): redeploys R1" ok rollback
+check "rollback: skips the migrations, which R1's runner would refuse; whoami back to v1" \
+  added_is "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
+check "rollback: says the migrations stay" said "not run by a rollback, and not undone"
 check "rollback: R1 is current" is "$(current)" "$R1"
 mark
 check "after a rollback: the timer holds while main is still R2" ok
 check "after a rollback: said so" said "holding after a rollback"
 check "after a rollback: nothing ran" added_is ""
+mark
+check "R1 deployed as an ordinary deploy, not a rollback: its migrations refuse the newer schema" refused deploy "$R1"
+check "  ... and it stops there" said "the migrations failed; services left as they were"
+check "  ... with nothing else run" added_is ""
 
 R3="$(release A "$C3" release keycloak=v2-1 keycloak-config=v2-1)"
 mark
 check "Keycloak v2 over a v1 schema: the rest deploys" ok
-check "Keycloak v2 over a v1 schema: held, naming #94" said "waits for a backup of its schema, at v1 (#94)"
+check "Keycloak v2 over a v1 schema: held, naming #94" said "doesn't match its schema, at v1: keeping Keycloak"
 check "Keycloak v2 over a v1 schema: no owner run; the realm stays v1; whoami moves to R3's v2" \
-  added_is "migrate v1" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+  added_is "migrate v2" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+check "a new release ends the hold after a rollback" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
 check "Keycloak v2 over a v1 schema: R3 is current, as deployed" is "$(current)" "$R3"
 
 R4="$(release A "$C4" release keycloak=v1-2 keycloak-config=v1-2)"
 mark
 check "Keycloak rebuilt at v1: deployed" ok
 check "Keycloak rebuilt at v1: owner run, Keycloak, then its realm" \
-  added_is "migrate v1" "keycloak-owner v1" "keycloak v1" "keycloak-config v1"
+  added_is "migrate v2" "keycloak-owner v1" "keycloak v1" "keycloak-config v1"
 check "Keycloak rebuilt at v1: R4 is current" is "$(current)" "$R4"
 
 # Another key's record can't build on ours, nor ours on it: all four images.
-release B "$C5" release keycloak=v1-2 keycloak-config=v1-2 migrate=v1-1 whoami=v3-1 >/dev/null
+release B "$C5" release keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
 mark
 check "a record signed with another key: refused" refused
 check "a record signed with another key: said why" said "the record doesn't verify"
 check "a record signed with another key: nothing ran" added_is ""
 check "a record signed with another key: R4 still current" is "$(current)" "$R4"
 
-release A "$C5" privileged keycloak=v1-2 keycloak-config=v1-2 migrate=v1-1 whoami=v3-1 >/dev/null
+release A "$C5" privileged keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
 check "privileged mode: refused by the allowlist" refused
 check "privileged mode: said why" said "privileged isn't allowed"
 check "privileged mode: nothing ran" added_is ""
@@ -204,7 +213,7 @@ check "a container reaching the metadata endpoint: said why" said "the firewall 
 check "a container reaching the metadata endpoint: nothing ran" added_is ""
 settings 192.0.2.1 80
 check "the endpoint out of reach again: R6 deploys" ok
-check "the endpoint out of reach again: whoami v3" added_is "migrate v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+check "the endpoint out of reach again: whoami v3" added_is "migrate v2" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

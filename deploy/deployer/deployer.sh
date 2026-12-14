@@ -6,9 +6,11 @@
 #   deployer.sh              deploy namuroh-release:main, if it isn't running
 #   deployer.sh deploy REF   deploy that record: a tag or @sha256:..., verified
 #                            like any other
-#   deployer.sh rollback     redeploy the record before the current one (#93);
-#                            migrations aren't undone (ADR 0003). The timer
-#                            then holds there until main names a newer record
+#   deployer.sh rollback     redeploy the record before the current one (#93),
+#                            without its migrations: they're forward-only (ADR
+#                            0003), and the older runner would refuse a schema
+#                            ahead of its files. The timer then holds there
+#                            until main names a newer record
 #
 # Each deploy:
 #   1. verifies the record's signature (main), then every image it lists;
@@ -173,7 +175,7 @@ deploy() {
       if [ "$have" = none ] || [ "$have" = "$want" ]; then
         keycloak_changed=yes
       elif [ -n "$old" ]; then
-        say "Keycloak $want waits for a backup of its schema, at $have (#94): keeping Keycloak and keycloak-config as they run"
+        say "Keycloak $want doesn't match its schema, at $have: keeping Keycloak and keycloak-config as they run (an upgrade waits for a backup of its schema, #94; Keycloak can't go back to an older version)"
         grep -v '^keycloak \|^keycloak-config ' "$RECORD/images" > "$RECORD/deploying"
         grep '^keycloak \|^keycloak-config ' "$previous_images" > "$WORK/kept"
         cat "$WORK/kept" >> "$RECORD/deploying"
@@ -189,7 +191,9 @@ deploy() {
   fi
 
   # 6. In order: migrations, Keycloak, its realm, then every other service.
-  if has_step migrate; then
+  if has_step migrate && [ "${ROLLING_BACK:-no}" = yes ]; then
+    say "migrations: not run by a rollback, and not undone; the schema stays ahead (ADR 0003)"
+  elif has_step migrate; then
     say "migrations"
     compose --profile deploy run --rm -T --no-deps migrate || die "the migrations failed; services left as they were"
   fi
@@ -238,11 +242,12 @@ case "${1:-update}" in
     [ $# -eq 2 ] || die "usage: deployer.sh deploy REF"
     case "$2" in "$REGISTRY/namuroh-release:"*|"$REGISTRY/namuroh-release@sha256:"*) ;; *) die "not a release record: $2" ;; esac
     digest="$(crane digest "$2")" || die "can't read $2"
-    deploy "$REGISTRY/namuroh-release@$digest" ;;
+    deploy "$REGISTRY/namuroh-release@$digest"
+    rm -f "$STATE_DIR/rolled-back-from" ;;
   rollback)
     previous="$(cat "$STATE_DIR/previous" 2>/dev/null)" || die "no earlier release to go back to"
     from="$(running_record)"
-    deploy "$previous"
+    ROLLING_BACK=yes deploy "$previous"
     echo "$from" > "$STATE_DIR/rolled-back-from" ;;
   *)
     die "usage: deployer.sh [update | deploy REF | rollback]" ;;

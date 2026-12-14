@@ -29,10 +29,10 @@ A failure stops the run where it is, and the next run tries again. Migrations ar
 ```sh
 deployer.sh                 # deploy namuroh-release:main, if it isn't running
 deployer.sh deploy REF      # deploy that record (a tag or @sha256:...), verified like any other
-deployer.sh rollback        # redeploy the record before the current one (#93)
+deployer.sh rollback        # redeploy the record before the current one, without its migrations (#93)
 ```
 
-**After a rollback,** the timer holds there while `main` is still the release rolled back from, and deploys the next newer one.
+**After a rollback,** the timer holds there while `main` is still the release rolled back from, and deploys the next newer one. See [Rolling back](#rolling-back).
 
 **Its state** is in `STATE_DIR`: `current`, `previous`, and each one's rendered files under `records/`.
 
@@ -66,13 +66,47 @@ deploy/deployer/test.sh                                          # 34 checks
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
 - **A first deploy:** it runs in order, the secret arrives as a file, and the next run finds nothing to do.
 - **A changed service:** only that service restarts.
-- **Rollback,** and the timer holding after it.
+- **Rollback:** it skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/variables.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
 CI's `deployer` job runs all three on PRs that touch `deploy/`, `tools/release/` or `infra/variables.tf`.
+
+## Rolling back
+
+A rollback redeploys the release that ran before the current one (#93). It's for a release that broke something a fix can't reach soon. It's not for bad data: a rollback changes only which images run.
+
+**To roll back,** sign in to the VM over WireGuard (`infra/README.md`, "Admin access"), then:
+
+```sh
+sudo /opt/namuroh/deploy/deployer/deployer.sh rollback
+```
+
+It verifies the earlier record and its images like any deploy, then deploys them in order, apart from the migrations. It prints `running <record> (commit <sha>)` when it's done. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below).
+
+**What a rollback doesn't undo:**
+- **The migrations.** They're forward-only (ADR 0003), so a rollback doesn't run them. The older runner would refuse anyway: the schema holds migrations its files don't have. The older release runs on the newer schema, so a rollback works only when it can.
+  - An additive migration, such as a new table or a new column with a default, is fine.
+  - A dropped or renamed column isn't: roll forward with a fix instead.
+- **Keycloak's schema.** Keycloak can't run an older version against a newer schema, so if the release rolled back from upgraded Keycloak, the deployer keeps the newer Keycloak and keycloak-config, and says so.
+- **Secrets.** They're read from Vault's current versions at every deploy. A rotation is undone in Vault (ADR 0013), not by a rollback.
+
+The realm does go back: keycloak-config applies the older release's realm file.
+
+**Afterward,** the timer holds on the rolled-back release while `main` is still the release rolled back from, so the next run doesn't undo the rollback. Merging a fix publishes a newer record, which the timer deploys as usual, ending the hold.
+
+**Going forward again by hand,** to the release rolled back from, or to any earlier one, by its record:
+
+```sh
+sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-release:main
+sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-release:sha-<commit>
+```
+
+Each Release run's summary names its record, and each record is tagged `sha-<commit>`. An ordinary deploy runs the migrations, so it can't go back past a migration; that's what `rollback` is for.
+
+**Running `rollback` twice** goes back to where it started: the record before is then the one rolled back from.
 
 ## Production's compose file
 
