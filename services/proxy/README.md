@@ -1,0 +1,30 @@
+# proxy
+
+The front door (ADR 0017): Caddy, the only thing on the VM the web reaches, on ports 80 and 443. Built with its rate-limit plugin ([caddy-ratelimit](https://github.com/mholt/caddy-ratelimit), pinned by commit); the config is `Caddyfile`, not Docker labels, so this container never holds the Docker socket.
+
+## What it does
+
+| Name | Goes to |
+|---|---|
+| `SITE_HOST` (`namuroh.com`; locally `namuroh.test`) | The gateway |
+| `www.` + `SITE_HOST` | A permanent redirect to `SITE_HOST` |
+| `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak |
+
+- **HTTPS only** (#35). Plain HTTP answers only Let's Encrypt's check and redirects everything else to HTTPS; every answer carries HSTS (`max-age` a year) and no `Server` header.
+- **Certificates** (`TLS_MODE`): `acme` gets and renews them from Let's Encrypt alone, matching the CAA record (ADR 0014), with no fallback CA; `local` uses Caddy's own CA, for the local stack. They live in `/data`, on the VM's data volume in production.
+- **Rate limits** (#36), per client address, which only Caddy sees: `/login` and `/callback` on the gateway, and Keycloak's password form, 20 a minute (`RATE_SIGN_IN`); everything on the gateway, 600 a minute (`RATE_SITE`). Keycloak's token endpoint isn't limited: every refresh and token exchange comes from the gateway, one address for every user.
+
+## In the local stack
+
+The whole stack runs over HTTPS, as production does. Inside the stack's network, `namuroh.test`, `www.namuroh.test` and `auth.namuroh.test` are aliases for Caddy, so the gateway reaches Keycloak by its public name, and Keycloak's issuer is `https://auth.namuroh.test/realms/namuroh`.
+
+Caddy's local CA isn't trusted by anything by default. `proxy-ca`, a one-shot step, copies its root certificate, and only that, into a volume the gateway reads (`EXTRA_CA_FILE`). Caddy's own data volume, which holds the CA's private key, is never shared. The browser test accepts the local certificates (Playwright's `ignore_https_errors`).
+
+## Tests
+
+`tools/browser/test.sh` runs the stack behind Caddy and checks:
+- the redirects from HTTP and `www`, and HSTS on the gateway and on Keycloak;
+- the session cookie's `__Host-` prefix and `Secure`;
+- the rate limit: 25 sign-in requests from one client, some refused with 429, no more than 20 let through.
+
+Docker gives a freed address to the next container, so a new client can inherit counts from one that just went; that's why the test asks for "no more than 20" rather than exactly 20. Two clients at once, at different addresses, made 15 requests each with none refused: the limit is per address, not global.

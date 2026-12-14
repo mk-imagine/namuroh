@@ -37,11 +37,13 @@ compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami
+compose up -d --wait proxy
+compose --profile deploy run --rm -T proxy-ca >/dev/null
 compose up -d --wait redis gateway
 
 browser() {
   docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
-    -e GATEWAY=http://gateway:8000 -e KEYCLOAK=http://keycloak:8080 -e STATE_DIR=/state \
+    -e GATEWAY=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test -e STATE_DIR=/state \
     -e TOKEN_LIFESPAN="$KC_GATEWAY_TOKEN_LIFESPAN" -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     "$RUN_ID" "$@"
 }
@@ -54,6 +56,20 @@ browser -m before_restart || status=$?
 compose restart redis gateway >/dev/null
 compose up -d --wait redis gateway
 browser -m after_restart || status=$?
+
+# Rate limits (#36), from a client of their own, so the browser's sign-ins
+# aren't counted: past 20 a minute, /login gets 429.
+codes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c \
+  'for i in $(seq 25); do curl -sk -o /dev/null -w "%{http_code}\n" https://namuroh.test/login; done')
+# A new container may reuse an address the browser's had, whose sign-ins
+# already count, so: some refused, and no more than 20 let through.
+limited=$(printf '%s\n' "$codes" | grep -c '^429$' || true)
+passed=$(( 25 - limited ))
+echo "rate limit: $passed of 25 sign-in requests let through, $limited refused with 429"
+if [ "$limited" -lt 1 ] || [ "$passed" -gt 20 ]; then
+  echo "FAIL: /login isn't limited to 20 a minute per address (#36)" >&2
+  status=1
+fi
 
 compose logs --no-color gateway > "$LOG"
 refreshes=$(grep -c '"refreshed a session"' "$LOG" || true)

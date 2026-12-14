@@ -1,5 +1,6 @@
-# The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, Redis
-# and the gateway. Every run starts from empty,
+# The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, Redis,
+# the gateway, and Caddy in front, over HTTPS as in production (#35), under
+# the names namuroh.test and auth.namuroh.test. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
 # up`, which writes the passwords and secrets to .env (gitignored) first.
 
@@ -70,8 +71,9 @@ services:
       KC_DB_POOL_MAX_SIZE: "5"
 
   # Keycloak (ADR 0004), as its runtime user: it validates the schema but
-  # can't change it, and holds its 5 sessions at all times (ADR 0010). Its
-  # issuer is http://keycloak:8080/realms/namuroh, inside this network.
+  # can't change it, and holds its 5 sessions at all times (ADR 0010). Browsers
+  # reach it through Caddy, so its issuer is https://auth.namuroh.test/realms/
+  # namuroh; services inside the network may still call it directly.
   keycloak:
     build: services/keycloak
     command: ["start", "--optimized",
@@ -87,7 +89,8 @@ services:
       KC_DB_POOL_MIN_SIZE: "5"
       KC_DB_POOL_MAX_SIZE: "5"
       KC_HTTP_ENABLED: "true"
-      KC_HOSTNAME: http://keycloak:8080
+      KC_HOSTNAME: https://${AUTH_HOST:-auth.namuroh.test}
+      KC_PROXY_HEADERS: xforwarded
     healthcheck:
       # Ready is HTTP 200 from /health/ready on the management port; a DOWN
       # body still holds sub-checks that are UP, so the status line decides.
@@ -117,7 +120,8 @@ services:
       IMPORT_VARSUBSTITUTION_UNDEFINEDISERROR: "true"
       # The realm file's placeholders, $(env:NAME).
       KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
-      KC_GATEWAY_REDIRECT_URI: http://gateway:8000/callback
+      KC_GATEWAY_REDIRECT_URI: https://${SITE_HOST:-namuroh.test}/callback
+      # Server to server, inside the network.
       KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout
       # The gateway's access tokens: 5 minutes (ADR 0005); the browser test
       # shortens them to see refreshes.
@@ -134,7 +138,8 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      TOKEN_ISSUER: http://keycloak:8080/realms/namuroh
+      TOKEN_ISSUER: https://${AUTH_HOST:-auth.namuroh.test}/realms/namuroh
+      # The keys, fetched inside the network.
       TOKEN_KEYS_URL: http://keycloak:8080/realms/namuroh/protocol/openid-connect/certs
       TOKEN_AUDIENCE: whoami
       TOKEN_GROUP: whoami
@@ -156,16 +161,52 @@ services:
       timeout: 3s
       retries: 30
 
+  # The front door (ADR 0017, #35, #36): Caddy, HTTPS only, with HSTS and
+  # rate limits. Locally its certificates come from its own CA; inside this
+  # network the public names point at it, so the gateway and the browser
+  # test reach Keycloak and the gateway as a browser would.
+  proxy:
+    build: services/proxy
+    volumes: ["proxy-data:/data"]
+    environment:
+      SITE_HOST: ${SITE_HOST:-namuroh.test}
+      AUTH_HOST: ${AUTH_HOST:-auth.namuroh.test}
+      TLS_MODE: ${TLS_MODE:-local}
+    networks:
+      default:
+        aliases:
+          - ${SITE_HOST:-namuroh.test}
+          - www.${SITE_HOST:-namuroh.test}
+          - ${AUTH_HOST:-auth.namuroh.test}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Local only: copies Caddy's root certificate, and nothing else, to a volume
+  # the gateway reads. Caddy's data volume also holds the CA's private key,
+  # so it is never shared. Production needs none: Let's Encrypt is trusted.
+  proxy-ca:
+    build: services/proxy
+    profiles: [deploy]
+    depends_on:
+      proxy: { condition: service_healthy }
+    volumes: ["proxy-data:/data:ro", "proxy-ca:/ca"]
+    entrypoint: ["sh", "-c", "for i in $$(seq 30); do [ -f /data/caddy/pki/authorities/local/root.crt ] && break; sleep 1; done; cp /data/caddy/pki/authorities/local/root.crt /ca/root.crt && chmod 644 /ca/root.crt"]
+
   # The gateway (ADR 0006): sign-in, sessions in Redis, one exchanged token
-  # per service. Browsers reach it at http://gateway:8000 inside this network,
-  # as the browser test does.
+  # per service. Browsers reach it at https://namuroh.test, through Caddy.
   gateway:
     build: services/gateway
     depends_on:
       redis: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+    volumes: ["proxy-ca:/ca:ro"]
     environment:
-      ISSUER: http://keycloak:8080/realms/namuroh
-      PUBLIC_URL: http://gateway:8000
+      ISSUER: https://${AUTH_HOST:-auth.namuroh.test}/realms/namuroh
+      PUBLIC_URL: https://${SITE_HOST:-namuroh.test}
+      EXTRA_CA_FILE: /ca/root.crt
       CLIENT_ID: gateway
       CLIENT_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
       REDIS_URL: redis://gateway:${REDIS_GATEWAY_PASSWORD:?run tools/stack.sh up, which writes .env}@redis:6379
@@ -178,3 +219,5 @@ services:
 
 volumes:
   redis-data:
+  proxy-data:
+  proxy-ca:

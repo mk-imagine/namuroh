@@ -37,12 +37,17 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let cfg = config::Config::from_env()?;
-    let http = reqwest::ClientBuilder::new()
+    let extra_ca = extra_ca()?;
+    let with_ca = |b: reqwest::ClientBuilder| match &extra_ca {
+        Some(ca) => b.add_root_certificate(ca.clone()),
+        None => b,
+    };
+    let http = with_ca(reqwest::ClientBuilder::new())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let upstream = reqwest::ClientBuilder::new()
+    let upstream = with_ca(reqwest::ClientBuilder::new())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .build()
@@ -66,6 +71,20 @@ async fn run() -> Result<(), String> {
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| e.to_string())
+}
+
+/// EXTRA_CA_FILE: one more CA to trust, in PEM, beside the usual roots. The
+/// local stack sets it to Caddy's own CA, since Let's Encrypt can't issue
+/// certificates for its names; production leaves it unset.
+fn extra_ca() -> Result<Option<reqwest::Certificate>, String> {
+    let Ok(path) = std::env::var("EXTRA_CA_FILE") else {
+        return Ok(None);
+    };
+    let pem = std::fs::read(&path).map_err(|e| format!("EXTRA_CA_FILE {path}: {e}"))?;
+    let ca =
+        reqwest::Certificate::from_pem(&pem).map_err(|e| format!("EXTRA_CA_FILE {path}: {e}"))?;
+    tracing::info!(path = %path, "trusting an extra CA");
+    Ok(Some(ca))
 }
 
 /// SIGTERM (a container stop) or SIGINT: finish what's in flight, then stop.

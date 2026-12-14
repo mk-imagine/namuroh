@@ -28,6 +28,9 @@ import oracledb
 ENV = os.environ
 KC = "http://keycloak:8080"
 REALM = f"{KC}/realms/namuroh"
+# The issuer is Keycloak's public name, through Caddy, whatever URL a token
+# was asked for on (KC_HOSTNAME).
+ISSUER = ENV.get("ISSUER", "https://auth.namuroh.test/realms/namuroh")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 failures = []
 
@@ -93,7 +96,7 @@ if sys.argv[1:] == ["rights"]:
 token = sign_in("alice")
 c = claims(token)
 alice = user_id("alice")
-check(c.get("iss") == REALM, f"iss is the realm's URL: {c.get('iss')}")
+check(c.get("iss") == ISSUER, f"iss is the realm's public URL: {c.get('iss')}")
 aud = c.get("aud") if isinstance(c.get("aud"), list) else [c.get("aud")]
 check("whoami" in aud, f"aud includes whoami: {c.get('aud')}")
 check(c.get("exp", 0) - c.get("iat", 0) == 300, f"the token lasts 5 minutes: {c.get('exp', 0) - c.get('iat', 0)} s")
