@@ -1,0 +1,73 @@
+# Keycloak's Oracle driver follows Keycloak (ADR 0016, #72). When Dependabot's
+# PR changes Keycloak's image, this pushes one commit to that PR moving the
+# driver files to the version the new Keycloak names, with their checksums.
+#
+# Dependabot's PRs get a read-only token, so this runs on pull_request_target:
+# main's copy of this workflow and of driver.py, with write access. It is safe
+# only while it keeps ADR 0016's three guards:
+#   1. Dependabot's PRs only, from this repository;
+#   2. the Keycloak tag is untrusted text until driver.py has checked it
+#      against a strict version pattern;
+#   3. it never checks out or runs the PR's code, and PR fields reach the
+#      shell only through environment variables, never through ${{ }}.
+# The PR's Dockerfile is read through the API as data, and the new one written
+# back through the API. A commit pushed with this token doesn't start CI, so
+# the PR's checks then need one click to run again.
+name: Keycloak driver
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths: [services/keycloak/Dockerfile]
+
+permissions: {}
+
+concurrency:
+  group: keycloak-driver-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  driver:
+    name: driver
+    # Guard 1.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # main's code only (guard 3): pull_request_target checks out the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Move the PR's driver files to the version Keycloak names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FILE: services/keycloak/Dockerfile
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/Dockerfile"
+          # The PR's Dockerfile, as data, at the PR's head commit.
+          gh api "repos/$REPO/contents/$FILE?ref=$HEAD_SHA" --jq .content | base64 -d > "$work"
+          blob="$(gh api "repos/$REPO/contents/$FILE?ref=$HEAD_SHA" --jq .sha)"
+          # Guard 2 is in driver.py: the tag must be a plain version.
+          status=0
+          python3 tools/keycloak-driver/driver.py update "$work" || status=$?
+          case "$status" in
+            3) echo "The driver already matches; nothing to push."; exit 0 ;;
+            0) ;;
+            *) exit "$status" ;;
+          esac
+          gh api --method PUT "repos/$REPO/contents/$FILE" \
+            -f message="deps: Oracle's driver files at the version Keycloak names (ADR 0016)" \
+            -f content="$(base64 -w0 "$work")" \
+            -f sha="$blob" \
+            -f branch="$HEAD_REF" >/dev/null
+          echo "Pushed the driver update to the PR; its checks need one click to run again."

@@ -74,12 +74,11 @@ services:
   # issuer is http://keycloak:8080/realms/namuroh, inside this network.
   keycloak:
     build: services/keycloak
-    command: ["start", "--optimized", "--import-realm",
+    command: ["start", "--optimized",
               "--spi-connections-jpa--quarkus--migration-strategy=validate"]
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 1400m
-    volumes: ["./services/keycloak/realm/local:/opt/keycloak/data/import:ro"]
     environment:
       <<: *keycloak-db
       KC_DB_USERNAME: svc_keycloak_app
@@ -89,15 +88,6 @@ services:
       KC_DB_POOL_MAX_SIZE: "5"
       KC_HTTP_ENABLED: "true"
       KC_HOSTNAME: http://keycloak:8080
-      # The realm file's placeholders.
-      KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
-      KC_GATEWAY_REDIRECT_URI: http://gateway:8000/callback
-      KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout
-      # The gateway's access tokens: 5 minutes (ADR 0005); the browser test
-      # shortens them to see refreshes.
-      KC_GATEWAY_TOKEN_LIFESPAN: ${KC_GATEWAY_TOKEN_LIFESPAN:-300}
-      KC_LOCAL_CHECK_SECRET: ${KC_LOCAL_CHECK_SECRET:?run tools/stack.sh up, which writes .env}
-      KC_LOCAL_TEST_PASSWORD: ${KC_LOCAL_TEST_PASSWORD:?run tools/stack.sh up, which writes .env}
     healthcheck:
       # Ready is HTTP 200 from /health/ready on the management port; a DOWN
       # body still holds sub-checks that are UP, so the status line decides.
@@ -107,6 +97,33 @@ services:
       timeout: 5s
       retries: 60
       start_period: 20s
+
+  # The realm (#20, ADR 0004): keycloak-config-cli, a deploy step run once
+  # Keycloak is ready, creates the realm from its file or changes it to match.
+  # It deletes only what it created itself, and never users.
+  keycloak-config:
+    build: services/keycloak-config
+    profiles: [deploy]
+    depends_on:
+      keycloak: { condition: service_healthy }
+    volumes: ["${REALM_DIR:-./services/keycloak/realm/local}:/config:ro"]
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_USER: bootstrap-admin
+      KEYCLOAK_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KEYCLOAK_AVAILABILITYCHECK_ENABLED: "true"
+      IMPORT_FILES_LOCATIONS: /config/*.json
+      IMPORT_VARSUBSTITUTION_ENABLED: "true"
+      IMPORT_VARSUBSTITUTION_UNDEFINEDISERROR: "true"
+      # The realm file's placeholders, $(env:NAME).
+      KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
+      KC_GATEWAY_REDIRECT_URI: http://gateway:8000/callback
+      KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout
+      # The gateway's access tokens: 5 minutes (ADR 0005); the browser test
+      # shortens them to see refreshes.
+      KC_GATEWAY_TOKEN_LIFESPAN: ${KC_GATEWAY_TOKEN_LIFESPAN:-300}
+      KC_LOCAL_CHECK_SECRET: ${KC_LOCAL_CHECK_SECRET:?run tools/stack.sh up, which writes .env}
+      KC_LOCAL_TEST_PASSWORD: ${KC_LOCAL_TEST_PASSWORD:?run tools/stack.sh up, which writes .env}
 
   # whoami (#88), trusting Keycloak's tokens for its audience and group.
   whoami:

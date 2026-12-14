@@ -1,6 +1,6 @@
 # ADR 0004: Sign-in provider, its configuration and its exit path
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built in the local stack (#86): both of Keycloak's users on one profile, how the owner run works, the schema named in capitals (#21), and the recycle-bin warnings documented as harmless (#25).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built in the local stack (#86): both of Keycloak's users on one profile, how the owner run works, the schema named in capitals (#21), and the recycle-bin warnings documented as harmless (#25). **Revised 2026-12-14** (proposed 2026-12-13): the realm applied by keycloak-config-cli (#20), and the upgrade test built (#72).
 **Spike:** S2. Results in `spikes/s2/README.md`.
 
 ## Context
@@ -29,7 +29,7 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 - **Its pool is 5/5/5, pinned** (initial, minimum, maximum; `KC_DB_POOL_*`): it always holds 5 of the database's 30 sessions, so nothing else can take them (ADR 0010). S2 measured it at 1/1/5, where it held 3–5.
 
 **Upgrades** (decided 2026-12-11). Each new release of Keycloak, and of Oracle's driver files, comes as its own PR, as for the Rust driver (ADR 0002): Keycloak's from Dependabot, the driver files' from the repo's own workflow (ADR 0016, issue #72). Two things differ from a service's upgrade:
-1. **CI tests the upgrade itself,** not just the new version. It starts the old version to create its tables, runs the new version's owner run on top of them, then checks sign-in and the tokens' claims.
+1. **CI tests the upgrade itself,** not just the new version. It starts the old version to create its tables, runs the new version's owner run on top of them, then checks sign-in and the tokens' claims. *Built (revision 2026-12-13, #72):* `services/keycloak/upgrade-test.sh`, in CI's `keycloak` job whenever a PR changes Keycloak's image, with the base branch's Keycloak as the old one. It reads each phase's version from Keycloak's startup line, so it can't pass by running the new release twice.
 2. **Rollback isn't a plain revert.** The owner run changes Keycloak's tables, and Keycloak doesn't support running an older version against a newer schema. So the deploy backs up Keycloak's schema just before the owner run, and rolling back means restoring that backup (ADR 0009), then reverting the PR. Changes since the backup, such as new users, are lost. That restore is in place, which S5 tested on Oracle Free only (issue #54).
 
 **Memory is bounded by configuration, not by the container limit.**
@@ -37,13 +37,21 @@ Its fallback, Rauthy with its data on the VM, was not needed: every step passed,
 - The container limit is 1400 MiB: the heap cap plus about 700 MiB of overhead, plus margin.
 - The image's default heap, 70% of the limit, is not used: heap maximum plus overhead exceeds the limit at 1400 or 2000 MiB.
 
-**Configuration as code.** One realm file per environment, imported at startup. In it:
+**Configuration as code.** One realm file per environment. In it:
 - groups that mean "may use service X";
 - clients, with their mappers on each client: `groups` (group membership, short names) and `namuroh_uid`. A `clientScopes` list is left out, since one in an import file may replace Keycloak's built-in scopes;
-- secrets as `${ENV}` placeholders, filled from the environment;
+- secrets as `$(env:NAME)` placeholders, filled from the environment, or `$(file:UTF-8:/path)` from a file (revision 2026-12-13);
 - for any user it creates, `"realmRoles": ["default-roles-namuroh"]`. Imported users get no default roles otherwise.
 
 Test-only clients, such as S2's direct-grant `s2-check`, never go in a real environment's file.
+
+**keycloak-config-cli applies the realm file, the first time and every time after** (decided 2026-12-13, #20). Keycloak's own import only creates a realm, and skips one that exists, so a change to the file would never reach an environment after its first start. keycloak-config-cli (6.6.0, tested against Keycloak 26.8.1), pinned by digest in `services/keycloak-config/`, runs as a deploy step once Keycloak is ready, and Keycloak starts without `--import-realm`.
+- **It changes the realm in place.** Clients keep their internal IDs, so sessions and refresh tokens survive a change.
+- **It deletes only what it created itself,** by its own record in realm attributes, and never users. Something added by hand in the console is left alone.
+- **Realm settings are authoritative only where the file names them;** a setting left out keeps its value. So the file names each setting it means to own.
+- **Its release follows Keycloak's:** its tag names the Keycloak release it was tested against.
+- **It signs in to the admin API** as the bootstrap admin for now (see "Replacing the bootstrap admin", below).
+- **Alternatives tried on paper, not taken:** Keycloak's partial import can't delete, and changes an existing client only by deleting and recreating it, which drops its sessions; a script of our own would be ours to keep working through every Keycloak upgrade.
 
 **`namuroh_uid` is Keycloak's user ID**, as the plan decides. The User Property mapper (`oidc-usermodel-property-mapper`, `user.attribute: id`) puts it into access and ID tokens. No attribute is stored, so S2's hand-set attribute and its user-profile entry go. S3 made this change (ADR 0005).
 
@@ -93,6 +101,9 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 | The runtime user changing a table | Refused (`ORA-01031`) |
 | Missing-index warnings | None, with the schema in capitals; every index, with it in lower case |
 | `DBA_RECYCLEBIN` warnings | 75, during the owner run only |
+| The realm, created by keycloak-config-cli (#20) | About 13 s; every check above passes against it |
+| A changed realm file applied over the running realm, then the original again | A new group and display name take effect, then are removed and restored; the gateway's client keeps its internal ID; a refresh token survives both |
+| An upgrade, 26.7.5 (driver 23.26.0) to 26.8.2 (driver 23.26.2) | The old owner run and realm about 100–145 s, the new owner run's upgrade about 30 s; every check passes on the new release |
 | The owner run's sessions, by its pool's maximum | 5 allowed: peak 4, 111 s. 2: peak 2, 111 s. 1: failed after 33–39 s (no second connection) |
 
 ## Consequences
@@ -113,7 +124,7 @@ Memory, with no OOM kills and no failed sign-ins in any run:
 
 ## Open, for Phase 1
 
-- **Changing a realm after its first start.** Import only creates, and skips a realm that exists. Options: scripted admin API calls, a tool such as keycloak-config-cli, or a partial import with overwrite. None tested.
+- **Changing a realm after its first start.** *Decided (revision 2026-12-13, #20):* keycloak-config-cli (above).
 - **The runtime user's false index warnings.** Keycloak reports 125 indexes as missing at every start, but all exist. *Resolved (revision 2026-12-13, #21):* the cause was the schema name's case, not the session's schema (above). Setting `CURRENT_SCHEMA` on each connection didn't help.
 - **`migration-strategy=manual`** writes the upgrade SQL to a file, which our runner could apply, keeping all DDL in one tool. Not tried. The runner's statement splitting may not handle it (ADR 0003).
 - **Not measured:** many users (the users cache has its own cap), more clients or realms, and stored events. S3 tried identity brokering, through a stand-in provider (ADR 0005).

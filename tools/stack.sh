@@ -2,8 +2,8 @@
 # The local stack in compose.yaml (#84), the same on the Mac, on namurim and in CI.
 #
 #   tools/stack.sh up         start it from empty: the database, the migrations,
-#                             Keycloak's owner run, then Keycloak, whoami,
-#                             Redis and the gateway
+#                             Keycloak's owner run, Keycloak and its realm,
+#                             then whoami, Redis and the gateway
 #   tools/stack.sh down       stop it and delete everything it held
 #   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
 #                             *_SECRET compose.yaml uses and FILE lacks
@@ -36,6 +36,7 @@ case "${1:-}" in
     compose run --rm migrate
     compose --profile deploy run --rm keycloak-owner
     compose up -d --wait keycloak
+    compose --profile deploy run --rm keycloak-config
     compose up -d whoami
     compose up -d --wait redis gateway
     echo "Oracle Free: 127.0.0.1:$(compose port db 1521 | cut -d: -f2), service FREEPDB1"
