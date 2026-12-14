@@ -1,6 +1,6 @@
 # ADR 0011: CI and releases
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91). **Revised again 2026-12-14** (proposed and accepted the same day): how the deployer learns of a release, and where its deploy files come from (#92).
 **Spike:** the CI spike (#67). Results in `spikes/ci/README.md`.
 
 ## Context
@@ -37,6 +37,23 @@ The repository is private and owned by a personal account on the Pro plan, with 
 - **The workflow is off until the repository variable `RELEASE_ENABLED` is true.** A workflow naming an environment that doesn't exist makes GitHub create it with no branch rule, so nothing names `release` before it exists, restricted to `main`, holding the key's secrets.
 - **cosign 3.1.6 runs in Docker,** pinned by digest, as whoever owns the caller's files, so the same scripts work on CI's rootful runners and under rootless Docker.
 
+**The deployer** (revision 2026-12-14, #92):
+- **A script of our own, run by a systemd timer** every few minutes (decided 2026-12-14; the plan's open question 2). Nothing runs between deploys. No existing tool found verifies a cosign signature against our key and its `main` annotation before deploying, so one would need wrapping anyway.
+- **It learns of a release from a signed release record** (decided 2026-12-14). Each release run ends with one more job, after every image's job has succeeded. It publishes a small image, `namuroh-release`, holding `release.json`: the commit, and a digest for every image. That's this run's new digests, and the previous record's for every image the run didn't change. The record is tagged and signed like the images.
+  - The deployer resolves `namuroh-release:main` to a digest. If it's new, it verifies the record's signature, then each listed image's, and only then deploys.
+  - **Why a record:** each image is pushed by its own job, minutes apart. Polling each image's `main` tag could see whoami's new version before the migration runner's, and break the deploy order. A record makes a release whole: deployed entirely, in order, or not at all.
+  - **Rollback** (#93) is redeploying the previous record.
+  - If any image's job fails, no record is published, and production stays on the last one.
+- **Production's compose file rides in the record; the deployer's code stays on the VM** (decided 2026-12-14). The VM's token reads images, but not the repository.
+  - **The compose file** is built from `deploy/` into the record and signed with it, so a config change deploys like any release.
+  - **The deployer itself,** the part that reads Vault and runs commands, is installed on the VM by its setup script (#126), with the public key and the timer. A change to it means running the setup script again.
+  - **Before using a record's compose file, the deployer checks it against an allowlist** of ordinary container settings, and refuses the release otherwise. Refused: privileged mode, host folders, the host's network or process namespaces, added capabilities, devices and the Docker socket. Each image must be named by the record's digest. The one host folder a container gets is its own secret files (ADR 0013), mounted read-only by the deployer itself, never by the record. So the signing key chooses images and their ordinary settings, as before, and nothing more.
+  - **Widening the allowlist,** for a service that needs more of the VM, is a change to the deployer, made deliberately.
+- **Keycloak upgrades wait for the schema backup** (decided 2026-12-14). ADR 0004 needs a backup of Keycloak's schema before each owner run, and the dump (ADR 0009, #94) isn't built yet.
+  - Until it is, the deployer installs Keycloak into an empty schema.
+  - It refuses a release that changes Keycloak's image once Keycloak's schema holds tables, with a message naming #94. It keeps Keycloak, and `keycloak-config`, which follows Keycloak's version, at their running digests, and deploys the rest.
+  - The check asks the database, not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install.
+
 ## Evidence
 
 The CI spike, 2026-12-11, on this repository:
@@ -57,11 +74,14 @@ The CI spike, 2026-12-11, on this repository:
 ## Consequences
 
 - **Runner time comes from one monthly allowance for the whole account:** Pro includes $18 of compute a month for private repositories, about 3,600 minutes on arm64 at $0.005 a minute (GitHub's billing docs, read 2026-12-11). With no payment method, CI stops when it's used up, until the next month. namuroh's use is small (14 minutes in December, read on 2026-12-11), but other repositories share the allowance: `dev-infra` used 1,073 minutes in the same days.
-- **The registry costs nothing today.** GitHub says container storage and bandwidth are currently free, and promises at least a month's notice before that changes.
+- **The registry costs nothing today.** GitHub says container storage and bandwidth are currently free, and promises at least a month's notice before that changes (read again 2026-12-14: "Container image storage and bandwidth for the Container registry is currently free").
 - **Two secrets stand between an attacker and production's images.** Pushing a malicious release takes both the signing key and a token that can write packages; either alone is not enough.
 - **The signing key is long-lived.** It needs a rotation procedure, and a plan for its loss: a new pair, with the new public key on the VM.
 - **The VM's token reads more than namuroh.** A classic `read:packages` token reads every container package of the account. Today the only private one is namuroh's. It can't push, or read code. If other private images appear, the alternative is Oracle's registry in the `namuroh` tenancy: the VM pulls through its instance principal with no stored token, and CI holds a push-only credential for that tenancy.
 - **Any workflow on `main` can use the `release` environment,** so changes to workflows go through PRs, under `main`'s ruleset.
+- **What the signing key can do stays where it was** (revision 2026-12-14): choose which images run, with ordinary container settings. Production's data was already within its reach, since the migration runner's image is given the database's admin password at each deploy. It can't reach the VM itself, because the deployer refuses a compose file that would hand a container the VM.
+- **A change to the deployer's code needs the setup script run again,** over WireGuard. That's rare and deliberate: when #94 adds Keycloak's backup step, or the allowlist widens.
+- **Keycloak can't be upgraded in production until #94's dump exists.** Security fixes to Keycloak wait too.
 - **Public-log checks are off by design.** Verification skips the transparency log (`--insecure-ignore-tlog=true`), and cosign warns about it each time. The public key is the trust.
 
 ## Alternatives considered
@@ -71,11 +91,16 @@ The CI spike, 2026-12-11, on this repository:
 - **Digests from a reviewed source, unsigned.** The VM would deploy only digests listed on `main`. No key to manage, but recording each release on `main` adds a manual merge per release, or extra machinery.
 - **Making the repository public,** where attestations work for free. Everything in it would become public.
 - **Moving the repository into an organization.** Untested whether an organization's private repositories get attestations without Enterprise Cloud.
+- **The deploy steps in the record too** (revision 2026-12-14). Nothing to update by hand, but the steps would run outside the containers with the deployer's reach, which is every secret (ADR 0013), so the signing key could run anything on the VM. An unchecked compose file is no safer: it can hand a container the whole VM.
+- **The compose file fixed on the VM too** (revision 2026-12-14). The key would choose only images, but every config change would need a manual copy, and the deployer would have to hold any release whose config didn't match the VM's copy.
+- **Polling each image's `main` tag** for the deployer (revision 2026-12-14). No record job, but it could deploy half a release out of order, and rollback would need its own record of what was deployed.
+- **Public images** (reconsidered 2026-12-14). The VM would hold no registry token, but the images' code and exact versions would be readable by anyone, and a secret ever baked into one would leak the moment it's pushed. Signatures, not privacy, keep production's images genuine either way. Private images stay: the token's wider reach matters little while namuroh's are the account's only private packages.
+- **Oracle's registry** (reconsidered 2026-12-14). The service is free, but stored images are billed at Object Storage's rate, and it isn't on Always Free's list. Its documentation describes only an IAM user's auth token for pulls and pushes, so the VM would likely still hold a token, and CI would need a long-lived one too.
 - **Cross-building on amd64 runners.** Works for Go, at a slightly higher per-minute rate. The fallback if arm64 runners become unavailable; Rust would then need a cross toolchain.
 
 ## Open for Phase 1
 
-- **Which digest the deployer deploys,** and how it learns of a new release (#92): the newest signed image with a given tag, or a release record.
+- **Which digest the deployer deploys,** and how it learns of a new release (#92). *Decided (revision 2026-12-14):* a signed release record; see The deployer.
 - **Runbooks:** rotating the signing key, and the VM's token; and what to do if either leaks.
 - **The token's expiry,** and a reminder before it lapses.
 - **Build caching,** and the Rust gateway's build time on arm64 runners.
