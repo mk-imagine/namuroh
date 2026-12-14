@@ -41,7 +41,7 @@ The "Assumptions to confirm" in Phase 0's plan are confirmed by the ADRs: the ga
 | The migration runner | Rebuilt from ADR 0003's design, run as a deploy step | ADR 0003 |
 | Backups | The nightly job in the database, its bucket and lifecycle rule, the outside freshness check, and a scripted restore drill | ADR 0009 |
 | CI and releases | Tests on every PR, on hosted arm64 runners; images built after a merge, released by digest, signed with cosign | ADR 0011 |
-| Deploys | A small service on the VM verifies and pulls each release, runs the deploy steps, and restarts services one at a time | Phase 0 open question 4; ADRs 0003, 0004, 0010 |
+| Deploys | A script on the VM, run by a timer, verifies and pulls each release, runs the deploy steps, and restarts services one at a time | Phase 0 open question 4; ADRs 0003, 0004, 0010 |
 | Alerts | One channel for every alert: a missing backup, a database near full, Keycloak's memory, Oracle's warnings | ADRs 0015, 0009, 0010, 0004 |
 
 ---
@@ -111,7 +111,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 ### Stage 4 — Releases and deploys
 
 - **Releases** (#91): after a merge to `main`, CI builds each changed image, pushes it by digest, and signs it with cosign, recording `main` in the signature (ADR 0011).
-- **The deployer** (#92): a small service on the VM, holding only the public signing key and a read-only registry token. It verifies each release's signature, and that it was signed from `main`, then runs the deploy steps in order: Keycloak's schema backup and owner run when Keycloak changed (ADR 0004), migrations (ADR 0003), then each service, stopped before its new version starts (ADR 0010).
+- **The deployer** (#92): a script on the VM, run by a timer, holding only the public signing key and a read-only registry token. It verifies each release's signature, and that it was signed from `main`, then runs the deploy steps in order: Keycloak's schema backup and owner run when Keycloak changed (ADR 0004), migrations (ADR 0003), then each service, stopped before its new version starts (ADR 0010).
 - **Rollback** (#93): redeploying the previous digests, written down and tried once. A migration isn't undone this way (ADR 0003).
 - **Keycloak's upgrade test in CI** (part of #72): old version first, then the new one's owner run on top.
 
@@ -158,4 +158,4 @@ Left for Phase 2 or later, each with its issue open in the `Later` milestone. #1
 ## Open questions
 
 1. **Secrets:** whether OCI Vault's free allowance covers production's secrets (Stage 0's spike).
-2. **The deployer:** an existing tool or a small one of our own. Few existing tools verify a signature before pulling, which is the point of it.
+2. **The deployer:** an existing tool or a small one of our own. Few existing tools verify a signature before pulling, which is the point of it. *Decided (2026-12-14, ADR 0011):* a script of our own, run by a systemd timer, deploying from a signed release record.

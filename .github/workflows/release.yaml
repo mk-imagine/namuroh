@@ -2,7 +2,9 @@
 # arm64, push it to GitHub's container registry, sign its digest with cosign
 # (recording the commit and refs/heads/main), and verify the signature with
 # the committed public key. A release is a digest; the tags sha-<commit> and
-# main are labels for people.
+# main are labels for people. The run ends by publishing a signed release
+# record, every image's digest for this commit, which the deployer polls and
+# deploys whole (#92).
 #
 # Off until the repository variable RELEASE_ENABLED is true, which is set only
 # after the release environment exists, restricted to main, with the signing
@@ -33,27 +35,43 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      packages: read
     outputs:
       images: ${{ steps.pick.outputs.images }}
+      record: ${{ steps.pick.outputs.record }}
+      previous: ${{ steps.last.outputs.previous }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # A manual run has no "before", so it releases every image.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Changes count from the last record's commit, not the push's "before":
+      # a run GitHub cancelled while it waited, or one that failed, published
+      # no record, so the next run releases its changes too.
+      - name: The last release record
+        id: last
+        run: tools/release/last-record.sh "$REGISTRY" deploy/cosign.pub >> "$GITHUB_OUTPUT"
+
+      # A manual run releases every image.
       - name: Which images changed
         id: pick
         env:
-          BEFORE: ${{ github.event.before }}
-        run: python3 tools/release/changed.py "${BEFORE:-none}" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          LAST: ${{ github.event_name == 'push' && steps.last.outputs.commit || 'none' }}
+        run: python3 tools/release/changed.py "$LAST" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   # Before anything is built or pushed: the key decrypts with its password and
   # matches deploy/cosign.pub, or the run stops here, in seconds.
   key:
     name: signing key
     needs: changes
-    if: needs.changes.outputs.images != '[]'
+    if: needs.changes.outputs.record == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     environment: release
@@ -125,3 +143,37 @@ jobs:
         run: |
           tools/release/verify.sh deploy/cosign.pub "$IMAGE" "$GITHUB_SHA"
           echo "- \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Every image's digest for this commit, signed, and tagged main only once
+  # it verifies; the deployer polls that tag (ADR 0011, #92). Not published
+  # if any image's job failed, so production stays on the last record.
+  record:
+    name: release record
+    needs: [changes, key, release]
+    if: ${{ !cancelled() && needs.changes.outputs.record == 'true' && needs.key.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the signed record
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          PREVIOUS: ${{ needs.changes.outputs.previous }}
+          RELEASED: ${{ needs.changes.outputs.images }}
+        run: |
+          tools/release/record.sh "$REGISTRY" deploy/cosign.pub "$PREVIOUS" "$GITHUB_SHA" "$GITHUB_REF" | tee "$RUNNER_TEMP/record.txt"
+          { echo '```'; cat "$RUNNER_TEMP/record.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
