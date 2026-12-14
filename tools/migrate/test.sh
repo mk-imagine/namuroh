@@ -14,6 +14,7 @@ cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
   docker rmi -f "$RUN_ID" >/dev/null 2>&1 || true
   rm -f "$ENV_FILE" "$TEST_ENV"
+  rm -rf "${ENV_FILE:?}.d"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

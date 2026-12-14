@@ -24,6 +24,7 @@ compose() {
 cleanup() {
   compose --profile tools down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
   rm -f "$ENV_FILE" "$SENT" "$LOG"
+  rm -rf "${ENV_FILE:?}.d"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

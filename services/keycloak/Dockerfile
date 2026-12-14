@@ -24,7 +24,11 @@ RUN /opt/keycloak/bin/kc.sh build
 
 # The owner run (ADR 0004), a deploy step: start as the schema's owner with
 # migration-strategy=update, wait until ready, stop.
-COPY --chown=keycloak:keycloak --chmod=755 owner-run.sh /opt/keycloak/bin/owner-run.sh
+COPY --chown=keycloak:keycloak --chmod=755 owner-run.sh file-env.sh /opt/keycloak/bin/
+# Secrets arrive as files (ADR 0013): file-env.sh reads each <NAME>_FILE
+# under /run/secrets/ into <NAME>, then starts Keycloak. The owner run starts
+# through it too (compose.yaml).
+ENTRYPOINT ["/opt/keycloak/bin/file-env.sh", "/opt/keycloak/bin/kc.sh"]
 
 # Memory bounded by configuration, not by the container limit (ADR 0004).
 ENV JAVA_OPTS_KC_HEAP="-Xms256m -Xmx512m" \

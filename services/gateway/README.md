@@ -39,8 +39,8 @@ Redis's own setup (persistence, password, memory) is in `services/redis/`.
 |---|---|
 | `ISSUER` | The realm's URL |
 | `PUBLIC_URL` | Where browsers reach the gateway; its origin is what `Origin` must equal |
-| `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm |
-| `REDIS_URL` | `redis://gateway:<password>@redis:6379` |
+| `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm. `CLIENT_SECRET_FILE` instead names a file holding the secret, as production hands it over (ADR 0013) |
+| `REDIS_URL`, `REDIS_PASSWORD` | `redis://gateway@redis:6379`, and the `gateway` user's password, which goes into the URL; or `REDIS_PASSWORD_FILE`, a file holding it (ADR 0013). A password inside `REDIS_URL` still works, but not with `REDIS_PASSWORD` too |
 | `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080` |
 | `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
 | `EXTRA_CA_FILE` | One more CA to trust, in PEM. The local stack sets it to Caddy's own CA (`services/proxy/`); production leaves it unset |

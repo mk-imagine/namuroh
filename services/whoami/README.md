@@ -22,7 +22,7 @@ From the environment, besides the token check's four (below):
 | Variable | Holds |
 |---|---|
 | `DB_DSN` | A full connect descriptor, `(description=...)`: plain TCP locally, TLS when it says `protocol=tcps` (ADR 0002) |
-| `DB_USER`, `DB_PASSWORD` | The runtime user, `svc_whoami_app` (ADR 0002) |
+| `DB_USER`, `DB_PASSWORD` | The runtime user, `svc_whoami_app` (ADR 0002). `DB_PASSWORD_FILE` instead names a file holding the password, as production hands it over (ADR 0013) |
 | `DB_SCHEMA` | The schema whose tables it uses, `svc_whoami` |
 | `DB_POOL_MAX` | The pool's maximum, 2 by default. It must equal the runtime user's profile cap (`svc_app_2`) |
 

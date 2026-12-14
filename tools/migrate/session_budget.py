@@ -26,6 +26,8 @@ import sys
 
 import oracledb
 
+import rules
+
 TOTAL = 30
 KEYCLOAK, ADMIN_SEATS, ORACLE_SEATS = 5, 1, 2
 SERVICES = TOTAL - KEYCLOAK - ADMIN_SEATS - ORACLE_SEATS  # 22
@@ -73,7 +75,7 @@ def problems(conn: oracledb.Connection) -> tuple[list[str], int]:
 
 
 def main() -> int:
-    env = os.environ
+    env = rules.with_secret_files(os.environ)  # ADMIN_PASSWORD_FILE (ADR 0013)
     with oracledb.connect(user=env["ADMIN_USER"], password=env["ADMIN_PASSWORD"], dsn=env["DB_DSN"]) as conn:
         found, total = problems(conn)
     for p in found:

@@ -14,6 +14,8 @@ import (
 
 	go_ora "github.com/sijms/go-ora/v2"
 	"github.com/sijms/go-ora/v2/network"
+
+	"github.com/mk-imagine/namuroh/services/whoami/internal/platform"
 )
 
 // Pool settings from ADR 0010.
@@ -61,10 +63,15 @@ var schemaPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var tcpsPattern = regexp.MustCompile(`(?i)\(\s*protocol\s*=\s*tcps\s*\)`)
 
 func dbConfigFromEnv() (dbConfig, error) {
+	// DB_PASSWORD_FILE in production (ADR 0013).
+	password, err := platform.Secret("DB_PASSWORD")
+	if err != nil {
+		return dbConfig{}, err
+	}
 	cfg := dbConfig{
 		DSN:         os.Getenv("DB_DSN"),
 		User:        os.Getenv("DB_USER"),
-		Password:    os.Getenv("DB_PASSWORD"),
+		Password:    password,
 		Schema:      os.Getenv("DB_SCHEMA"),
 		PoolMax:     defaultPoolMax,
 		IdleTimeout: idleTimeout,

@@ -16,6 +16,7 @@ compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -
 cleanup() {
   compose --profile deploy down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
   rm -f "$ENV_FILE" "$LOG" "$LOG.config"
+  rm -rf "${ENV_FILE:?}.d"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

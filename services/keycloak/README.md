@@ -6,6 +6,7 @@ The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus 
 
 - `Dockerfile`: the image. The driver version is the one Keycloak names in its own `pom.xml` (`oracle-jdbc.version`), and the jars are pinned by SHA-256.
 - `owner-run.sh`: the owner run, a deploy step (below).
+- `file-env.sh`: the image's start script. Secrets arrive as files (ADR 0013), and Keycloak reads only environment variables, so it reads each `<NAME>_FILE` that points into `/run/secrets/` into `<NAME>`, then starts Keycloak, or the owner run. Only `/run/secrets/` counts: Keycloak's own options ending in `_FILE`, such as `KC_HTTPS_CERTIFICATE_FILE`, pass through untouched. keycloak-config-cli's image uses it too.
 - `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. One realm file per environment; production's comes with its deploy (#92).
 - `test.sh`, `check.py`: the checks below.
 
