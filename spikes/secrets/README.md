@@ -1,6 +1,6 @@
 # Spike: how production's secrets reach the VM (#78)
 
-**Status:** Run 2026-12-11 (2026-12-12 UTC). Questions 2–4 and 6 pass. Waiting on the cost check (1) a day later, then the scheduled deletions (7).
+**Status:** Run 2026-12-11 (2026-12-12 UTC). Questions 1–4 and 6 pass. The vault, the key and the secrets are scheduled for deletion (7); confirm on or after 2026-12-21 that they're gone.
 **Issue:** #78. Its answer shapes the deployer (#92) and Terraform (#89).
 
 ## The question
@@ -59,13 +59,13 @@ Run 2026-12-12 UTC, in `qweezy`: a default vault `spike-secrets` and a software-
 
 | Question | Result |
 |---|---|
-| 1. It costs nothing | **Pending:** check qweezy's Cost Analysis on 2026-12-13 or later. The tenancy's $1 budget alert would also fire on any spend |
+| 1. It costs nothing | **Passes.** qweezy's costs for 2026-12-11 to 2026-12-13 by service, read 2026-12-14 UTC through the Usage API (the data Cost Analysis shows): every service $0.00, and Vault, Key Management and Secrets have no line at all |
 | 2. Read through the instance principal, from a container | **Passes.** `spike-a`'s value came back on the first try after the policy was created, in about 1.9 s for the whole container run. No config file or key on namurim. Before the policy existed, the same read was refused: `NotAuthorizedOrNotFound` (404) |
 | 3. Access limited to named secrets | **Passes.** With `Allow dynamic-group 'Default'/'spike-secrets-namurim' to read secret-bundles in compartment namuroh-dev where target.secret.name = 'spike-a'`, `spike-b` in the same vault was refused: `NotAuthorizedOrNotFound` (404) |
 | 4. Containers and the instance principal | **Every container gets it by default:** the CLI container read the secret with nothing but the metadata endpoint. **A firewall rule takes it away:** `iptables -I OUTPUT 1 -d 169.254.169.254/32 -m owner --uid-owner <agent> -j REJECT` made the container's read fail (connection to the metadata endpoint timed out), while the `ubuntu` user on the same VM still reached the endpoint (200). Removed afterward; namurim's `OUTPUT` rules matched their saved copy |
 | 5. Getting a secret in | **The console works,** typed into the form. The console can also **generate** a secret's value, so nobody sees it, and offers **automatic rotation** for some target systems. Not tried: the CLI, or Terraform, whose state would hold any content it sets |
 | 6. Rotation | **Passes.** A new version became current at once, and the next read returned it. The old version becomes "previous": it can be promoted back to current (a rollback), but can't be deleted until a later version pushes it out. A version can also be created as **pending**, stored without becoming current |
-| 7. Deletion | A secret's deletion date defaults to 30 days out (the docs: at least a day). A vault can be scheduled no sooner than 7 days out, and canceled until then; its form also defaults to about 30 days. The dynamic group and the policy deleted at once, and namurim's next read was refused |
+| 7. Deletion | A secret's deletion date defaults to 30 days out (the docs: at least a day). A vault can be scheduled no sooner than 7 days out, and canceled until then; its form also defaults to about 30 days. The dynamic group and the policy deleted at once, and namurim's next read was refused. Scheduled 2026-12-14 UTC: the secrets 1 day out and the key and vault 7 days out were accepted |
 
 ### Findings
 
@@ -77,4 +77,5 @@ Run 2026-12-12 UTC, in `qweezy`: a default vault `spike-secrets` and a software-
 ### Cleanup
 
 - Done 2026-12-12: the policy `spike-secrets-namurim` and the dynamic group `spike-secrets-namurim` deleted, and namurim refused afterward; the CLI image and the temporary files removed from namurim.
-- Left for the cost check: the vault, the key and the two secrets. Then schedule their deletion, at the shortest periods allowed, and confirm later that it happened.
+- Scheduled 2026-12-14 03:59 UTC, at the shortest periods allowed, after the cost check: the secrets `spike-a` and `spike-b` are deleted on 2026-12-15 03:59 UTC, and the key `spike-secrets-key` and the vault `spike-secrets` on 2026-12-21 03:59 UTC.
+- Still to do: on or after 2026-12-21, confirm in the console that all four are gone.
