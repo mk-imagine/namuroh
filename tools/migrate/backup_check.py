@@ -9,7 +9,7 @@ apply-check.sh after the real migrations, in the runner's image:
 - 6 hours past its time, it gives up instead, saying why.
 
 What Oracle Free can't do (encryption, compression, the upload, the
-monthly copy) is checked on Autonomous Database (namuroh-dev). Each run
+monthly copy) is backup_check_adb.py's, on namuroh-dev. Each run
 here goes through a one-off scheduler job owned by db_backup, as the
 nightly one does, so its roles are on as they'd be at night.
 """
