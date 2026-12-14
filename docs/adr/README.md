@@ -14,7 +14,7 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-14 |
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted, revised 2026-12-13 |
 | [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-13 |
-| [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted |
+| [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted, revised 2026-12-14 |
 | [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted, revised 2026-12-13 |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted, revised 2026-12-14 |
 | [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-14 |
