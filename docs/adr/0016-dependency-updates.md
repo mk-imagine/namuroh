@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named.
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -47,7 +47,7 @@ Read 2026-12-12 in the bots' docs and source. Several behaviors are documented o
 
 Also found:
 - Dependabot's jobs use no Actions minutes, and work on private repositories without a paid plan. Its PRs' runs are treated like forks': read-only token, and only Dependabot's own secrets.
-- Dependabot holds new releases back by a default cooldown of 3 days. Release dates come only from Docker Hub, so quay.io images aren't held back.
+- Dependabot holds new releases back by a default cooldown of 3 days. Release dates come only from Docker Hub, so images from other registries aren't held back (revision 2026-12-14): quay.io (Keycloak), gcr.io (distroless) and mcr.microsoft.com (Playwright, the browser test's). Dependabot's first Monday run, 2026-12-14, logged "No verified registry publication date source" for each, and opened a Keycloak digest update (#132) the day the digest appeared. Where release dates were known, the cooldown applied: a Go module two days old was held back, and so was a new Caddy tag on Docker Hub.
 - Renovate's hosted app asks for write access to code, issues, pull requests, checks and workflows.
 - With the workflow's own token, GitHub creates a PR's runs in an approval-required state; an App's or a personal token lets them run automatically.
 
