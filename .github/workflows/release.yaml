@@ -1,0 +1,105 @@
+# Releases (ADR 0011, #91): after a push to main, build each changed image for
+# arm64, push it to GitHub's container registry, sign its digest with cosign
+# (recording the commit and refs/heads/main), and verify the signature with
+# the committed public key. A release is a digest; the tags sha-<commit> and
+# main are labels for people.
+#
+# Off until the repository variable RELEASE_ENABLED is true, which is set only
+# after the release environment exists, restricted to main, with the signing
+# key's secrets, and the public key is committed (tools/release/README.md).
+# Naming an environment that doesn't exist makes GitHub create it with no
+# branch rule, so nothing here runs before that.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/mk-imagine
+
+jobs:
+  changes:
+    name: changes
+    if: vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.pick.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A manual run has no "before", so it releases every image.
+      - name: Which images changed
+        id: pick
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 tools/release/changed.py "${BEFORE:-none}" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: release ${{ matrix.image.name }}
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    # Only main may use this environment, which holds the signing key.
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image.context }}
+          build-contexts: ${{ matrix.image.build_contexts }}
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.REGISTRY }}/namuroh-${{ matrix.image.name }}:sha-${{ github.sha }}
+            ${{ env.REGISTRY }}/namuroh-${{ matrix.image.name }}:main
+
+      - name: Sign the digest, with no public log
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          IMAGE: ${{ env.REGISTRY }}/namuroh-${{ matrix.image.name }}@${{ steps.push.outputs.digest }}
+        run: tools/release/sign.sh "$IMAGE" "$GITHUB_SHA" "$GITHUB_REF"
+
+      - name: Verify it as the VM will
+        env:
+          IMAGE: ${{ env.REGISTRY }}/namuroh-${{ matrix.image.name }}@${{ steps.push.outputs.digest }}
+        run: |
+          tools/release/verify.sh deploy/cosign.pub "$IMAGE" "$GITHUB_SHA"
+          echo "- \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

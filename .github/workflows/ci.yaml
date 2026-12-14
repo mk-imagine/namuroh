@@ -30,6 +30,7 @@ jobs:
       gateway: ${{ steps.filter.outputs.gateway }}
       browser: ${{ steps.filter.outputs.browser }}
       infra: ${{ steps.filter.outputs.infra }}
+      release: ${{ steps.filter.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +55,7 @@ jobs:
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
+            echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -205,10 +207,27 @@ jobs:
       - name: terraform fmt and validate, with the version Resource Manager runs (#89)
         run: infra/package.sh --check
 
+  release:
+    name: release-tools
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which images a push releases
+        run: python3 -m unittest discover -s tools/release -p 'test_*.py'
+
+      - name: Signing and verifying, with a throwaway registry and keys (#91)
+        run: tools/release/test.sh
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra]
+    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra, release]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:

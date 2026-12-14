@@ -1,0 +1,10 @@
+[
+  {"name": "whoami", "context": "services/whoami", "build_contexts": "contract=contracts/whoami",
+   "paths": ["services/whoami/", "contracts/whoami/"]},
+  {"name": "gateway", "context": "services/gateway", "paths": ["services/gateway/"]},
+  {"name": "keycloak", "context": "services/keycloak", "paths": ["services/keycloak/"]},
+  {"name": "keycloak-config", "context": "services/keycloak-config", "paths": ["services/keycloak-config/"]},
+  {"name": "redis", "context": "services/redis", "paths": ["services/redis/"]},
+  {"name": "proxy", "context": "services/proxy", "paths": ["services/proxy/"]},
+  {"name": "migrate", "context": "tools/migrate", "paths": ["tools/migrate/"]}
+]

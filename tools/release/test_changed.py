@@ -1,0 +1,44 @@
+"""changed.py's choice of images, offline."""
+
+import json
+import unittest
+from pathlib import Path
+
+import changed
+
+IMAGES = json.loads(Path(changed.__file__).with_name("images.json").read_text())
+
+
+def names(files):
+    return [i["name"] for i in changed.pick(IMAGES, files)]
+
+
+class Pick(unittest.TestCase):
+    def test_one_service(self):
+        self.assertEqual(names(["services/gateway/src/web.rs"]), ["gateway"])
+
+    def test_a_contract_rebuilds_its_service(self):
+        self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami"])
+
+    def test_docs_and_ci_release_nothing(self):
+        self.assertEqual(names(["docs/adr/0011-ci-and-releases.md", ".github/workflows/ci.yaml", "infra/network.tf"]), [])
+
+    def test_no_prefix_confusion(self):
+        self.assertEqual(names(["services/keycloak-config/Dockerfile"]), ["keycloak-config"])
+
+    def test_everything_without_a_usable_before(self):
+        self.assertEqual(len(changed.pick(IMAGES, None)), len(IMAGES))
+        self.assertIsNone(changed.changed_files("0" * 40, "a" * 40))
+        self.assertIsNone(changed.changed_files("not-a-sha", "a" * 40))
+
+    def test_everything_when_the_list_changes(self):
+        self.assertEqual(len(names(["tools/release/images.json"])), len(IMAGES))
+
+    def test_every_image_has_a_dockerfile(self):
+        root = Path(changed.__file__).resolve().parents[2]
+        for i in IMAGES:
+            self.assertTrue((root / i["context"] / "Dockerfile").is_file(), i["name"])
+
+
+if __name__ == "__main__":
+    unittest.main()
