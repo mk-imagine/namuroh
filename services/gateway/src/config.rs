@@ -21,7 +21,8 @@ pub struct Config {
     pub public_origin: String,
     pub client_id: String,
     pub client_secret: String,
-    /// `redis://user:password@host:port`.
+    /// `redis://user:password@host:port`, the password from
+    /// `REDIS_PASSWORD(_FILE)` when that's given.
     pub redis_url: String,
     pub services: HashMap<String, Service>,
     /// The least time between two fetches of the issuer's keys for a key ID
@@ -45,8 +46,9 @@ impl Config {
             public_origin: origin(&public_url)?,
             public_url,
             client_id: var("CLIENT_ID")?,
-            client_secret: var("CLIENT_SECRET")?,
-            redis_url: var("REDIS_URL")?,
+            client_secret: secret("CLIENT_SECRET")?
+                .ok_or("CLIENT_SECRET or CLIENT_SECRET_FILE is not set")?,
+            redis_url: redis_url(&var("REDIS_URL")?, secret("REDIS_PASSWORD")?)?,
             services: parse_services(&var("SERVICES")?)?,
             min_key_refresh,
         })
@@ -56,6 +58,47 @@ impl Config {
     pub fn secure(&self) -> bool {
         self.public_url.starts_with("https://")
     }
+}
+
+/// A secret the way every service takes one (ADR 0013): from the file
+/// `NAME_FILE` names, as production hands secrets over, or else from `NAME`.
+/// One trailing newline is dropped. Both set, or an empty file, is an error;
+/// neither set is `None`.
+pub fn secret(name: &str) -> Result<Option<String>, String> {
+    secret_from(name, |k| std::env::var(k).ok())
+}
+
+fn secret_from(name: &str, get: impl Fn(&str) -> Option<String>) -> Result<Option<String>, String> {
+    let file_var = format!("{name}_FILE");
+    match (get(name), get(&file_var)) {
+        (Some(_), Some(_)) => Err(format!("both {name} and {file_var} are set")),
+        (value, None) => Ok(value),
+        (None, Some(path)) => {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{file_var} {path}: {e}"))?;
+            let text = text.strip_suffix('\n').unwrap_or(&text);
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            if text.is_empty() {
+                return Err(format!("{file_var} {path} is empty"));
+            }
+            Ok(Some(text.to_string()))
+        }
+    }
+}
+
+/// `REDIS_URL`, with `password` put in when given, so the password needn't
+/// sit in the URL. Errors never repeat the URL, which may hold a password.
+pub fn redis_url(url: &str, password: Option<String>) -> Result<String, String> {
+    let Some(password) = password else {
+        return Ok(url.to_string());
+    };
+    let mut u = url::Url::parse(url).map_err(|e| format!("REDIS_URL: {e}"))?;
+    if u.password().is_some() {
+        return Err("REDIS_URL holds a password, and REDIS_PASSWORD is set too".to_string());
+    }
+    u.set_password(Some(&password))
+        .map_err(|_| "REDIS_URL can't take a password".to_string())?;
+    Ok(u.to_string())
 }
 
 /// `scheme://host[:port]` of a URL, as browsers send it in `Origin`.
@@ -112,6 +155,53 @@ pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_file(name: &str, body: &str) -> String {
+        let p = std::env::temp_dir().join(format!("gateway-{}-{name}", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn secrets_from_a_file_or_the_variable() {
+        let with_newline = temp_file("a", "from-file\n");
+        let empty = temp_file("b", "\n");
+        let env = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())
+        };
+        let got = |pairs| secret_from("S", env(pairs));
+        assert_eq!(got(vec![("S", "inline".into())]), Ok(Some("inline".into())));
+        assert_eq!(
+            got(vec![("S_FILE", with_newline.clone())]),
+            Ok(Some("from-file".into()))
+        );
+        assert_eq!(got(vec![]), Ok(None));
+        assert!(
+            got(vec![("S", "x".into()), ("S_FILE", with_newline)])
+                .unwrap_err()
+                .contains("both")
+        );
+        assert!(
+            got(vec![("S_FILE", empty)])
+                .unwrap_err()
+                .contains("is empty")
+        );
+        assert!(got(vec![("S_FILE", "/nonexistent/s".into())]).is_err());
+    }
+
+    #[test]
+    fn redis_password_goes_into_the_url() {
+        assert_eq!(
+            redis_url("redis://gateway@redis:6379", Some("pw1".into())).unwrap(),
+            "redis://gateway:pw1@redis:6379"
+        );
+        assert_eq!(
+            redis_url("redis://gateway:pw@redis:6379", None).unwrap(),
+            "redis://gateway:pw@redis:6379"
+        );
+        let err = redis_url("redis://gateway:pw@redis:6379", Some("pw1".into())).unwrap_err();
+        assert!(err.contains("set too") && !err.contains("pw"), "{err}");
+    }
 
     #[test]
     fn services_parse() {

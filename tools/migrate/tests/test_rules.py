@@ -128,3 +128,25 @@ def test_top_level_ddl_drops_a_before_never_closed():
     # IF NOT EXISTS with nothing to do (or a failed DDL) fires BEFORE only.
     rows = [ev(1, "before", "OLD"), ev(2, "before", "A"), ev(3, "after", "A"), ev(4, "before", "B"), ev(5, "after", "B")]
     assert rules.top_level_ddl(rows) == ["create table A", "create table B"]
+
+
+def test_secrets_from_files(tmp_path: Path):
+    (tmp_path / "admin").write_text("admin-pw\n")
+    (tmp_path / "owner").write_text("owner-pw")
+    env = {"DB_DSN": "(description=...)", "ADMIN_PASSWORD_FILE": str(tmp_path / "admin"),
+           "MIG_SVC_X_PASSWORD_FILE": str(tmp_path / "owner"), "MIG_DATA_TS": "USERS",
+           "OTHER_FILE": "/not/read"}
+    assert rules.with_secret_files(env) == {"DB_DSN": "(description=...)", "ADMIN_PASSWORD": "admin-pw",
+                                            "MIG_SVC_X_PASSWORD": "owner-pw", "MIG_DATA_TS": "USERS",
+                                            "OTHER_FILE": "/not/read"}
+
+
+def test_secret_file_refusals(tmp_path: Path):
+    (tmp_path / "empty").write_text("\n")
+    with pytest.raises(rules.RuleError) as e:
+        rules.with_secret_files({"ADMIN_PASSWORD": "x", "ADMIN_PASSWORD_FILE": str(tmp_path / "empty"),
+                                 "MIG_A_PASSWORD_FILE": str(tmp_path / "empty"),
+                                 "MIG_B_PASSWORD_FILE": str(tmp_path / "missing")})
+    assert len(e.value.problems) == 3
+    assert "both ADMIN_PASSWORD and ADMIN_PASSWORD_FILE" in e.value.problems[0]
+    assert "is empty" in e.value.problems[1] and "No such file" in e.value.problems[2]

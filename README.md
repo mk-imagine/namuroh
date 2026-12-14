@@ -29,6 +29,6 @@ tools/stack.sh up      # from empty: Oracle Free, then the migrations
 tools/stack.sh down    # stop it and delete everything it held
 ```
 
-It needs only Docker, and runs the same on a laptop, on the agent server and in CI (#84). `up` writes random passwords to `.env` (gitignored) the first time, and prints the database's port on this machine. Keycloak, Redis, the gateway and whoami join the stack during Phase 1.
+It needs only Docker, and runs the same on a laptop, on the agent server and in CI (#84). `up` writes random passwords to `.env` (gitignored) the first time, and each as a file in `.env.d/`, which containers read as production's do (ADR 0013); it prints the database's port on this machine. Keycloak, Redis, the gateway and whoami join the stack during Phase 1.
 
 Changes go through a pull request to `main`; the PR template says what each one needs.

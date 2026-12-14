@@ -77,6 +77,16 @@ def user_id(username):
     return users[0]["id"]
 
 
+def secret(name):
+    """NAME, or the file NAME_FILE names, as the migrate service now hands
+    secrets over (ADR 0013)."""
+    path = ENV.get(f"{name}_FILE")
+    if path:
+        with open(path, encoding="utf-8") as f:
+            return f.read().removesuffix("\n")
+    return ENV[name]
+
+
 def db(user, password):
     return oracledb.connect(user=user, password=password, dsn=ENV["DB_DSN"])
 
@@ -119,7 +129,7 @@ status, body = get("http://whoami:8080/me", sign_in("carol"))
 check(status == 403, f"carol, in no group, is refused: {status} {body}")
 
 # Sessions (ADR 0010) and rights (ADR 0004), as the admin user.
-with db(ENV["ADMIN_USER"], ENV["ADMIN_PASSWORD"]) as conn:
+with db(ENV["ADMIN_USER"], secret("ADMIN_PASSWORD")) as conn:
     cur = conn.cursor()
     cur.execute("select username, count(*) from v$session where username like 'SVC_KEYCLOAK%' group by username")
     sessions = dict(cur.fetchall())

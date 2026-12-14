@@ -47,6 +47,39 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def with_secret_files(env: Mapping[str, str]) -> dict[str, str]:
+    """The environment, with each secret given as a file read in (ADR 0013).
+
+    `ADMIN_PASSWORD_FILE` and `MIG_<NAME>_FILE` name files holding what
+    `ADMIN_PASSWORD` and `MIG_<NAME>` would, which is how production hands
+    secrets over. One trailing newline is dropped. Setting both, a file that
+    can't be read, or an empty one is a RuleError.
+    """
+    out = dict(env)
+    problems = []
+    for key, path in env.items():
+        name = key.removesuffix("_FILE")
+        if name == key or not (name == "ADMIN_PASSWORD" or name.startswith("MIG_")):
+            continue
+        if name in env:
+            problems.append(f"both {name} and {key} are set")
+            continue
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError as e:
+            problems.append(f"{key}: {path}: {e.strerror}")
+            continue
+        text = text.removesuffix("\n").removesuffix("\r")
+        if not text:
+            problems.append(f"{key}: {path} is empty")
+            continue
+        out[name] = text
+        del out[key]
+    if problems:
+        raise RuleError(problems)
+    return out
+
+
 def owner_password_var(schema: str) -> str:
     """The environment variable holding a schema owner's password.
 

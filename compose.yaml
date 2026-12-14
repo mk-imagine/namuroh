@@ -2,7 +2,13 @@
 # the gateway, and Caddy in front, over HTTPS as in production (#35), under
 # the names namuroh.test and auth.namuroh.test. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
-# up`, which writes the passwords and secrets to .env (gitignored) first.
+# up`, which writes the passwords and secrets to .env (gitignored) first,
+# and each one as a file in .env.d/ (SECRETS_DIR).
+#
+# Secrets reach containers as files, as in production (ADR 0013): each is
+# mounted read-only at /run/secrets/<name>, and its program reads
+# <NAME>_FILE. Only the local database, Oracle's own image, takes its
+# password as a variable; production's is Autonomous Database.
 
 x-keycloak-db: &keycloak-db
   KC_DB_URL: jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
@@ -29,7 +35,7 @@ services:
 
   # Runs once and exits: the admin folder, then each schema as its owner
   # (ADR 0003), counting each file's DDL as CI does. A schema's owner
-  # password is wired here as MIG_<SCHEMA>_PASSWORD when its folder arrives.
+  # password is wired here as MIG_<SCHEMA>_PASSWORD_FILE when its folder arrives.
   migrate:
     build: tools/migrate
     command: ["apply", "--count-ddl", "/migrations"]
@@ -41,12 +47,13 @@ services:
     environment:
       DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       ADMIN_USER: system
-      ADMIN_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
+      ADMIN_PASSWORD_FILE: /run/secrets/oracle_password
       MIG_DATA_TS: USERS
-      MIG_SVC_WHOAMI_PASSWORD: ${SVC_WHOAMI_PASSWORD:?run tools/stack.sh up, which writes .env}
-      MIG_SVC_WHOAMI_APP_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
-      MIG_SVC_KEYCLOAK_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?run tools/stack.sh up, which writes .env}
-      MIG_SVC_KEYCLOAK_APP_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      MIG_SVC_WHOAMI_PASSWORD_FILE: /run/secrets/svc_whoami_password
+      MIG_SVC_WHOAMI_APP_PASSWORD_FILE: /run/secrets/svc_whoami_app_password
+      MIG_SVC_KEYCLOAK_PASSWORD_FILE: /run/secrets/svc_keycloak_password
+      MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/svc_keycloak_app_password
+    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password]
 
   # Keycloak's owner run (ADR 0004): runs once, after the migrations and
   # before Keycloak starts, as the schema's owner. It creates Keycloak's
@@ -54,21 +61,22 @@ services:
   keycloak-owner:
     build: services/keycloak
     profiles: [deploy]
-    entrypoint: ["/opt/keycloak/bin/owner-run.sh"]
+    entrypoint: ["/opt/keycloak/bin/file-env.sh", "/opt/keycloak/bin/owner-run.sh"]
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 1400m
     environment:
       <<: *keycloak-db
       KC_DB_USERNAME: svc_keycloak
-      KC_DB_PASSWORD: ${SVC_KEYCLOAK_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_DB_PASSWORD_FILE: /run/secrets/svc_keycloak_password
       # Keycloak creates its first admin only at its very first start, which
       # is this run.
       KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/kc_bootstrap_admin_password
       KC_DB_POOL_INITIAL_SIZE: "1"
       KC_DB_POOL_MIN_SIZE: "1"
       KC_DB_POOL_MAX_SIZE: "5"
+    secrets: [svc_keycloak_password, kc_bootstrap_admin_password]
 
   # Keycloak (ADR 0004), as its runtime user: it validates the schema but
   # can't change it, and holds its 5 sessions at all times (ADR 0010). Browsers
@@ -84,13 +92,14 @@ services:
     environment:
       <<: *keycloak-db
       KC_DB_USERNAME: svc_keycloak_app
-      KC_DB_PASSWORD: ${SVC_KEYCLOAK_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_DB_PASSWORD_FILE: /run/secrets/svc_keycloak_app_password
       KC_DB_POOL_INITIAL_SIZE: "5"
       KC_DB_POOL_MIN_SIZE: "5"
       KC_DB_POOL_MAX_SIZE: "5"
       KC_HTTP_ENABLED: "true"
       KC_HOSTNAME: https://${AUTH_HOST:-auth.namuroh.test}
       KC_PROXY_HEADERS: xforwarded
+    secrets: [svc_keycloak_app_password]
     healthcheck:
       # Ready is HTTP 200 from /health/ready on the management port; a DOWN
       # body still holds sub-checks that are UP, so the status line decides.
@@ -105,7 +114,10 @@ services:
   # Keycloak is ready, creates the realm from its file or changes it to match.
   # It deletes only what it created itself, and never users.
   keycloak-config:
-    build: services/keycloak-config
+    build:
+      context: services/keycloak-config
+      additional_contexts:
+        keycloak: services/keycloak
     profiles: [deploy]
     depends_on:
       keycloak: { condition: service_healthy }
@@ -113,21 +125,23 @@ services:
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_USER: bootstrap-admin
-      KEYCLOAK_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KEYCLOAK_PASSWORD_FILE: /run/secrets/kc_bootstrap_admin_password
       KEYCLOAK_AVAILABILITYCHECK_ENABLED: "true"
       IMPORT_FILES_LOCATIONS: /config/*.json
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
       IMPORT_VARSUBSTITUTION_UNDEFINEDISERROR: "true"
-      # The realm file's placeholders, $(env:NAME).
-      KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
+      # The realm file's placeholders, $(env:NAME); the secrets among them
+      # are read from their files first.
+      KC_GATEWAY_SECRET_FILE: /run/secrets/kc_gateway_secret
       KC_GATEWAY_REDIRECT_URI: https://${SITE_HOST:-namuroh.test}/callback
       # Server to server, inside the network.
       KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout
       # The gateway's access tokens: 5 minutes (ADR 0005); the browser test
       # shortens them to see refreshes.
       KC_GATEWAY_TOKEN_LIFESPAN: ${KC_GATEWAY_TOKEN_LIFESPAN:-300}
-      KC_LOCAL_CHECK_SECRET: ${KC_LOCAL_CHECK_SECRET:?run tools/stack.sh up, which writes .env}
-      KC_LOCAL_TEST_PASSWORD: ${KC_LOCAL_TEST_PASSWORD:?run tools/stack.sh up, which writes .env}
+      KC_LOCAL_CHECK_SECRET_FILE: /run/secrets/kc_local_check_secret
+      KC_LOCAL_TEST_PASSWORD_FILE: /run/secrets/kc_local_test_password
+    secrets: [kc_bootstrap_admin_password, kc_gateway_secret, kc_local_check_secret, kc_local_test_password]
 
   # whoami (#88), trusting Keycloak's tokens for its audience and group.
   whoami:
@@ -145,8 +159,9 @@ services:
       TOKEN_GROUP: whoami
       DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       DB_USER: svc_whoami_app
-      DB_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
+      DB_PASSWORD_FILE: /run/secrets/svc_whoami_app_password
       DB_SCHEMA: svc_whoami
+    secrets: [svc_whoami_app_password]
 
   # The gateway's sessions (ADR 0006, #30). No port is published: it holds
   # refresh tokens.
@@ -154,9 +169,10 @@ services:
     build: services/redis
     volumes: ["redis-data:/data"]
     environment:
-      REDIS_GATEWAY_PASSWORD: ${REDIS_GATEWAY_PASSWORD:?run tools/stack.sh up, which writes .env}
+      REDIS_GATEWAY_PASSWORD_FILE: /run/secrets/redis_gateway_password
+    secrets: [redis_gateway_password]
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_GATEWAY_PASSWORD\" redis-cli --user gateway ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_gateway_password)\" redis-cli --user gateway ping | grep -q PONG"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -208,14 +224,29 @@ services:
       PUBLIC_URL: https://${SITE_HOST:-namuroh.test}
       EXTRA_CA_FILE: /ca/root.crt
       CLIENT_ID: gateway
-      CLIENT_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
-      REDIS_URL: redis://gateway:${REDIS_GATEWAY_PASSWORD:?run tools/stack.sh up, which writes .env}@redis:6379
+      CLIENT_SECRET_FILE: /run/secrets/kc_gateway_secret
+      REDIS_URL: redis://gateway@redis:6379
+      REDIS_PASSWORD_FILE: /run/secrets/redis_gateway_password
       SERVICES: whoami=whoami@http://whoami:8080
+    secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+# Each generated by tools/stack.sh, which writes .env and these files.
+secrets:
+  oracle_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/oracle_password" }
+  svc_whoami_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_whoami_password" }
+  svc_whoami_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_whoami_app_password" }
+  svc_keycloak_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_keycloak_password" }
+  svc_keycloak_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_keycloak_app_password" }
+  kc_bootstrap_admin_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_bootstrap_admin_password" }
+  kc_gateway_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_gateway_secret" }
+  kc_local_check_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_check_secret" }
+  kc_local_test_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_test_password" }
+  redis_gateway_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/redis_gateway_password" }
 
 volumes:
   redis-data:

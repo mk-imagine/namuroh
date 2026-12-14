@@ -325,7 +325,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--count-ddl", action="store_true",
                         help="CI's database only: fail a file that runs more than one DDL statement")
     args = parser.parse_args(argv)
-    return run(args.command, args.migrations, os.environ, args.lock_timeout, args.count_ddl)
+    try:
+        env = rules.with_secret_files(os.environ)
+    except rules.RuleError as e:
+        return report(e.problems)
+    return run(args.command, args.migrations, env, args.lock_timeout, args.count_ddl)
 
 
 if __name__ == "__main__":

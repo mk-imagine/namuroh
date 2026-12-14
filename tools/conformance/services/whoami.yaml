@@ -25,7 +25,7 @@ services:
       TOKEN_GROUP: whoami
       DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       DB_USER: svc_whoami_app
-      DB_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run through tools/conformance/run.sh}
+      # The password comes from compose.yaml's whoami, as a file (ADR 0013).
       DB_SCHEMA: svc_whoami
 
   suite:

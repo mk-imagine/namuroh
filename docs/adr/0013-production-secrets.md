@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88).
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92).
 **Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
 
 ## Context
@@ -37,6 +37,12 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 - **A firewall rule cuts every container off from the metadata endpoint** (`169.254.169.254`).
 - **The deployer runs outside the containers** (#92), reads each secret at deploy time, and hands each service only its own, as files mounted read-only into its container.
 - **The deployer checks the rule before starting any service:** if a container can reach the metadata endpoint, it refuses to deploy.
+
+**How a secret reaches a container** (revision 2026-12-14, #92):
+- **As a file, never in the container's configuration.** The deployer writes each secret it reads to a root-only in-memory filesystem on the VM, and mounts each file read-only into the container that needs it, at `/run/secrets/<name>`, through Compose's `secrets`. Nothing reaches the VM's disk, and `docker inspect` shows a path, not a value.
+- **Each program reads `<NAME>_FILE`:** the path of a file holding what `<NAME>` would. Our own programs read the file themselves: whoami, the gateway, the migration runner, and Redis's start script, which already does. Keycloak and keycloak-config-cli read only environment variables, so our images give each a small start script that reads the file into the variable, then starts the program.
+- **The record's compose file says which service gets which secret,** by name, so a new service needs no change on the VM. The deployer never hands over its own secrets, such as the registry token: no container receives them. This adds no reach to the signing key, which could already send a database password to an image it chose (ADR 0011).
+- **The local stack works the same way:** `tools/stack.sh` writes its generated passwords as files, and `compose.yaml` mounts them, so the tests run secrets as production does.
 
 **Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
 
@@ -83,11 +89,12 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 - **A root-only file, written by hand over SSH.** No cloud dependency, but every password passes through a person, rotation has no history or rollback, and a rebuilt VM needs every secret typed in again.
 - **Each service reads its own secrets.** Each language would carry Oracle's SDK, and every container would need the metadata endpoint, so any container could read every secret the VM may.
 - **A virtual private vault.** An isolated HSM partition, billed; Always Free doesn't include it.
+- **Environment variables** for handing secrets over (revision 2026-12-14). Every program reads them, but they'd sit in each container's configuration, visible to `docker inspect`, and pass to every child process.
 - **Secrets from CI.** Deploys are pulled (ADR 0011), so CI has no way to deliver them, and GitHub would hold production's passwords.
 
 ## Open for Phase 1
 
-- **How the deployer hands secrets over** (#92): files on a root-only in-memory filesystem, mounted read-only into each container, is the expected shape.
+- **How the deployer hands secrets over** (#92). *Decided (revision 2026-12-14):* see How a secret reaches a container.
 - **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested).
 - **Runbooks:** rotating a database password (the steps above, tried once on namuroh-dev) and the gateway's client secret; and what to do if a secret leaks.
 - **How often database passwords rotate,** and what reminds us: for example yearly, through the alert channel (ADR 0015).

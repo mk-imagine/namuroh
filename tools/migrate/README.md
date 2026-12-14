@@ -27,6 +27,7 @@ docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuro
 |---|---|
 | `DB_DSN` | A full connect descriptor: plain TCP to the local container, TLS to the cloud (ADR 0001) |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | The admin user: `system` locally, `ADMIN` in the cloud |
+| `ADMIN_PASSWORD_FILE`, `MIG_<NAME>_FILE` | Instead of `ADMIN_PASSWORD` or a `MIG_<NAME>`: a file holding the value, as production and the local stack hand secrets over (ADR 0013). Setting both is an error |
 | `MIG_<SCHEMA>_PASSWORD` | Each schema owner's password, such as `MIG_SVC_WHOAMI_PASSWORD` for `svc_whoami` |
 | `MIG_<NAME>` | The value of each `{{NAME}}` placeholder, such as `MIG_DATA_TS` (`USERS` locally, `DATA` in the cloud) |
 | `TNS_ADMIN`, `DB_WALLET_PASSWORD` | Only for mutual TLS with a wallet, ADR 0001's fallback |
@@ -52,7 +53,7 @@ tools/migrate/apply-check.sh     # the repository's migrations, as CI applies th
 
 `test.sh` builds the test image, starts the local stack's `db` (`compose.yaml`) as a Compose project of its own, runs pytest against it, and removes everything. It needs only Docker, and its project name is unique to each run, so runs in parallel don't collide.
 
-`apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each `*_PASSWORD` in `compose.yaml` a random value. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree.
+`apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each secret in `compose.yaml` a random value, as a file. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, as `MIG_<SCHEMA>_PASSWORD_FILE` with its secret in the service's `secrets` and the file's top-level `secrets`, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree.
 
 `session_budget.py` is ADR 0010's budget check (#61), run by `apply-check.sh` after the migrations are applied. It reads each user's profile from the database and fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user has no capped profile from ADR 0010.
 
