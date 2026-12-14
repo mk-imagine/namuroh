@@ -20,6 +20,12 @@ import (
 const listenAddr = ":8080"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		if healthy("http://127.0.0.1" + listenAddr) {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -27,6 +33,20 @@ func main() {
 		log.Error("whoami stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// healthy is `whoami healthcheck`, for Compose (the image has no shell or
+// curl): whoami at base answers /me, asked without a token, with its 401. That
+// shows the server and its token check are up, without touching the database
+// or adding a route to the contract (ADR 0008).
+func healthy(base string) bool {
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(base + "/me")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusUnauthorized
 }
 
 func run(ctx context.Context, log *slog.Logger) error {

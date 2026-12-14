@@ -114,6 +114,12 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db-svc-whoami-runtime
       DB_SCHEMA: svc_whoami
     secrets: [db-svc-whoami-runtime]
+    healthcheck:
+      # Asks /me without a token and expects whoami's 401 (main.go, healthy).
+      test: ["CMD", "/whoami", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   # The gateway's sessions (ADR 0006, #30). No port is published.
   redis:
