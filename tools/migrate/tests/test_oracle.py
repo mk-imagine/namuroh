@@ -215,3 +215,33 @@ def test_a_wrong_owner_password_is_refused_before_anything_runs(tmp_path, env):
     assert result.returncode == 1
     assert "svc_t1/: can't sign in as its owner: ORA-01017" in result.stderr
     assert tables("svc_t1") == {"A", "C"}
+
+
+def keycloak_version(env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(RUNNER), "keycloak-version"], env={**env, "KEYCLOAK_SCHEMA": "svc_t1"},
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_keycloak_version_is_none_then_the_newest_recorded(tmp_path, env):
+    """The deployer's question before an owner run (ADR 0011): the version
+    Keycloak's schema records, from its MIGRATION_MODEL table."""
+    assert run(tree(tmp_path, ADMIN_FILES), env).returncode == 0
+    got = keycloak_version(env)
+    assert (got.returncode, got.stdout) == (0, "none\n"), got.stderr
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("create table svc_t1.migration_model (id varchar2(36) primary key,"
+                    " version varchar2(36), update_time number(19) default 0 not null)")
+        got = keycloak_version(env)
+        assert (got.returncode, got.stdout) == (0, "none\n"), got.stderr
+        cur.executemany("insert into svc_t1.migration_model values (:1, :2, :3)",
+                        [("a", "26.7.1", 1000), ("b", "26.8.2", 2000)])
+        conn.commit()
+    got = keycloak_version(env)
+    assert (got.returncode, got.stdout) == (0, "26.8.2\n"), got.stderr
+
+
+def test_keycloak_version_refuses_an_odd_schema_name(env):
+    got = subprocess.run([sys.executable, str(RUNNER), "keycloak-version"], env={**env, "KEYCLOAK_SCHEMA": "x; drop"},
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == migrate.EXIT_FAILED and "isn't a schema name" in got.stderr

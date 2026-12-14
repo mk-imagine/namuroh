@@ -1,0 +1,249 @@
+#!/bin/sh
+# The deployer (ADR 0011, ADR 0013, #92): deploys production's newest signed
+# release record, whole and in order. systemd runs it as root every few
+# minutes (namuroh-deployer.timer); nothing runs between deploys.
+#
+#   deployer.sh              deploy namuroh-release:main, if it isn't running
+#   deployer.sh deploy REF   deploy that record: a tag or @sha256:..., verified
+#                            like any other
+#   deployer.sh rollback     redeploy the record before the current one (#93);
+#                            migrations aren't undone (ADR 0003). The timer
+#                            then holds there until main names a newer record
+#
+# Each deploy:
+#   1. verifies the record's signature (main), then every image it lists;
+#   2. renders the record's compose file in a sandbox (no network, nothing but
+#      the record), and refuses anything but ordinary container settings
+#      (plan.py check);
+#   3. writes each secret a service names, from Vault, to a root-only
+#      in-memory folder (ADR 0013);
+#   4. refuses to go on if a container can reach the metadata endpoint;
+#   5. holds Keycloak back if its version differs from its schema's, until
+#      #94's schema backup exists;
+#   6. runs the migrations, then Keycloak's owner run, Keycloak and its realm,
+#      then each other service, one at a time, each stopped before its new
+#      version starts (ADR 0010).
+#
+# Settings: DEPLOYER_ENV (default /etc/namuroh/deployer.env), written by the
+# VM's setup script (#126); see deploy/README.md.
+set -eu
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
+[ -r "$ENV_FILE" ] || { echo "deployer: no settings at $ENV_FILE" >&2; exit 2; }
+set -a
+# shellcheck disable=SC1090 # the settings file is the VM's
+. "$ENV_FILE"
+set +a
+: "${REGISTRY:?}" "${PUBLIC_KEY:?}" "${STATE_DIR:?}" "${SECRETS_DIR:?}" "${SETTINGS_FILE:?}" "${SECRET_SOURCE:?}"
+PROJECT="${PROJECT:-namuroh}"
+METADATA_HOST="${METADATA_HOST:-169.254.169.254}"
+METADATA_PORT="${METADATA_PORT:-80}"
+RELEASE_TOOLS="${RELEASE_TOOLS:-$HERE/../../tools/release}"
+DOCKER_CLI_IMAGE="docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08"
+BUSYBOX_IMAGE="busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"
+OCI_CLI_IMAGE="ghcr.io/oracle/oci-cli:20261209@sha256:4e34755e9e7515190a359b1e2ed227748d762428588aa4a52dbb7dc816f4c0e6"
+
+say() { echo "deployer: $*"; }
+die() { echo "deployer: $*" >&2; exit 1; }
+
+mkdir -p "$STATE_DIR/records"
+exec 9>"$STATE_DIR/lock"
+flock -n 9 || die "another deploy is running"
+
+# This run's scratch space, in memory where /run is: the registry sign-in
+# lives here, never on disk.
+WORK="$(mktemp -d "${RUN_DIR:-/run}/namuroh-deployer.XXXXXX")"
+# shellcheck disable=SC2064 # expand now: the folder to remove is this one
+trap "rm -rf '${WORK:?}'" EXIT
+DEPLOY_DIR="$HERE"
+# crane.sh and cosign.sh take HERE as their own folder.
+HERE="$RELEASE_TOOLS"
+# shellcheck source=tools/release/crane.sh
+. "$RELEASE_TOOLS/crane.sh"
+
+# A secret, by name, on stdout.
+read_secret() {
+  case "$SECRET_SOURCE" in
+    vault)
+      : "${VAULT_ID:?set VAULT_ID, the vault OCID}"
+      # On the host's network, which the firewall rule leaves alone (ADR 0013).
+      docker run --rm --network host "$OCI_CLI_IMAGE" secrets secret-bundle get-secret-bundle-by-name \
+        --auth instance_principal ${OCI_REGION:+--region "$OCI_REGION"} --vault-id "$VAULT_ID" --secret-name "$1" \
+        --query 'data."secret-bundle-content".content' --raw-output | base64 -d ;;
+    dir:*) cat "${SECRET_SOURCE#dir:}/$1" ;;
+    *) die "SECRET_SOURCE is vault or dir:PATH, not $SECRET_SOURCE" ;;
+  esac
+}
+
+if [ -n "${REGISTRY_USER:-}" ]; then
+  export DOCKER_CONFIG="$WORK/docker" COSIGN_DOCKER_CONFIG="$WORK/docker"
+  mkdir -m 700 "$DOCKER_CONFIG"
+  read_secret deployer_registry_token |
+    docker login "${REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin >/dev/null ||
+    die "can't sign in to ${REGISTRY%%/*}"
+fi
+
+# Compose on this host, always from a rendered file, never reading a .env.
+compose() {
+  docker compose -p "$PROJECT" --project-directory "$RECORD" --env-file /dev/null -f "$RECORD/resolved.json" "$@"
+}
+
+# render IMAGES: the record's compose file, interpolated with the images in
+# IMAGES ("NAME REF" lines), the settings and SECRETS_DIR, in a container that
+# sees only the record. Then the allowlist.
+render() {
+  images_file="$1"
+  set --
+  while read -r name ref; do
+    set -- "$@" -e "IMAGE_$(printf '%s' "$name" | tr '[:lower:]-' '[:upper:]_')=$ref"
+  done < "$images_file"
+  docker run --rm --network none -v "$RECORD/files:/r:ro" -w /r --env-file "$SETTINGS_FILE" \
+    -e "SECRETS_DIR=$SECRETS_DIR" "$@" "$DOCKER_CLI_IMAGE" \
+    docker compose -p "$PROJECT" -f compose.yaml --profile '*' config --format json > "$RECORD/resolved.json" ||
+    die "the record's compose file doesn't render"
+  # The images being deployed: the record's, or with Keycloak held back.
+  python3 -I -c 'import json, sys
+print(json.dumps({"images": dict(line.split() for line in open(sys.argv[1]) if line.strip())}))' \
+    "$images_file" > "$RECORD/deploying.json"
+  python3 -I "$DEPLOY_DIR/plan.py" check "$RECORD/resolved.json" "$RECORD/deploying.json" "$SECRETS_DIR" \
+    > "$RECORD/plan.json" || die "the record's compose file asks for more than ordinary settings; nothing deployed"
+}
+
+plan() { python3 -I -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$RECORD/plan.json" "$1"; }
+image_of() { sed -n "s/^$1 //p" "$2"; }
+running_record() { cat "$STATE_DIR/current" 2>/dev/null || true; }
+has_service() { plan services | grep -qx "$1"; }
+has_step() { plan steps | grep -qx "$1"; }
+
+deploy() {
+  record="$1"
+  digest="${record##*@sha256:}"
+  RECORD="$STATE_DIR/records/$digest"
+  say "deploying $record"
+
+  # 1. The record, then each image, from main and signed by our key.
+  "$RELEASE_TOOLS/verify.sh" "$PUBLIC_KEY" "$record" >/dev/null 2>"$WORK/err" ||
+    die "the record doesn't verify; nothing deployed: $(tail -1 "$WORK/err")"
+  mkdir -p "$RECORD/files"
+  crane export "$record" - | tar -xf - -C "$RECORD/files"
+  [ -f "$RECORD/files/release.json" ] && [ -f "$RECORD/files/compose.yaml" ] ||
+    die "the record holds no release.json and compose.yaml"
+  python3 -I "$DEPLOY_DIR/plan.py" images "$RECORD/files/release.json" "$REGISTRY" > "$RECORD/images" ||
+    die "the record's images aren't ours, by digest"
+  while read -r name ref; do
+    "$RELEASE_TOOLS/verify.sh" "$PUBLIC_KEY" "$ref" >/dev/null 2>"$WORK/err" ||
+      die "image $name doesn't verify; nothing deployed: $(tail -1 "$WORK/err")"
+  done < "$RECORD/images"
+  say "verified the record and its $(wc -l < "$RECORD/images") images"
+
+  # 2. Rendered in the sandbox, and checked.
+  cp "$RECORD/images" "$RECORD/deploying"
+  render "$RECORD/deploying"
+  compose --profile '*' pull --quiet
+
+  # 3. Each secret a service names, from Vault, to the in-memory folder.
+  ( umask 077; mkdir -p "$SECRETS_DIR" )
+  chmod 700 "$SECRETS_DIR"
+  for name in $(plan secrets); do
+    read_secret "$name" > "$SECRETS_DIR/.$name.new" || die "can't read secret $name"
+    [ -s "$SECRETS_DIR/.$name.new" ] || die "secret $name is empty"
+    chmod 444 "$SECRETS_DIR/.$name.new"
+    mv -f "$SECRETS_DIR/.$name.new" "$SECRETS_DIR/$name"
+  done
+
+  # 4. No container may reach the metadata endpoint (ADR 0013).
+  compose up --no-start --no-recreate >/dev/null 2>&1 || die "can't create the project's networks"
+  for net in $(plan networks); do
+    if docker run --rm --network "$net" "$BUSYBOX_IMAGE" nc -z -w 3 "$METADATA_HOST" "$METADATA_PORT"; then
+      die "a container on $net reaches $METADATA_HOST:$METADATA_PORT: the firewall rule (ADR 0013) is missing; nothing deployed"
+    fi
+  done
+
+  # 5. Keycloak's version against its schema's (ADR 0011): an upgrade waits
+  #    for a backup of the schema (#94).
+  keycloak_changed=no
+  previous="$(running_record)"
+  previous_images="$STATE_DIR/records/${previous##*@sha256:}/deploying"
+  if has_service keycloak && has_step keycloak-owner; then
+    new="$(image_of keycloak "$RECORD/deploying")"
+    old=""; [ -n "$previous" ] && [ -f "$previous_images" ] && old="$(image_of keycloak "$previous_images")"
+    if [ "$new" != "$old" ]; then
+      want="$(docker image inspect "$new" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
+      have="$(compose --profile deploy run --rm -T --no-deps migrate keycloak-version | tail -1)"
+      if [ "$have" = none ] || [ "$have" = "$want" ]; then
+        keycloak_changed=yes
+      elif [ -n "$old" ]; then
+        say "Keycloak $want waits for a backup of its schema, at $have (#94): keeping Keycloak and keycloak-config as they run"
+        grep -v '^keycloak \|^keycloak-config ' "$RECORD/images" > "$RECORD/deploying"
+        grep '^keycloak \|^keycloak-config ' "$previous_images" > "$WORK/kept"
+        cat "$WORK/kept" >> "$RECORD/deploying"
+        while read -r name ref; do
+          "$RELEASE_TOOLS/verify.sh" "$PUBLIC_KEY" "$ref" >/dev/null 2>"$WORK/err" ||
+            die "the running $name doesn't verify, so it can't be kept: $(tail -1 "$WORK/err")"
+        done < "$WORK/kept"
+        render "$RECORD/deploying"
+      else
+        die "Keycloak's schema is at $have and the record has $want, with no Keycloak running to keep: an upgrade needs #94's schema backup"
+      fi
+    fi
+  fi
+
+  # 6. In order: migrations, Keycloak, its realm, then every other service.
+  if has_step migrate; then
+    say "migrations"
+    compose --profile deploy run --rm -T --no-deps migrate || die "the migrations failed; services left as they were"
+  fi
+  if [ "$keycloak_changed" = yes ]; then
+    say "Keycloak's owner run"
+    compose stop keycloak >/dev/null 2>&1 || true
+    compose --profile deploy run --rm -T --no-deps keycloak-owner || die "Keycloak's owner run failed"
+    compose up -d --no-deps --wait --wait-timeout 600 keycloak || die "Keycloak didn't become ready"
+  fi
+  if has_step keycloak-config; then
+    say "the realm"
+    compose --profile deploy run --rm -T --no-deps keycloak-config || die "keycloak-config failed"
+  fi
+  for step in $(plan steps); do
+    case "$step" in migrate|keycloak-owner|keycloak-config) ;; *)
+      say "step $step"
+      compose --profile deploy run --rm -T --no-deps "$step" || die "step $step failed" ;;
+    esac
+  done
+  for service in $(plan services); do
+    compose up -d --no-deps --wait --wait-timeout 600 "$service" || die "$service didn't become ready"
+  done
+  compose up -d --no-recreate --remove-orphans >/dev/null
+
+  # The record now running, and the one before it, for rollback.
+  if [ -n "$previous" ] && [ "$previous" != "$record" ]; then echo "$previous" > "$STATE_DIR/previous"; fi
+  echo "$record" > "$STATE_DIR/current"
+  keep_current="$digest"; keep_previous="$(sed 's/.*@sha256://' "$STATE_DIR/previous" 2>/dev/null || true)"
+  for d in "$STATE_DIR"/records/*; do
+    case "${d##*/}" in "$keep_current"|"$keep_previous") ;; *) rm -rf "${d:?}" ;; esac
+  done
+  say "running $record (commit $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$RECORD/files/release.json"))"
+}
+
+case "${1:-update}" in
+  update)
+    digest="$(crane digest "$REGISTRY/namuroh-release:main")" || die "can't read $REGISTRY/namuroh-release:main"
+    record="$REGISTRY/namuroh-release@$digest"
+    if [ "$record" = "$(running_record)" ]; then say "up to date: $record"; exit 0; fi
+    if [ "$record" = "$(cat "$STATE_DIR/rolled-back-from" 2>/dev/null || true)" ]; then
+      say "holding after a rollback: main is still $record, the release rolled back from"; exit 0
+    fi
+    deploy "$record"
+    rm -f "$STATE_DIR/rolled-back-from" ;;
+  deploy)
+    [ $# -eq 2 ] || die "usage: deployer.sh deploy REF"
+    case "$2" in "$REGISTRY/namuroh-release:"*|"$REGISTRY/namuroh-release@sha256:"*) ;; *) die "not a release record: $2" ;; esac
+    digest="$(crane digest "$2")" || die "can't read $2"
+    deploy "$REGISTRY/namuroh-release@$digest" ;;
+  rollback)
+    previous="$(cat "$STATE_DIR/previous" 2>/dev/null)" || die "no earlier release to go back to"
+    from="$(running_record)"
+    deploy "$previous"
+    echo "$from" > "$STATE_DIR/rolled-back-from" ;;
+  *)
+    die "usage: deployer.sh [update | deploy REF | rollback]" ;;
+esac

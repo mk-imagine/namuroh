@@ -1,6 +1,6 @@
 # ADR 0011: CI and releases
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91). **Revised again 2026-12-14** (proposed and accepted the same day): how the deployer learns of a release, and where its deploy files come from (#92).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91). **Revised again 2026-12-14** (proposed and accepted the same day): how the deployer learns of a release, and where its deploy files come from (#92). **Revised once more 2026-12-14** (proposed and accepted the same day): the deployer as built (#92).
 **Spike:** the CI spike (#67). Results in `spikes/ci/README.md`.
 
 ## Context
@@ -55,6 +55,14 @@ The repository is private and owned by a personal account on the Pro plan, with 
   - It refuses one whose version differs, with a message naming #94. It keeps Keycloak, and `keycloak-config`, which follows Keycloak's version, at their running digests, and deploys the rest.
   - The check asks the database for the version Keycloak recorded in its own tables, not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install.
 
+**The deployer, as built** (revision 2026-12-14, #92; `deploy/deployer/`):
+- **It renders each record's compose file in a sandbox:** a container with no network that sees only the record. So `env_file`, `include` and `extends` can't read the VM's files, and interpolation sees only the images, `SECRETS_DIR` and production's settings file. The allowlist checks that rendered file, and every later step deploys from it, never from the record's own.
+- **The images it checks against are the ones it deploys:** the record's, or with Keycloak held back. A held image is verified again before it's kept.
+- **Keycloak's two versions:** the schema's comes from `migrate keycloak-version`, which reads Keycloak's own `MIGRATION_MODEL` table; the image's, from its `org.opencontainers.image.version` label.
+- **The metadata check is a bare TCP connect** from a container on each of the project's networks. The endpoint answers a request without Oracle's header with 401, which an HTTP check would mistake for out of reach.
+- **After a rollback,** the timer holds while `main` is still the release rolled back from, and deploys the next newer one.
+- **Its own images** (Docker's CLI with Compose, busybox, Oracle's CLI) are pinned by digest in the script. Dependabot doesn't read those pins, so they're updated by hand.
+
 ## Evidence
 
 The CI spike, 2026-12-11, on this repository:
@@ -71,6 +79,15 @@ The CI spike, 2026-12-11, on this repository:
 | The same token, pushing or reading code | Refused both: "The token provided does not match expected scopes", and HTTP 404 |
 
 **The release scripts** (revision 2026-12-14), against a throwaway registry and throwaway keys, with cosign on a Docker network with no internet, so signing couldn't reach the public log: a release signed for `main` and a commit verifies; another commit, another key, an unsigned image and a signature recording another branch are each refused for that reason, as are a tag in place of a digest and a wrong password.
+
+**The deployer** (revision 2026-12-14, #92): `deploy/deployer/test.sh` runs the real deployer against real signed records in a throwaway registry, with stand-in images that log each step. 34 checks pass:
+- a first deploy runs in order, with the secret as a file; the next run finds nothing to do;
+- a changed service restarts alone;
+- a rollback holds while `main` is still the release rolled back from;
+- a Keycloak upgrade is held back, and a same-version rebuild is deployed;
+- a record signed with another key, privileged mode, and a reachable metadata endpoint are each refused, with nothing changed.
+
+`migrate keycloak-version` reads `none`, then the image's own version, around a real owner run (`services/keycloak/test.sh`).
 
 **The release record** (revision 2026-12-14, #92), against the same throwaway registry: the first record needs every image; a later one keeps the previous digest of each image it didn't release; an unsigned image, one signed for another commit, or a missing one publishes nothing and leaves `main` on the last record; a record that doesn't verify counts as none.
 

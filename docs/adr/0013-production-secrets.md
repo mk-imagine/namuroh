@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92).
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92). **Revised again 2026-12-14** (proposed and accepted the same day): production's Docker is rootful (#92, #126).
 **Spike:** the secrets spike (#78). Results in `spikes/secrets/README.md`.
 
 ## Context
@@ -44,6 +44,13 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 - **The record's compose file says which service gets which secret,** by name, so a new service needs no change on the VM. The deployer never hands over its own secrets, such as the registry token: no container receives them. This adds no reach to the signing key, which could already send a database password to an image it chose (ADR 0011).
 - **The local stack works the same way:** `tools/stack.sh` writes its generated passwords as files, and `compose.yaml` mounts them, so the tests run secrets as production does.
 
+**Production's Docker is rootful** (revision 2026-12-14, #92, #126):
+- **The deployer reads Vault with Oracle's CLI in a container on the host's network,** so nothing beyond Docker is installed on the VM. The firewall rule filters only traffic Docker forwards from its own networks, so that container still reaches the metadata endpoint, and no service container does. Under rootless Docker, every container's traffic leaves the VM as the daemon's user, which the rule must block, so the CLI would have to be installed on the VM itself.
+- **Caddy sees each client's address with no tuning,** which its per-client rate limits need (ADR 0017). Rootless Docker passes it on only with RootlessKit 3.0 or later and Docker's userland proxy turned off: a change from this year, whose regressions were still being fixed in 3.3 and 3.4. Rootless Docker also needs a kernel setting, or a capability, to bind ports 80 and 443.
+- **The deployer runs as root anyway,** to reach Vault, so a rootless daemon would protect little the deployer doesn't already hold.
+- **The rule goes in `DOCKER-USER`:** traffic from Docker's networks to `169.254.169.254` is dropped. Docker's documentation names `DOCKER-USER` as the chain for an administrator's own rules on container traffic, with the iptables backend, Docker's default. Its nftables backend, experimental since Docker 29, has no such chain, so production stays on iptables. **Not tested yet:** #126 tries the rule first, as a small spike on the VM, before anything relies on it.
+- **A container on the host's network bypasses the rule,** so the allowlist refuses `network_mode: host` for every service (ADR 0011). Only the deployer's Vault reader uses it.
+
 **Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
 
 **Database passwords rotate by runbook, not by expiry** (revision 2026-12-13). Service users' passwords never expire (ADR 0002), so nothing forces a rotation; the runbook is what does. Each service user's password rotates on a schedule and at once whenever it may have leaked. Their profiles keep the old password working for a day after a change (ADR 0002), so a rotation has no downtime:
@@ -83,19 +90,22 @@ The secrets spike, 2026-12-12 UTC, in the `qweezy` tenancy with dummy secrets, r
 - **Deleting a vault takes at least 7 days** and can be canceled until then, so a mistaken deletion is recoverable. A secret's deletion also waits at least a day.
 - **People who can read secret bundles can view values in the console.** Only the tenancy's administrators get that right.
 - **Always Free allows 150 secrets and 40 versions of each,** far more than production needs.
+- **A container that escapes Docker is root on the VM** (revision 2026-12-14: rootful). What stands in the way is Docker's defaults (namespaces, seccomp, dropped capabilities) and the deployer's allowlist, which refuses privileged containers, host folders, the host's network and added capabilities (ADR 0011).
+- **Production's Docker differs from namurim's,** which is rootless. The release scripts already run under both; the deployer's tests run under namurim's.
 
 ## Alternatives considered
 
 - **A root-only file, written by hand over SSH.** No cloud dependency, but every password passes through a person, rotation has no history or rollback, and a rebuilt VM needs every secret typed in again.
 - **Each service reads its own secrets.** Each language would carry Oracle's SDK, and every container would need the metadata endpoint, so any container could read every secret the VM may.
 - **A virtual private vault.** An isolated HSM partition, billed; Always Free doesn't include it.
+- **Rootless Docker in production** (revision 2026-12-14). The daemon wouldn't run as root, and the firewall rule on its user is the one tested on namurim. But the deployer would need Oracle's CLI installed on the VM to reach Vault, client addresses need RootlessKit 3.0 or later with the userland proxy off, and ports 80 and 443 need a kernel setting or a capability.
 - **Environment variables** for handing secrets over (revision 2026-12-14). Every program reads them, but they'd sit in each container's configuration, visible to `docker inspect`, and pass to every child process.
 - **Secrets from CI.** Deploys are pulled (ADR 0011), so CI has no way to deliver them, and GitHub would hold production's passwords.
 
 ## Open for Phase 1
 
 - **How the deployer hands secrets over** (#92). *Decided (revision 2026-12-14):* see How a secret reaches a container.
-- **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested).
+- **Production's Docker mode,** rootful or rootless, and its firewall rule. On namurim's rootless Docker, a rule on the containers' user worked; with rootful Docker it would go in `DOCKER-USER` (not tested). *Decided (revision 2026-12-14):* rootful, with the rule in `DOCKER-USER`; see Production's Docker is rootful. The rule's spike is part of #126.
 - **Runbooks:** rotating a database password (the steps above, tried once on namuroh-dev) and the gateway's client secret; and what to do if a secret leaks.
 - **How often database passwords rotate,** and what reminds us: for example yearly, through the alert channel (ADR 0015).
 - **Detecting a leak.** The database accepts connections only from its allow list (ADR 0001), so a leaked password is useful only from the VM, where the deployer's secrets are already within reach. The likelier leaks are a password pasted where it shouldn't be (a log, a PR, a chat) and a compromised VM. GitHub's secret scanning catches some of the first. Beyond that, auditing sign-ins and alerting on unusual ones (an unexpected user, client or time) is not designed yet.
