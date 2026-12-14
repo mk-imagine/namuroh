@@ -124,12 +124,13 @@ Each Release run's summary names its record, and each record is tagged `sha-<com
 - **Built into images, not mounted:** the migrations, in the migration runner's image, and production's realm, in keycloak-config's (`services/keycloak/realm/production/`).
 - **Restarts:** each long-running service restarts after a reboot on its own (`restart: unless-stopped`).
 
-**Its settings file** (`SETTINGS_FILE`) gives three values:
+**Its settings file** (`SETTINGS_FILE`) gives four values:
 
 ```sh
 SITE_HOST=namuroh.com
 AUTH_HOST=auth.namuroh.com
 DB_DSN=(description=...)   # the Autonomous Database's TLS descriptor
+BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the stack's output backup_bucket_uri (ADR 0009)
 ```
 
 **Its secrets,** by Vault's names (`infra/variables.tf`, `vm_secret_names`), each read by the deployer at deploy time. Values go in through the console, where Vault can generate those that only machines use (ADR 0013).
@@ -142,4 +143,5 @@ DB_DSN=(description=...)   # the Autonomous Database's TLS descriptor
 | `keycloak-bootstrap-admin` | Keycloak's owner run, which creates that admin the first time; keycloak-config, which signs in with it |
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |
+| `db-backup-dump` | The migrations, which store it for the nightly backup to encrypt each dump with (ADR 0009). Keep a copy in the password manager: a restore needs it, for as long as its dumps are kept, a year |
 | `deployer-registry-token` | The deployer alone: a classic GitHub token with `read:packages` only (ADR 0011). No container gets it |
