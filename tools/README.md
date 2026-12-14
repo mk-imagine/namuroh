@@ -5,6 +5,6 @@ Tools that run in CI or the deploy, not as services. Layout: ADR 0012.
 - `migrate/`: the migration runner (ADR 0003).
 - `contracts/`: the contracts check (ADR 0008), which validates every contract and fails when a service's committed generated types are stale. Each service generates its types in its own Dockerfile.
 - `conformance/`: the conformance suite every service passes in CI (#37): ADR 0007's token checks and ADR 0008's body checks, black box.
-- `browser/`: the browser test (#34): Playwright signs in through the gateway, uses whoami, survives a restart, and signs out.
+- `browser/`: the browser test (#34): Playwright signs in through Caddy and the gateway over HTTPS, uses whoami, survives a restart, and signs out; it also checks Caddy's redirects, HSTS and rate limits (#35, #36).
 - `keycloak-driver/`: keeps Keycloak's Oracle driver at the version Keycloak names (ADR 0016): a CI check, and the update Dependabot's Keycloak PRs get.
 - `stack.sh`: starts and stops the local stack (`compose.yaml`).

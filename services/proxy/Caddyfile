@@ -1,0 +1,81 @@
+# namuroh's front door (ADR 0017): the only thing on the VM reached from the
+# web, on 80 and 443. Environment:
+#   SITE_HOST  the gateway's name: namuroh.com (namuroh.test locally)
+#   AUTH_HOST  Keycloak's name: auth.namuroh.com (auth.namuroh.test locally)
+#   TLS_MODE   acme: certificates from Let's Encrypt alone (ADR 0014);
+#              local: Caddy's own CA, for the local stack
+# Plain HTTP answers only Let's Encrypt's check and redirects to HTTPS, which
+# Caddy does by itself for every site below.
+{
+	order rate_limit before reverse_proxy
+}
+
+# Let's Encrypt alone, matching the CAA record (ADR 0014): no fallback CA.
+(tls-acme) {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+}
+
+(tls-local) {
+	tls internal
+}
+
+(headers) {
+	header {
+		# Browsers keep to HTTPS for a year (ADR 0014).
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+# The gateway (ADR 0006).
+{$SITE_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	# Per client address, which only the proxy sees (ADR 0017, #36).
+	rate_limit {
+		zone sign-in {
+			match {
+				path /login /callback
+			}
+			key {client_ip}
+			events {$RATE_SIGN_IN:20}
+			window 1m
+		}
+		zone site {
+			key {client_ip}
+			events {$RATE_SITE:600}
+			window 1m
+		}
+	}
+	reverse_proxy gateway:8000
+}
+
+www.{$SITE_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	redir https://{$SITE_HOST}{uri} permanent
+}
+
+# Keycloak (ADR 0004, ADR 0014): its sign-in pages and its endpoints.
+{$AUTH_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	# The password form, per client address. The token endpoint isn't
+	# limited: every refresh and token exchange comes from the gateway, one
+	# address for all users.
+	rate_limit {
+		zone sign-in-form {
+			match {
+				path /realms/*/login-actions/*
+			}
+			key {client_ip}
+			events {$RATE_SIGN_IN:20}
+			window 1m
+		}
+	}
+	reverse_proxy keycloak:8080
+}

@@ -12,6 +12,7 @@ updates:
       - /services/gateway
       - /services/keycloak
       - /services/keycloak-config
+      - /services/proxy
       - /services/redis
       - /services/whoami
       - /tools/browser

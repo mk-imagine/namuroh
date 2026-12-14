@@ -2,7 +2,9 @@
 whoami, and signs out. Run by test.sh in two parts around a restart of the
 gateway and Redis: `-m before_restart`, then `-m after_restart`.
 
-Environment: GATEWAY (http://gateway:8000), KEYCLOAK (http://keycloak:8080),
+Environment: GATEWAY (https://namuroh.test), KEYCLOAK (https://auth.namuroh.test),
+both through Caddy, whose certificates come from its own local CA (the
+browser accepts them: ignore_https_errors);
 KC_LOCAL_TEST_PASSWORD, KC_BOOTSTRAP_ADMIN_PASSWORD, STATE_DIR (shared
 between the two parts), TOKEN_LIFESPAN (the gateway's access tokens, seconds).
 """
@@ -70,16 +72,36 @@ def at_keycloak_form(page: Page) -> bool:
 
 
 @pytest.mark.before_restart
+def test_https_only(browser: Browser):
+    """Caddy (#35): plain HTTP and www redirect to the HTTPS name, and every
+    answer carries HSTS."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    host = GATEWAY.removeprefix("https://")
+    for start in (f"http://{host}/whoami/me", f"https://www.{host}/whoami/me"):
+        r = ctx.request.get(start, max_redirects=0)
+        assert r.status in (301, 308), (start, r.status)
+        assert r.headers["location"] == f"{GATEWAY}/whoami/me", (start, r.headers["location"])
+    r = ctx.request.get(f"{GATEWAY}/login", max_redirects=0)
+    assert r.headers.get("strict-transport-security", "").startswith("max-age="), r.headers
+    r = ctx.request.get(f"{KEYCLOAK}/realms/namuroh/.well-known/openid-configuration")
+    assert r.ok and r.json()["issuer"] == f"{KEYCLOAK}/realms/namuroh", r.text()
+    assert r.headers.get("strict-transport-security", "").startswith("max-age="), r.headers
+    ctx.close()
+
+
+@pytest.mark.before_restart
 def test_sign_in_and_read(browser: Browser):
-    ctx = browser.new_context()
+    ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "alice")
     me = body_json(page)
     assert UUID.match(me["namuroh_uid"]), me
     assert me["groups"] == ["whoami"], me
     cookies = {c["name"]: c for c in ctx.cookies(GATEWAY)}
-    session = cookies["namuroh_session"]
-    assert session["httpOnly"] and session["sameSite"] == "Lax", session
+    # Over HTTPS: the __Host- prefix and Secure (#35).
+    session = cookies["__Host-namuroh_session"]
+    assert session["httpOnly"] and session["secure"] and session["sameSite"] == "Lax", session
+    assert session["path"] == "/" and not session["domain"].startswith("."), session
     assert not any("token" in c["name"].lower() for c in ctx.cookies()), "a token reached the browser"
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "alice-uid").write_text(me["namuroh_uid"])
@@ -89,7 +111,7 @@ def test_sign_in_and_read(browser: Browser):
 
 @pytest.mark.before_restart
 def test_write_and_read_a_note(browser: Browser):
-    ctx = browser.new_context(storage_state=ALICE)
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
     page.goto(f"{GATEWAY}/whoami/me")
     created = fetch(page, "/whoami/notes", "POST", {"text": "written from a browser"})
@@ -104,7 +126,7 @@ def test_write_and_read_a_note(browser: Browser):
 @pytest.mark.before_restart
 def test_cross_site_writes_refused(browser: Browser):
     """A write needs Origin equal to the gateway's own (#31)."""
-    ctx = browser.new_context(storage_state=ALICE)
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     for headers in ({"Origin": "http://evil.example"}, {}):
         r = ctx.request.post(f"{GATEWAY}/whoami/notes", data='{"text":"x"}',
                              headers={"Content-Type": "application/json", **headers}, max_redirects=0)
@@ -115,7 +137,7 @@ def test_cross_site_writes_refused(browser: Browser):
 @pytest.mark.before_restart
 def test_outside_the_group(browser: Browser):
     """carol is in no group: she signs in, and whoami refuses her."""
-    ctx = browser.new_context()
+    ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "carol")
     assert body_json(page) == {"error": "not allowed"}
@@ -127,7 +149,7 @@ def test_concurrent_refresh(browser: Browser):
     """Once the access token is about to expire, 20 requests at once all
     succeed: one refreshes the session, the others wait for it. With rotation
     on, a second refresh with the same token would end the session (#32)."""
-    ctx = browser.new_context(storage_state=ALICE)
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
     page.goto(f"{GATEWAY}/whoami/me")
     lifespan = int(os.environ["TOKEN_LIFESPAN"])
@@ -152,7 +174,7 @@ def test_concurrent_refresh(browser: Browser):
 @pytest.mark.after_restart
 def test_session_survives_restart(browser: Browser):
     """The gateway and Redis were restarted: alice is still signed in (#33)."""
-    ctx = browser.new_context(storage_state=ALICE)
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
     # The saved state holds Keycloak's cookie too, which would sign alice back
     # in without a password; so no request may reach Keycloak at all.
@@ -169,7 +191,7 @@ def test_session_survives_restart(browser: Browser):
 def test_sign_out(browser: Browser):
     """Signing out ends the gateway's session and Keycloak's: the next visit
     shows Keycloak's password form."""
-    ctx = browser.new_context(storage_state=ALICE)
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
     page.goto(f"{GATEWAY}/whoami/me")
     out = fetch(page, "/logout", "POST", None)
@@ -183,7 +205,7 @@ def test_sign_out(browser: Browser):
 def test_back_channel_logout(browser: Browser):
     """Ending alice's Keycloak sessions from Keycloak's admin API ends her
     gateway session too (#29)."""
-    ctx = browser.new_context()
+    ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "alice")
     admin = ctx.request.post(f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form={

@@ -11,7 +11,7 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0003](0003-migrations.md) | Migrations | S1, migrations | Accepted, revised 2026-12-12 |
 | [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted, revised 2026-12-14 |
 | [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted |
-| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-13 |
+| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-14 |
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted, revised 2026-12-13 |
 | [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-13 |
 | [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted |
@@ -22,4 +22,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
 | [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-14 |
-| [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted |
+| [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-14 |

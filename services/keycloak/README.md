@@ -18,7 +18,7 @@ Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime 
 3. **Keycloak** starts as the runtime user with `migration-strategy=validate`, and holds its 5 sessions, pinned (`KC_DB_POOL_*` all 5).
 4. **The realm** (#20): keycloak-config-cli (`services/keycloak-config/`) creates the realm from its file, or changes it to match. Keycloak's own import isn't used, since it skips a realm that exists.
 
-`tools/stack.sh up` runs all four. Locally, the issuer is `http://keycloak:8080/realms/namuroh`, inside the stack's network.
+`tools/stack.sh up` runs all four. Browsers reach Keycloak through Caddy (`services/proxy/`), so its issuer is its public name: `https://auth.namuroh.test/realms/namuroh` locally (`KC_HOSTNAME`). Services inside the network may still call `http://keycloak:8080` directly.
 
 **Settings that matter:**
 - `KC_DB_SCHEMA=SVC_KEYCLOAK`, in capitals, as Oracle stores it. Keycloak's index check passes the name to JDBC as written; in lower case it finds no index and reports every one missing (#21).

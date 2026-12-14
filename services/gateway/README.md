@@ -43,12 +43,13 @@ Redis's own setup (persistence, password, memory) is in `services/redis/`.
 | `REDIS_URL` | `redis://gateway:<password>@redis:6379` |
 | `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080` |
 | `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
+| `EXTRA_CA_FILE` | One more CA to trust, in PEM. The local stack sets it to Caddy's own CA (`services/proxy/`); production leaves it unset |
 
 ## Tests
 
 ```sh
 docker build --target test services/gateway   # rustfmt, clippy (warnings are errors), unit tests
-tools/browser/test.sh                         # a real browser through the whole stack (#34)
+tools/browser/test.sh                         # a real browser through the whole stack, behind Caddy over HTTPS (#34, #35)
 ```
 
 The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
