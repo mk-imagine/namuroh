@@ -32,7 +32,7 @@ The repository is private and owned by a personal account on the Pro plan, with 
 **The VM** holds the public key, and a classic token with only `read:packages`. Before deploying a digest, the deployer (#92) verifies its signature with the public key (`cosign verify --key … --insecure-ignore-tlog=true`), and checks that the signature's annotations name `main`. It refuses an image without a valid signature from `main`.
 
 **As built** (revision 2026-12-14, #91; `.github/workflows/release.yaml`, `tools/release/`):
-- **What a push releases:** each image whose paths changed (`tools/release/images.json`), or every image on a manual run. Images go to `ghcr.io/mk-imagine/namuroh-<name>`, tagged `sha-<commit>` and `main` for people; the digest is the release.
+- **What a push releases:** each image whose paths changed (`tools/release/images.json`) since the last release record's commit, or every image on a manual run, or when no record verifies (revision 2026-12-14, #92). Counting from the record, not the push's own "before", matters because GitHub keeps only the newest run waiting behind a running one, and cancels the rest: a cancelled run's changes, or a failed run's, are released by the next. Images go to `ghcr.io/mk-imagine/namuroh-<name>`, tagged `sha-<commit>` and `main` for people; the digest is the release.
 - **The annotations** are `commit=<sha>` and `ref=refs/heads/main`. `tools/release/verify.sh` accepts only `ref=refs/heads/main`, and a given commit when asked; the deployer uses the same script.
 - **The workflow is off until the repository variable `RELEASE_ENABLED` is true.** A workflow naming an environment that doesn't exist makes GitHub create it with no branch rule, so nothing names `release` before it exists, restricted to `main`, holding the key's secrets.
 - **cosign 3.1.6 runs in Docker,** pinned by digest, as whoever owns the caller's files, so the same scripts work on CI's rootful runners and under rootless Docker.
@@ -49,10 +49,11 @@ The repository is private and owned by a personal account on the Pro plan, with 
   - **The deployer itself,** the part that reads Vault and runs commands, is installed on the VM by its setup script (#126), with the public key and the timer. A change to it means running the setup script again.
   - **Before using a record's compose file, the deployer checks it against an allowlist** of ordinary container settings, and refuses the release otherwise. Refused: privileged mode, host folders, the host's network or process namespaces, added capabilities, devices and the Docker socket. Each image must be named by the record's digest. The one host folder a container gets is its own secret files (ADR 0013), mounted read-only by the deployer itself, never by the record. So the signing key chooses images and their ordinary settings, as before, and nothing more.
   - **Widening the allowlist,** for a service that needs more of the VM, is a change to the deployer, made deliberately.
-- **Keycloak upgrades wait for the schema backup** (decided 2026-12-14). ADR 0004 needs a backup of Keycloak's schema before each owner run, and the dump (ADR 0009, #94) isn't built yet.
-  - Until it is, the deployer installs Keycloak into an empty schema.
-  - It refuses a release that changes Keycloak's image once Keycloak's schema holds tables, with a message naming #94. It keeps Keycloak, and `keycloak-config`, which follows Keycloak's version, at their running digests, and deploys the rest.
-  - The check asks the database, not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install.
+- **Keycloak upgrades wait for the schema backup** (decided 2026-12-14). ADR 0004 needs a backup of Keycloak's schema before an upgrade's owner run, and the dump (ADR 0009, #94) isn't built yet. Until it is:
+  - The deployer installs Keycloak into an empty schema.
+  - It deploys a new Keycloak image whose version matches the one Keycloak's schema records. A rebuild at the same version, such as a new base image or driver, changes no tables.
+  - It refuses one whose version differs, with a message naming #94. It keeps Keycloak, and `keycloak-config`, which follows Keycloak's version, at their running digests, and deploys the rest.
+  - The check asks the database for the version Keycloak recorded in its own tables, not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install.
 
 ## Evidence
 
@@ -70,6 +71,8 @@ The CI spike, 2026-12-11, on this repository:
 | The same token, pushing or reading code | Refused both: "The token provided does not match expected scopes", and HTTP 404 |
 
 **The release scripts** (revision 2026-12-14), against a throwaway registry and throwaway keys, with cosign on a Docker network with no internet, so signing couldn't reach the public log: a release signed for `main` and a commit verifies; another commit, another key, an unsigned image and a signature recording another branch are each refused for that reason, as are a tag in place of a digest and a wrong password.
+
+**The release record** (revision 2026-12-14, #92), against the same throwaway registry: the first record needs every image; a later one keeps the previous digest of each image it didn't release; an unsigned image, one signed for another commit, or a missing one publishes nothing and leaves `main` on the last record; a record that doesn't verify counts as none.
 
 ## Consequences
 
