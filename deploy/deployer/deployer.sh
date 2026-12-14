@@ -3,12 +3,19 @@
 # release record, whole and in order. systemd runs it as root every few
 # minutes (namuroh-deployer.timer); nothing runs between deploys.
 #
-#   deployer.sh              deploy namuroh-release:main, if it isn't running
+#   deployer.sh              deploy namuroh-release:main, if it isn't running;
+#                            or, if it is, repair it: after a reboot, write
+#                            its secrets again and start its services
 #   deployer.sh deploy REF   deploy that record: a tag or @sha256:..., verified
 #                            like any other
-#   deployer.sh rollback     redeploy the record before the current one (#93);
-#                            migrations aren't undone (ADR 0003). The timer
-#                            then holds there until main names a newer record
+#   deployer.sh rollback [--accept-newer-schema]
+#                            redeploy the record before the current one (#93),
+#                            without its migrations: they're forward-only (ADR
+#                            0003), and the older runner would refuse a schema
+#                            ahead of its files. It first lists the migrations
+#                            the older release lacks, and stops unless told
+#                            to accept them. The timer then holds there until
+#                            main names a newer record
 #
 # Each deploy:
 #   1. verifies the record's signature (main), then every image it lists;
@@ -41,6 +48,8 @@ METADATA_PORT="${METADATA_PORT:-80}"
 RELEASE_TOOLS="${RELEASE_TOOLS:-$HERE/../../tools/release}"
 DOCKER_CLI_IMAGE="docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08"
 BUSYBOX_IMAGE="busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"
+# The metadata check's probe; tests replace it to see a probe that can't run.
+PROBE_IMAGE="${PROBE_IMAGE:-$BUSYBOX_IMAGE}"
 OCI_CLI_IMAGE="ghcr.io/oracle/oci-cli:20261209@sha256:4e34755e9e7515190a359b1e2ed227748d762428588aa4a52dbb7dc816f4c0e6"
 
 say() { echo "deployer: $*"; }
@@ -153,11 +162,30 @@ deploy() {
 
   # 4. No container may reach the metadata endpoint (ADR 0013).
   compose up --no-start --no-recreate >/dev/null 2>&1 || die "can't create the project's networks"
+  # nc exits 0 when it connects and 1 when it can't; anything else means the
+  # probe itself didn't run, which proves nothing either way.
   for net in $(plan networks); do
-    if docker run --rm --network "$net" "$BUSYBOX_IMAGE" nc -z -w 3 "$METADATA_HOST" "$METADATA_PORT"; then
-      die "a container on $net reaches $METADATA_HOST:$METADATA_PORT: the firewall rule (ADR 0013) is missing; nothing deployed"
-    fi
+    rc=0
+    docker run --rm --network "$net" "$PROBE_IMAGE" nc -z -w 3 "$METADATA_HOST" "$METADATA_PORT" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) die "a container on $net reaches $METADATA_HOST:$METADATA_PORT: the firewall rule (ADR 0013) is missing; nothing deployed" ;;
+      1) ;;
+      *) die "couldn't check whether a container on $net reaches $METADATA_HOST:$METADATA_PORT (the probe exited $rc); nothing deployed" ;;
+    esac
   done
+
+  # 4b. A rollback first asks the older release's runner which migrations it
+  #     lacks: the older code will run against them (ADR 0011, #93).
+  if [ "${SKIP_MIGRATIONS:-}" = rollback ] && has_step migrate; then
+    compose --profile deploy run --rm -T --no-deps migrate ahead /migrations > "$WORK/ahead" ||
+      die "can't ask the older release's runner which migrations it lacks; nothing rolled back"
+    if [ -s "$WORK/ahead" ]; then
+      say "the schema is ahead of this release by: $(tr '\n' ' ' < "$WORK/ahead")"
+      [ "${ACCEPT_NEWER_SCHEMA:-no}" = yes ] ||
+        die "not rolled back: its older code would run against those migrations. If it can, run: deployer.sh rollback --accept-newer-schema"
+      say "rolling back anyway (--accept-newer-schema); the schema stays ahead"
+    fi
+  fi
 
   # 5. Keycloak's version against its schema's (ADR 0011): an upgrade waits
   #    for a backup of the schema (#94).
@@ -173,7 +201,7 @@ deploy() {
       if [ "$have" = none ] || [ "$have" = "$want" ]; then
         keycloak_changed=yes
       elif [ -n "$old" ]; then
-        say "Keycloak $want waits for a backup of its schema, at $have (#94): keeping Keycloak and keycloak-config as they run"
+        say "Keycloak $want doesn't match its schema, at $have: keeping Keycloak and keycloak-config as they run (an upgrade waits for a backup of its schema, #94; Keycloak can't go back to an older version)"
         grep -v '^keycloak \|^keycloak-config ' "$RECORD/images" > "$RECORD/deploying"
         grep '^keycloak \|^keycloak-config ' "$previous_images" > "$WORK/kept"
         cat "$WORK/kept" >> "$RECORD/deploying"
@@ -189,7 +217,11 @@ deploy() {
   fi
 
   # 6. In order: migrations, Keycloak, its realm, then every other service.
-  if has_step migrate; then
+  if has_step migrate && [ "${SKIP_MIGRATIONS:-}" = rollback ]; then
+    say "migrations: not run by a rollback, and not undone; the schema stays ahead (ADR 0003)"
+  elif has_step migrate && [ "${SKIP_MIGRATIONS:-}" = repair ]; then
+    say "migrations: not run by a repair; the running release's are already applied"
+  elif has_step migrate; then
     say "migrations"
     compose --profile deploy run --rm -T --no-deps migrate || die "the migrations failed; services left as they were"
   fi
@@ -197,6 +229,10 @@ deploy() {
     say "Keycloak's owner run"
     compose stop keycloak >/dev/null 2>&1 || true
     compose --profile deploy run --rm -T --no-deps keycloak-owner || die "Keycloak's owner run failed"
+    compose up -d --no-deps --wait --wait-timeout 600 keycloak || die "Keycloak didn't become ready"
+  fi
+  # Keycloak up before its realm: a repair after a reboot finds it stopped.
+  if [ "$keycloak_changed" != yes ] && has_service keycloak; then
     compose up -d --no-deps --wait --wait-timeout 600 keycloak || die "Keycloak didn't become ready"
   fi
   if has_step keycloak-config; then
@@ -224,13 +260,34 @@ deploy() {
   say "running $record (commit $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$RECORD/files/release.json"))"
 }
 
+# What the running release lacks, if anything: a secret file, or a running
+# service. After a reboot /run is empty, so SECRETS_DIR is too, and Docker
+# can't restart a service whose secret is gone.
+needs_repair() {
+  RECORD="$STATE_DIR/records/${1##*@sha256:}"
+  if [ ! -f "$RECORD/plan.json" ] || [ ! -f "$RECORD/resolved.json" ]; then echo " its rendered files"; return; fi
+  running="$(compose ps --status running --services 2>/dev/null || true)"
+  for name in $(plan secrets); do [ -s "$SECRETS_DIR/$name" ] || printf ' secret %s' "$name"; done
+  for service in $(plan services); do printf '%s\n' "$running" | grep -qx "$service" || printf ' service %s' "$service"; done
+}
+
 case "${1:-update}" in
   update)
     digest="$(crane digest "$REGISTRY/namuroh-release:main")" || die "can't read $REGISTRY/namuroh-release:main"
     record="$REGISTRY/namuroh-release@$digest"
-    if [ "$record" = "$(running_record)" ]; then say "up to date: $record"; exit 0; fi
-    if [ "$record" = "$(cat "$STATE_DIR/rolled-back-from" 2>/dev/null || true)" ]; then
-      say "holding after a rollback: main is still $record, the release rolled back from"; exit 0
+    current="$(running_record)"
+    if [ -n "$current" ] && { [ "$record" = "$current" ] ||
+        [ "$record" = "$(cat "$STATE_DIR/rolled-back-from" 2>/dev/null || true)" ]; }; then
+      missing="$(needs_repair "$current")"
+      if [ -n "$missing" ]; then
+        say "repairing the running release, $current, which lacks:$missing"
+        SKIP_MIGRATIONS=repair deploy "$current"
+      elif [ "$record" = "$current" ]; then
+        say "up to date: $record"
+      else
+        say "holding after a rollback: main is still $record, the release rolled back from"
+      fi
+      exit 0
     fi
     deploy "$record"
     rm -f "$STATE_DIR/rolled-back-from" ;;
@@ -238,12 +295,18 @@ case "${1:-update}" in
     [ $# -eq 2 ] || die "usage: deployer.sh deploy REF"
     case "$2" in "$REGISTRY/namuroh-release:"*|"$REGISTRY/namuroh-release@sha256:"*) ;; *) die "not a release record: $2" ;; esac
     digest="$(crane digest "$2")" || die "can't read $2"
-    deploy "$REGISTRY/namuroh-release@$digest" ;;
+    deploy "$REGISTRY/namuroh-release@$digest"
+    rm -f "$STATE_DIR/rolled-back-from" ;;
   rollback)
+    case "${2:-}" in
+      "") ;;
+      --accept-newer-schema) ACCEPT_NEWER_SCHEMA=yes ;;
+      *) die "usage: deployer.sh rollback [--accept-newer-schema]" ;;
+    esac
     previous="$(cat "$STATE_DIR/previous" 2>/dev/null)" || die "no earlier release to go back to"
     from="$(running_record)"
-    deploy "$previous"
+    SKIP_MIGRATIONS=rollback deploy "$previous"
     echo "$from" > "$STATE_DIR/rolled-back-from" ;;
   *)
-    die "usage: deployer.sh [update | deploy REF | rollback]" ;;
+    die "usage: deployer.sh [update | deploy REF | rollback [--accept-newer-schema]]" ;;
 esac

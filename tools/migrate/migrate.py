@@ -311,6 +311,41 @@ def run(command: str, root: Path, env: Mapping[str, str], lock_timeout: int, cou
         admin.close()  # ends the session, which releases the lock
 
 
+def ahead(root: Path, env: Mapping[str, str]) -> int:
+    """Prints each migration the database has recorded that this tree doesn't
+    have, as `folder/file`, one a line; nothing when the schema isn't ahead.
+
+    Before a rollback, the deployer asks the older release's runner (ADR
+    0011, #93): those are the changes its older code will run against. Read
+    as ADMIN, from every schema's history table, so a schema the older tree
+    has no folder for counts too.
+    """
+    try:
+        folders = rules.load(root)
+    except rules.RuleError as e:
+        return report(e.problems)
+    if missing := [v for v in ("DB_DSN", "ADMIN_USER", "ADMIN_PASSWORD") if not env.get(v)]:
+        return report([f"set {', '.join(missing)}"])
+    on_disk = {m.path for files in folders.values() for m in files}
+    admin_owner = env["ADMIN_USER"].upper()
+    found = []
+    try:
+        with connect(env, env["ADMIN_USER"], env["ADMIN_PASSWORD"]) as admin, admin.cursor() as cur:
+            cur.execute("select owner from all_tables where table_name = 'SCHEMA_MIGRATIONS' order by owner")
+            for (owner,) in cur.fetchall():
+                if not re.fullmatch(r"[A-Z][A-Z0-9_$#]{0,127}", owner):
+                    continue
+                folder = rules.ADMIN_FOLDER if owner == admin_owner else owner.lower()
+                cur.execute(f'select filename from "{owner}".schema_migrations order by filename')
+                found += [f"{folder}/{name}" for (name,) in cur.fetchall() if f"{folder}/{name}" not in on_disk]
+    except oracledb.DatabaseError as e:
+        return report([first_line(e)])
+    # The admin folder first, as the runner applies it.
+    for path in sorted(found, key=lambda p: (not p.startswith(f"{rules.ADMIN_FOLDER}/"), p)):
+        print(path, flush=True)
+    return EXIT_OK
+
+
 def keycloak_version(env: Mapping[str, str]) -> int:
     """Prints the Keycloak version its schema records (its MIGRATION_MODEL
     table, newest row), or `none` for an empty schema. The deployer asks
@@ -344,8 +379,8 @@ def report(problems: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Apply namuroh's migrations (ADR 0003).")
-    parser.add_argument("command", choices=["plan", "apply", "keycloak-version"])
-    parser.add_argument("migrations", type=Path, nargs="?", help="the migrations folder (plan and apply)")
+    parser.add_argument("command", choices=["plan", "apply", "ahead", "keycloak-version"])
+    parser.add_argument("migrations", type=Path, nargs="?", help="the migrations folder (plan, apply, ahead)")
     parser.add_argument("--lock-timeout", type=int, default=30, metavar="SECONDS",
                         help="how long to wait for another run to finish (default 30)")
     parser.add_argument("--count-ddl", action="store_true",
@@ -359,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
         return keycloak_version(env)
     if args.migrations is None:
         parser.error(f"{args.command} needs the migrations folder")
+    if args.command == "ahead":
+        return ahead(args.migrations, env)
     return run(args.command, args.migrations, env, args.lock_timeout, args.count_ddl)
 
 

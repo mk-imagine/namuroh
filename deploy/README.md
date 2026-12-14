@@ -20,19 +20,22 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013).
-5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule).
+5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
 6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
 7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
 A failure stops the run where it is, and the next run tries again. Migrations aren't undone (ADR 0003).
 
+**When nothing new is released,** each run still checks the running release is whole: every secret file there, every service running. A reboot empties `/run`, and so `SECRETS_DIR`, and Docker can't restart a service whose secret is gone. So the first run after a reboot (the timer runs two minutes after boot) redeploys the running release: it writes the secrets again and starts each service, without the migrations, which are already applied.
+
 ```sh
 deployer.sh                 # deploy namuroh-release:main, if it isn't running
 deployer.sh deploy REF      # deploy that record (a tag or @sha256:...), verified like any other
-deployer.sh rollback        # redeploy the record before the current one (#93)
+deployer.sh rollback        # redeploy the record before the current one, without its migrations (#93)
+deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahead of it
 ```
 
-**After a rollback,** the timer holds there while `main` is still the release rolled back from, and deploys the next newer one.
+**After a rollback,** the timer holds there while `main` is still the release rolled back from, and deploys the next newer one. See [Rolling back](#rolling-back).
 
 **Its state** is in `STATE_DIR`: `current`, `previous`, and each one's rendered files under `records/`.
 
@@ -60,19 +63,56 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist and the record's images
-deploy/deployer/test.sh                                          # 34 checks
+deploy/deployer/test.sh                                          # 54 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
 - **A first deploy:** it runs in order, the secret arrives as a file, and the next run finds nothing to do.
 - **A changed service:** only that service restarts.
-- **Rollback,** and the timer holding after it.
+- **Rollback:** over a newer schema it stops, naming the migrations the older release lacks, unless told to accept them. It skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
+- **A probe that can't run:** refused, like a reachable endpoint.
+- **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/variables.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
 CI's `deployer` job runs all three on PRs that touch `deploy/`, `tools/release/` or `infra/variables.tf`.
+
+## Rolling back
+
+A rollback redeploys the release that ran before the current one (#93). It's for a release that broke something a fix can't reach soon. It's not for bad data: a rollback changes only which images run.
+
+**To roll back,** sign in to the VM over WireGuard (`infra/README.md`, "Admin access"), then:
+
+```sh
+sudo /opt/namuroh/deploy/deployer/deployer.sh rollback
+```
+
+It verifies the earlier record and its images like any deploy. Then it asks the earlier release's migration runner which migrations the database has that it doesn't (`migrate ahead`). If there are any, it names them and stops: the older code would run against those changes. If it can, run it again with `--accept-newer-schema`. Then it deploys the earlier release in order, apart from the migrations. It prints `running <record> (commit <sha>)` when it's done. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below).
+
+**What a rollback doesn't undo:**
+- **Data.** Restoring a schema from its backup, the data with it, is a separate step for when the data itself must go back, losing every write since. It comes with the backups (#94).
+- **The migrations.** They're forward-only (ADR 0003), so a rollback doesn't run them. The older runner would refuse anyway: the schema holds migrations its files don't have. The older release runs on the newer schema, so a rollback works only when it can.
+  - An additive migration, such as a new table or a new column with a default, is fine.
+  - A dropped or renamed column isn't: roll forward with a fix instead.
+- **Keycloak's schema.** Keycloak can't run an older version against a newer schema, so if the release rolled back from upgraded Keycloak, the deployer keeps the newer Keycloak and keycloak-config, and says so.
+- **Secrets.** They're read from Vault's current versions at every deploy. A rotation is undone in Vault (ADR 0013), not by a rollback.
+
+The realm does go back: keycloak-config applies the older release's realm file.
+
+**Afterward,** the timer holds on the rolled-back release while `main` is still the release rolled back from, so the next run doesn't undo the rollback. Merging a fix publishes a newer record, which the timer deploys as usual, ending the hold.
+
+**Going forward again by hand,** to the release rolled back from, or to any earlier one, by its record:
+
+```sh
+sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-release:main
+sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-release:sha-<commit>
+```
+
+Each Release run's summary names its record, and each record is tagged `sha-<commit>`. An ordinary deploy runs the migrations, so it can't go back past a migration; that's what `rollback` is for.
+
+**Running `rollback` twice** goes back to where it started: the record before is then the one rolled back from.
 
 ## Production's compose file
 

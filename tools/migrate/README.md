@@ -12,6 +12,7 @@ docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuro
 
 - **The migrations are in the image,** at `/migrations`, from the build context `migrations` (`--build-context migrations=migrations`), so production runs the ones its release was built from (#92). Mounting a folder at `/migrations`, as above and in the local stack, takes their place.
 - `plan` checks everything and lists the files it would apply. `apply` checks everything, then applies.
+- `ahead` prints each migration the database has recorded that this tree doesn't have, as `folder/file`, one a line, and nothing when the schema isn't ahead. Before a rollback, the deployer asks the older release's runner: those are the changes the older code will run against (ADR 0011).
 - `keycloak-version` (no folder) prints the Keycloak version its schema records, from Keycloak's own `MIGRATION_MODEL` table, or `none` for an empty schema. The deployer asks before an owner run, since an upgrade waits for a backup of the schema (ADR 0011). `KEYCLOAK_SCHEMA` names the schema, `svc_keycloak` by default.
 - Every check runs before anything is applied:
   - file and folder names;
