@@ -32,6 +32,7 @@ A failure stops the run where it is, and the next run tries again. Migrations ar
 deployer.sh                 # deploy namuroh-release:main, if it isn't running
 deployer.sh deploy REF      # deploy that record (a tag or @sha256:...), verified like any other
 deployer.sh rollback        # redeploy the record before the current one, without its migrations (#93)
+deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahead of it
 ```
 
 **After a rollback,** the timer holds there while `main` is still the release rolled back from, and deploys the next newer one. See [Rolling back](#rolling-back).
@@ -62,13 +63,13 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist and the record's images
-deploy/deployer/test.sh                                          # 49 checks
+deploy/deployer/test.sh                                          # 54 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
 - **A first deploy:** it runs in order, the secret arrives as a file, and the next run finds nothing to do.
 - **A changed service:** only that service restarts.
-- **Rollback:** it skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
+- **Rollback:** over a newer schema it stops, naming the migrations the older release lacks, unless told to accept them. It skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
 - **A probe that can't run:** refused, like a reachable endpoint.
 - **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
@@ -88,9 +89,10 @@ A rollback redeploys the release that ran before the current one (#93). It's for
 sudo /opt/namuroh/deploy/deployer/deployer.sh rollback
 ```
 
-It verifies the earlier record and its images like any deploy, then deploys them in order, apart from the migrations. It prints `running <record> (commit <sha>)` when it's done. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below).
+It verifies the earlier record and its images like any deploy. Then it asks the earlier release's migration runner which migrations the database has that it doesn't (`migrate ahead`). If there are any, it names them and stops: the older code would run against those changes. If it can, run it again with `--accept-newer-schema`. Then it deploys the earlier release in order, apart from the migrations. It prints `running <record> (commit <sha>)` when it's done. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below).
 
 **What a rollback doesn't undo:**
+- **Data.** Restoring a schema from its backup, the data with it, is a separate step for when the data itself must go back, losing every write since. It comes with the backups (#94).
 - **The migrations.** They're forward-only (ADR 0003), so a rollback doesn't run them. The older runner would refuse anyway: the schema holds migrations its files don't have. The older release runs on the newer schema, so a rollback works only when it can.
   - An additive migration, such as a new table or a new column with a default, is fine.
   - A dropped or renamed column isn't: roll forward with a fix instead.

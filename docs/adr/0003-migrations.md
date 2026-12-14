@@ -1,6 +1,6 @@
 # ADR 0003: Migrations
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12** (proposed and accepted the same day): one run at a time (#17), and one statement per file with CI's DDL check (#14), from the migrations spike.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12** (proposed and accepted the same day): one run at a time (#17), and one statement per file with CI's DDL check (#14), from the migrations spike. **Revised 2026-12-14** (proposed and accepted the same day): an open question from rollback (#93).
 **Spikes:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`. The migrations spike (`spikes/migrations/`) tested the run lock and one-statement files.
 
 ## Context
@@ -55,5 +55,7 @@ Most likely first. The fixes are proposals for Phase 1.
 9. **Deleted or renamed files** that were already applied aren't reported. *Fix:* the runner lists recorded files missing from disk.
 
 ## Open, for Phase 1
+
+- **Whether each migration must work with the release before it** (revision 2026-12-14, proposed; #93). A rollback redeploys the release before without running migrations (ADR 0011), so the older code runs on the newer schema. Additive migrations allow that; a dropped or renamed column doesn't, and needs a fix that moves forward instead. A rule such as expand-then-contract (add first, remove only in a later release) would make every rollback safe, at the cost of two releases for each removal. Until then, a rollback names the migrations the older release lacks and stops unless told to accept them (ADR 0011).
 
 - Whether CI's DDL check counts JavaScript modules (`CREATE MLE MODULE`) correctly: the Oracle Free image refused them (`ORA-00439: feature not enabled: MLE`). The check sees only the path CI ran, so a block with an `IF` could still do more in production.

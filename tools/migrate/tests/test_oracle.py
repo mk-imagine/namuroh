@@ -245,3 +245,21 @@ def test_keycloak_version_refuses_an_odd_schema_name(env):
     got = subprocess.run([sys.executable, str(RUNNER), "keycloak-version"], env={**env, "KEYCLOAK_SCHEMA": "x; drop"},
                          capture_output=True, text=True, timeout=60)
     assert got.returncode == migrate.EXIT_FAILED and "isn't a schema name" in got.stderr
+
+
+def test_ahead_lists_what_the_database_has_and_the_tree_does_not(tmp_path, env):
+    """Before a rollback (ADR 0011, #93): the migrations an older tree lacks."""
+    full = tree(tmp_path / "full", {**ADMIN_FILES, "svc_t1/001_notes.sql": "create table notes (id number primary key);\n",
+                                    "svc_t1/002_tags.sql": "create table tags (id number primary key);\n"})
+    assert run(full, env).returncode == 0
+    older = tree(tmp_path / "older", {**ADMIN_FILES, "svc_t1/001_notes.sql": "create table notes (id number primary key);\n"})
+    ahead = lambda root: subprocess.run([sys.executable, str(RUNNER), "ahead", str(root)], env=env,  # noqa: E731
+                                        capture_output=True, text=True, timeout=120)
+    got = ahead(older)
+    assert (got.returncode, got.stdout) == (0, "svc_t1/002_tags.sql\n"), got.stderr
+    got = ahead(full)
+    assert (got.returncode, got.stdout) == (0, ""), got.stderr
+    oldest = tree(tmp_path / "oldest", {"_admin/001_svc_t1.sql": ADMIN_FILES["_admin/001_svc_t1.sql"]})
+    got = ahead(oldest)
+    assert got.returncode == 0 and got.stdout.splitlines() == [
+        "_admin/002_svc_t1_grants.sql", "svc_t1/001_notes.sql", "svc_t1/002_tags.sql"], (got.stdout, got.stderr)

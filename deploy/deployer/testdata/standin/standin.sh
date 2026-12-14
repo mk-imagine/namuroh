@@ -15,6 +15,11 @@ case "$1" in
     fi
     echo "$2 $V" >> /events/log ;;
   keycloak-version) cat /events/kc-schema 2>/dev/null || echo none ;;
+  # The migrations the schema has and these files don't, as the real
+  # runner's `ahead` lists them.
+  ahead)
+    at="$(cat /events/schema 2>/dev/null || echo "$V")"
+    [ "$(printf '%s\n%s\n' "$at" "$V" | sort | tail -1)" = "$V" ] || echo "svc_test/$at.sql" ;;
   owner) echo "$V" > /events/kc-schema; echo "keycloak-owner $V" >> /events/log ;;
   serve)
     extra=""

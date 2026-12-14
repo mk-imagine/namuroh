@@ -8,11 +8,14 @@
 #                            its secrets again and start its services
 #   deployer.sh deploy REF   deploy that record: a tag or @sha256:..., verified
 #                            like any other
-#   deployer.sh rollback     redeploy the record before the current one (#93),
+#   deployer.sh rollback [--accept-newer-schema]
+#                            redeploy the record before the current one (#93),
 #                            without its migrations: they're forward-only (ADR
 #                            0003), and the older runner would refuse a schema
-#                            ahead of its files. The timer then holds there
-#                            until main names a newer record
+#                            ahead of its files. It first lists the migrations
+#                            the older release lacks, and stops unless told
+#                            to accept them. The timer then holds there until
+#                            main names a newer record
 #
 # Each deploy:
 #   1. verifies the record's signature (main), then every image it lists;
@@ -171,6 +174,19 @@ deploy() {
     esac
   done
 
+  # 4b. A rollback first asks the older release's runner which migrations it
+  #     lacks: the older code will run against them (ADR 0011, #93).
+  if [ "${SKIP_MIGRATIONS:-}" = rollback ] && has_step migrate; then
+    compose --profile deploy run --rm -T --no-deps migrate ahead /migrations > "$WORK/ahead" ||
+      die "can't ask the older release's runner which migrations it lacks; nothing rolled back"
+    if [ -s "$WORK/ahead" ]; then
+      say "the schema is ahead of this release by: $(tr '\n' ' ' < "$WORK/ahead")"
+      [ "${ACCEPT_NEWER_SCHEMA:-no}" = yes ] ||
+        die "not rolled back: its older code would run against those migrations. If it can, run: deployer.sh rollback --accept-newer-schema"
+      say "rolling back anyway (--accept-newer-schema); the schema stays ahead"
+    fi
+  fi
+
   # 5. Keycloak's version against its schema's (ADR 0011): an upgrade waits
   #    for a backup of the schema (#94).
   keycloak_changed=no
@@ -282,10 +298,15 @@ case "${1:-update}" in
     deploy "$REGISTRY/namuroh-release@$digest"
     rm -f "$STATE_DIR/rolled-back-from" ;;
   rollback)
+    case "${2:-}" in
+      "") ;;
+      --accept-newer-schema) ACCEPT_NEWER_SCHEMA=yes ;;
+      *) die "usage: deployer.sh rollback [--accept-newer-schema]" ;;
+    esac
     previous="$(cat "$STATE_DIR/previous" 2>/dev/null)" || die "no earlier release to go back to"
     from="$(running_record)"
     SKIP_MIGRATIONS=rollback deploy "$previous"
     echo "$from" > "$STATE_DIR/rolled-back-from" ;;
   *)
-    die "usage: deployer.sh [update | deploy REF | rollback]" ;;
+    die "usage: deployer.sh [update | deploy REF | rollback [--accept-newer-schema]]" ;;
 esac

@@ -7,8 +7,9 @@
 #   Keycloak, its realm, then whoami with its secret, as a file, and a
 #   setting; a second run finds nothing to do;
 #   a release changing whoami restarts whoami alone, after the migrations;
-#   a rollback (#93) redeploys the release before without its migrations,
-#   which its older runner would refuse, and holds there while main is still
+#   a rollback (#93) over a newer schema stops, naming the migrations the
+#   release before lacks, unless told to accept them; then it redeploys that
+#   release without its migrations, which its older runner would refuse, and holds there while main is still
 #   the release rolled back from; the same release deployed as an ordinary
 #   deploy is refused at the migrations; a newer release ends the hold;
 #   a Keycloak of another version than its schema's is held back (#94); a
@@ -163,7 +164,12 @@ check "a migration and whoami changed: migrations and realm, then whoami alone" 
 check "a migration and whoami changed: R2 is current" is "$(current)" "$R2"
 
 mark
-check "rollback (#93): redeploys R1" ok rollback
+check "rollback (#93) over a newer schema: refused without the flag" refused rollback
+check "  ... naming the migration R1 lacks" said "the schema is ahead of this release by: svc_test/v2.sql"
+check "  ... with nothing run" added_is ""
+check "  ... and R2 still current" is "$(current)" "$R2"
+check "rollback with --accept-newer-schema: redeploys R1" ok rollback --accept-newer-schema
+check "  ... saying so" said "rolling back anyway"
 check "rollback: skips the migrations, which R1's runner would refuse; whoami back to v1" \
   added_is "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
 check "rollback: says the migrations stay" said "not run by a rollback, and not undone"
