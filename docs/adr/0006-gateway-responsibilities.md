@@ -1,6 +1,6 @@
 # ADR 0006: Gateway responsibilities
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34).
 **Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -18,16 +18,24 @@ The plan decides that the gateway handles browser sign-in, and that services onl
 2. **The ID token check:** signature, issuer, audience, expiry and nonce, through the library. **It re-fetches the issuer's keys itself on a signature failure,** at most once a minute (10 s in S3), and checks again. `openidconnect` keeps the keys from discovery, so without this every sign-in after a key rotation would fail until a restart.
 3. **Sessions, server-side.**
    - Each session lives in Redis under 256 random bits, a new ID at every sign-in.
-   - The cookie is `HttpOnly; SameSite=Lax; Secure; Path=/`.
+   - The cookie is `HttpOnly; SameSite=Lax; Secure; Path=/`, named with the `__Host-` prefix over HTTPS, which binds it to the gateway's host.
    - Tokens never reach the browser.
+   - **Only a sign-in and a refresh write a session** (revision 2026-12-13). Per-service tokens have keys of their own (`token:{id}:{service}`), so a slow request can't write back a refresh token that was rotated away.
+   - **Redis** (revision 2026-12-13, #30): an append-only file synced every second, so a restart of Redis, the gateway or the VM keeps everyone signed in; 128 MB, and since every key has a TTL, pressure drops the keys nearest expiry first (`volatile-ttl`); the default user off, and one ACL user for the gateway, limited to its key prefixes and without dangerous or admin commands. No port is published.
 4. **Forwarding, with one token per service** (plan, decisions table).
    - For each service, the gateway exchanges the user's access token for one with that service's audience alone (standard token exchange, RFC 8693). It caches the result per session and service until 30 s before it expires.
-   - It forwards only `Authorization: Bearer`, never the browser's cookies or other headers.
-5. **Token lifetimes.** It refreshes the access token 30 s before it expires. If the refresh fails, it deletes the session and sends the user to sign in.
+   - It forwards the bearer token, and from the browser only `Content-Type` and `Accept`, so bodies keep their meaning (revision 2026-12-13; before, the bearer token alone). Never the browser's cookies or other headers. Back come the status, `Content-Type`, `Cache-Control` and the body.
+   - **Every method,** with bodies streamed both ways, up to 10 MiB (revision 2026-12-13, #31).
+   - **Writes need `Origin` equal to the gateway's own** (revision 2026-12-13, #31): every method but GET, HEAD and OPTIONS, and a write with no `Origin` is refused too. `SameSite=Lax` keeps the cookie off cross-site POSTs; this is the second layer.
+   - **Not signed in:** a GET or HEAD goes to sign-in and returns to the same path; any other method gets 401, since a redirect would lose its body.
+5. **Token lifetimes.** It refreshes the access token 30 s before it expires. If Keycloak refuses the refresh, it deletes the session and sends the user to sign in; if Keycloak can't be reached, the session stays and the request gets 503.
+   - **Refresh tokens rotate** (decided 2026-12-13, #32): the realm revokes each refresh token once it's used (`revokeRefreshToken`, no reuse), so a stolen one is caught the next time either copy is used.
+   - **One refresh per session at a time.** The request that refreshes holds a lock in Redis (`lock:{id}`, 10 s at most); other requests for that session wait for its result, up to 8 s, rather than refreshing with a token that's about to stop working.
 6. **Sign-out,** by POST.
    - It deletes the session and clears the cookie.
    - It ends Keycloak's session server to server, with the refresh token. Otherwise the next sign-in would pass through Keycloak without a password.
 7. **Local redirects only.** After sign-in it returns the user only to a path on its own site.
+8. **Back-channel logout** (revision 2026-12-13, #29). When a Keycloak session ends elsewhere (an admin action, a sign-out in another client), Keycloak posts a logout token to `/backchannel-logout`. The gateway checks it (RS256 under the issuer's keys, fetched again for an unknown key ID at most once a minute; the issuer; its own client as audience; `iat`; the back-channel event; a `sid`; no nonce) and deletes every gateway session started under that `sid`, which it records at sign-in. jsonwebtoken doesn't enforce `iat` itself, so the gateway checks it.
 
 **It takes as configuration:** the issuer, its own public URL, its client ID and secret, Redis's URL, and the map of services (name, audience, URL).
 
@@ -48,6 +56,27 @@ S3, locally, from an empty database:
 
 Sizes: a 46.5 MB image (distroless), 1.4 MiB of memory at idle.
 
+**Built** (#87, 2026-12-13, arm64, the local stack from empty), checked in CI by `tools/browser/test.sh`, a real browser (Playwright, Chromium) inside the stack's network:
+
+| Check | Result |
+|---|---|
+| Sign-in: the gateway, Keycloak's form, back to the page | Pass; whoami names alice by `namuroh_uid`, with `groups: ["whoami"]` |
+| The cookie | `HttpOnly`, `SameSite=Lax`; no token reaches the browser |
+| A note written with `fetch` from the page, then read back | 201, then listed first |
+| A write from another origin, or with no `Origin` | 403 both |
+| carol, in no group | Signs in; whoami answers 403 |
+| 20 requests at once as the access token nears expiry | All 200; one refresh in the gateway's log, none refused |
+| The gateway and Redis restarted | Still signed in, with no request reaching Keycloak |
+| Sign-out | Ends both sessions: the next visit shows Keycloak's password form |
+| alice's sessions ended through Keycloak's admin API | The gateway's session ends too, within 10 s (back-channel logout) |
+
+The image is 62.6 MB (distroless cc). Its unit tests cover the configuration, local redirects, the `Origin` check, the cookie, the logout token's checks, and the refresh lock: 20 concurrent requests against a fake issuer that rotates its tokens, as Keycloak does, refresh once; without the lock, the same race ends the session.
+
+**Mutation checks.** Each change below was made on purpose, and the tests failed:
+- Redis without persistence: the restart check, since the session had to be remade through Keycloak. An earlier version of that check passed anyway, because the browser's Keycloak cookie signed alice back in without a password; it now refuses any request to Keycloak.
+- Back-channel logout ignored: the back-channel check.
+- The refresh lock removed: the unit test every time. The browser check only sometimes (in 2 of 4 runs), since it depends on the requests' timing; Chromium also holds identical GETs back behind its cache, so the check sends a distinct URL per request, uncached.
+
 ## Consequences
 
 - **What Keycloak sees per signed-in user:**
@@ -60,12 +89,13 @@ Sizes: a 46.5 MB image (distroless), 1.4 MiB of memory at idle.
 
 ## Open, for Phase 1
 
-- **Back-channel logout:** Keycloak calls the gateway when a Keycloak session ends (an admin action, a sign-out elsewhere), and the gateway drops every session tied to it.
-- **Redis:** persistence or none, a password, and memory limits.
-- **Methods other than GET,** request bodies and streaming, and how they're protected against cross-site requests. `SameSite=Lax` already keeps the cookie off cross-site POSTs; an `Origin` check would add a second layer.
-- **Concurrent refreshes.** Keycloak doesn't revoke a refresh token when it's used, by default. If that's turned on, two requests refreshing at once would race.
+- **Back-channel logout.** *Done (revision 2026-12-13, #29):* item 8.
+- **Redis.** *Decided (revision 2026-12-13, #30):* item 3.
+- **Methods other than GET.** *Done (revision 2026-12-13, #31):* item 4.
+- **Concurrent refreshes.** *Decided (revision 2026-12-13, #32):* rotation on, one refresh per session at a time (item 5).
 - **Not yet tested:**
-  - a gateway restart with sessions intact;
-  - a real browser (Playwright);
-  - TLS in front of the gateway;
-  - rate limiting.
+  - a gateway restart with sessions intact. *Tested (revision 2026-12-13, #33),* with Redis restarted too;
+  - a real browser. *Tested (revision 2026-12-13, #34)*;
+  - TLS in front of the gateway (#35);
+  - rate limiting (#36), decided to come with the TLS proxy, since the client's address comes from it.
+- **The browser's own address for Keycloak.** Locally, the browser test runs inside the stack's network, where Keycloak is `http://keycloak:8080` for the gateway and the browser alike. A browser outside it, such as a developer's, needs Keycloak and the gateway under names it can reach; production has them (ADR 0014).

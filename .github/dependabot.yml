@@ -9,8 +9,11 @@ version: 2
 updates:
   - package-ecosystem: docker
     directories:
+      - /services/gateway
       - /services/keycloak
+      - /services/redis
       - /services/whoami
+      - /tools/browser
       - /tools/conformance
       - /tools/contracts
       - /tools/migrate
@@ -33,9 +36,21 @@ updates:
     commit-message:
       prefix: deps
 
+  - package-ecosystem: cargo
+    directories:
+      - /services/gateway
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+
   # requirements.in, compiled with hashes into requirements.txt by pip-compile.
   - package-ecosystem: pip
     directories:
+      - /tools/browser
       - /tools/conformance
       - /tools/contracts
       - /tools/migrate

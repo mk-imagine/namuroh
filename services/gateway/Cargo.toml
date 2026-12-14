@@ -1,0 +1,35 @@
+[package]
+name = "gateway"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "namuroh's gateway (ADR 0006): browser sign-in, sessions in Redis, one exchanged token per service."
+
+[dependencies]
+axum = "0.8.9"
+base64 = "0.22"
+futures-util = "0.3.34"
+# The one OpenID Connect client library (ADR 0006). Its oauth2 5 uses reqwest
+# 0.12, so the gateway uses the same reqwest, with rustls and no OpenSSL.
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
+# Back-channel logout tokens (#29), checked against the issuer's keys.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+rand = "0.8"
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "connection-manager"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time", "io-util"] }
+tower-http = { version = "0.7.1", features = ["limit"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
+url = "2.5.9"
+
+[dev-dependencies]
+# PEM keys, for the logout token's tests only.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

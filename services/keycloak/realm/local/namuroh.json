@@ -28,7 +28,11 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "standard.token.exchange.enabled": "true"
+        "standard.token.exchange.enabled": "true",
+        "backchannel.logout.url": "${KC_GATEWAY_BACKCHANNEL_URL}",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false",
+        "access.token.lifespan": "${KC_GATEWAY_TOKEN_LIFESPAN}"
       },
       "protocolMappers": [
         {
@@ -69,7 +73,8 @@
             "introspection.token.claim": "true"
           }
         }
-      ]
+      ],
+      "frontchannelLogout": false
     },
     {
       "clientId": "whoami",
@@ -174,5 +179,7 @@
       ],
       "groups": []
     }
-  ]
+  ],
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0
 }

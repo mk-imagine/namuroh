@@ -1,0 +1,69 @@
+#!/bin/sh
+# The browser test (#34), and #87's "done when": a real browser signs in
+# through the gateway, uses whoami, and signs out. The whole local stack runs
+# from empty as its own Compose project. Between the test's two parts, the
+# gateway and Redis restart, and sessions must survive (#33). Afterward, the
+# gateway's log must show one refresh for the 20 requests at once (#32).
+# Needs only Docker.
+set -eu
+cd "$(dirname "$0")"
+ROOT="$(cd ../.. && pwd)"
+RUN_ID="browser-test-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+ENV_FILE="$(mktemp)"
+LOG="$(mktemp)"
+# Short access tokens, so the test sees a refresh within a minute.
+export KC_GATEWAY_TOKEN_LIFESPAN=45
+compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+  compose --profile deploy down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+  docker volume rm -f "$RUN_ID-state" >/dev/null 2>&1 || true
+  docker rmi -f "$RUN_ID" >/dev/null 2>&1 || true
+  rm -f "$ENV_FILE" "$LOG"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+../stack.sh env "$ENV_FILE"
+set -a
+# shellcheck source=/dev/null # a temporary file tools/stack.sh writes
+. "$ENV_FILE"
+set +a
+docker build -q -t "$RUN_ID" . >/dev/null
+compose --profile deploy build -q
+compose up -d --quiet-pull --wait db
+compose run --rm -T migrate >/dev/null
+compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
+compose up -d --wait keycloak
+compose up -d whoami
+compose up -d --wait redis gateway
+
+browser() {
+  docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
+    -e GATEWAY=http://gateway:8000 -e KEYCLOAK=http://keycloak:8080 -e STATE_DIR=/state \
+    -e TOKEN_LIFESPAN="$KC_GATEWAY_TOKEN_LIFESPAN" -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+    "$RUN_ID" "$@"
+}
+# The state volume is written by the test's own user.
+docker run --rm -v "$RUN_ID-state:/state" --entrypoint chown "$RUN_ID" pwuser /state 2>/dev/null ||
+  docker run --rm -u 0 -v "$RUN_ID-state:/state" --entrypoint chown "$RUN_ID" pwuser /state
+
+status=0
+browser -m before_restart || status=$?
+compose restart redis gateway >/dev/null
+compose up -d --wait redis gateway
+browser -m after_restart || status=$?
+
+compose logs --no-color gateway > "$LOG"
+refreshes=$(grep -c '"refreshed a session"' "$LOG" || true)
+echo "gateway: $refreshes refreshes"
+if [ "$refreshes" -lt 1 ]; then
+  echo "FAIL: no refresh happened, so the concurrent-refresh test proved nothing" >&2
+  status=1
+fi
+if grep -q 'refresh refused' "$LOG"; then
+  echo "FAIL: a refresh was refused, so a session ended (#32)" >&2
+  status=1
+fi
+if [ -n "${KEEP_LOG:-}" ]; then cp "$LOG" "$KEEP_LOG"; fi
+exit "$status"

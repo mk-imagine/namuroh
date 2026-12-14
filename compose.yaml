@@ -1,5 +1,5 @@
-# The local stack (#84): Oracle Free, the migrations, Keycloak and whoami;
-# Redis and the gateway join it during Phase 1. Every run starts from empty,
+# The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, Redis
+# and the gateway. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
 # up`, which writes the passwords and secrets to .env (gitignored) first.
 
@@ -91,7 +91,11 @@ services:
       KC_HOSTNAME: http://keycloak:8080
       # The realm file's placeholders.
       KC_GATEWAY_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
-      KC_GATEWAY_REDIRECT_URI: ${KC_GATEWAY_REDIRECT_URI:-http://localhost:8000/callback}
+      KC_GATEWAY_REDIRECT_URI: http://gateway:8000/callback
+      KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout
+      # The gateway's access tokens: 5 minutes (ADR 0005); the browser test
+      # shortens them to see refreshes.
+      KC_GATEWAY_TOKEN_LIFESPAN: ${KC_GATEWAY_TOKEN_LIFESPAN:-300}
       KC_LOCAL_CHECK_SECRET: ${KC_LOCAL_CHECK_SECRET:?run tools/stack.sh up, which writes .env}
       KC_LOCAL_TEST_PASSWORD: ${KC_LOCAL_TEST_PASSWORD:?run tools/stack.sh up, which writes .env}
     healthcheck:
@@ -121,3 +125,39 @@ services:
       DB_USER: svc_whoami_app
       DB_PASSWORD: ${SVC_WHOAMI_APP_PASSWORD:?run tools/stack.sh up, which writes .env}
       DB_SCHEMA: svc_whoami
+
+  # The gateway's sessions (ADR 0006, #30). No port is published: it holds
+  # refresh tokens.
+  redis:
+    build: services/redis
+    volumes: ["redis-data:/data"]
+    environment:
+      REDIS_GATEWAY_PASSWORD: ${REDIS_GATEWAY_PASSWORD:?run tools/stack.sh up, which writes .env}
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_GATEWAY_PASSWORD\" redis-cli --user gateway ping | grep -q PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The gateway (ADR 0006): sign-in, sessions in Redis, one exchanged token
+  # per service. Browsers reach it at http://gateway:8000 inside this network,
+  # as the browser test does.
+  gateway:
+    build: services/gateway
+    depends_on:
+      redis: { condition: service_healthy }
+    environment:
+      ISSUER: http://keycloak:8080/realms/namuroh
+      PUBLIC_URL: http://gateway:8000
+      CLIENT_ID: gateway
+      CLIENT_SECRET: ${KC_GATEWAY_SECRET:?run tools/stack.sh up, which writes .env}
+      REDIS_URL: redis://gateway:${REDIS_GATEWAY_PASSWORD:?run tools/stack.sh up, which writes .env}@redis:6379
+      SERVICES: whoami=whoami@http://whoami:8080
+    healthcheck:
+      test: ["CMD", "/gateway", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  redis-data:

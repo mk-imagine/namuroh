@@ -1,0 +1,54 @@
+# gateway
+
+The gateway (ADR 0006), in Rust with axum: the only part of the platform that runs the full browser sign-in. It keeps sessions in Redis, never gives a token to the browser, and forwards each request with a token for its service alone. Services check that token themselves (ADR 0007).
+
+## Routes
+
+| Route | What it does |
+|---|---|
+| `GET /login?return_to=&idp=` | Starts sign-in: the authorization code flow with PKCE (S256), a state and a nonce. `idp` passes `kc_idp_hint`, for a "Sign in with …" button |
+| `GET /callback` | Takes the state once, exchanges the code, checks the ID token, and starts a session: a new 256-bit ID in an `HttpOnly; SameSite=Lax` cookie (`__Host-` and `Secure` over HTTPS) |
+| `POST /logout` | Ends the session here and Keycloak's, server to server |
+| `POST /backchannel-logout` | Keycloak ending a session elsewhere (#29): every gateway session under it ends |
+| `/{service}/{path}`, any method | Forwarded to the service with a token for its audience alone, exchanged per session and cached until 30 s before it expires |
+| `GET /healthz` | 200 while Redis answers |
+
+**What's forwarded:** the method, the path after the service's name, the query, the body (streamed, up to 10 MiB), `Content-Type` and `Accept`, and the bearer token. Never the browser's cookies or other headers. Back come the status, the body (streamed), `Content-Type` and `Cache-Control`.
+
+**Cross-site writes** (#31): every method but GET, HEAD and OPTIONS needs `Origin` equal to the gateway's own. `SameSite=Lax` already keeps the cookie off cross-site POSTs; this is the second layer, and it also refuses writes that send no `Origin`.
+
+**Not signed in:** a GET or HEAD is sent to sign in, and returns to the same path after; any other method gets 401.
+
+## Sessions in Redis
+
+| Key | Holds | Lives |
+|---|---|---|
+| `login:{state}` | A sign-in in progress: the PKCE verifier, the nonce, where to return | 10 min; taken once (GETDEL) |
+| `session:{id}` | The access and refresh tokens, and Keycloak's session ID | 30 min, extended by each refresh |
+| `token:{id}:{service}` | A token exchanged for one service | Until 30 s before it expires |
+| `sid:{keycloak sid}` | The gateway sessions under one Keycloak session, for back-channel logout | As its sessions |
+| `lock:{id}` | Held during a refresh | 10 s at most |
+
+**Refreshes** (#32): Keycloak rotates refresh tokens, so each works once. A request that finds the access token within 30 s of expiry takes `lock:{id}` and refreshes; other requests for the same session wait for its result instead of refreshing too. Only a sign-in and a refresh write `session:{id}`, and per-service tokens have keys of their own, so no request can write back a refresh token that was rotated away. A refused refresh ends the session; an issuer that can't be reached doesn't.
+
+Redis's own setup (persistence, password, memory) is in `services/redis/`.
+
+## Configuration
+
+| Variable | Holds |
+|---|---|
+| `ISSUER` | The realm's URL |
+| `PUBLIC_URL` | Where browsers reach the gateway; its origin is what `Origin` must equal |
+| `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm |
+| `REDIS_URL` | `redis://gateway:<password>@redis:6379` |
+| `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080` |
+| `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
+
+## Tests
+
+```sh
+docker build --target test services/gateway   # rustfmt, clippy (warnings are errors), unit tests
+tools/browser/test.sh                         # a real browser through the whole stack (#34)
+```
+
+The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
