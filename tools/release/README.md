@@ -7,6 +7,7 @@ Releasing images (ADR 0011, #91). After a push to `main`, `.github/workflows/rel
 | `images.json` | Each released image: its build context, any named build contexts, and the paths whose changes rebuild it |
 | `changed.py` | Which images a push changed: every image when there's no usable previous commit (a first push, a manual run) or `images.json` itself changed |
 | `sign.sh` | Signs one digest with the private key, recording `commit=<sha>` and `ref=refs/heads/main` as annotations; the empty `signing-config.json` keeps signatures off Sigstore's public log |
+| `check-key.sh` | Run first, before anything is built or pushed: the private key must decrypt with its password and be the private half of `deploy/cosign.pub`, or the run stops in seconds |
 | `verify.sh` | Exit 0 only for a digest signed by the given public key with `ref=refs/heads/main`, and the given commit if one is passed. The deployer (#92) uses it before every deploy |
 | `cosign.sh` | cosign 3.1.6, pinned by digest, run in Docker as whoever owns the caller's files, with the caller's registry credentials read-only |
 | `test.sh` | The scripts against a throwaway registry and throwaway keys, on a Docker network with no internet |
@@ -40,7 +41,7 @@ tools/release/test.sh                                         # sign and verify,
 python3 -m unittest discover -s tools/release -p 'test_*.py'  # which images a push releases
 ```
 
-`test.sh` checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/`.
+`test.sh` (16 checks) checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign; and `check-key.sh` passes the right key and password for its public key, and refuses a wrong password, a trailing newline, and another key's public key. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/`.
 
 ## Not yet
 

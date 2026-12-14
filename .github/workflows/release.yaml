@@ -48,9 +48,31 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: python3 tools/release/changed.py "${BEFORE:-none}" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
+  # Before anything is built or pushed: the key decrypts with its password and
+  # matches deploy/cosign.pub, or the run stops here, in seconds.
+  key:
+    name: signing key
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The key decrypts and matches deploy/cosign.pub
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: tools/release/check-key.sh deploy/cosign.pub
+
   release:
     name: release ${{ matrix.image.name }}
-    needs: changes
+    needs: [changes, key]
     if: needs.changes.outputs.images != '[]'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45

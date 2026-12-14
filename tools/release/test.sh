@@ -5,7 +5,9 @@
 #   a release signed with key A, commit X, refs/heads/main verifies;
 #   it doesn't verify for another commit, another key, or with no signature;
 #   a signature recording another branch doesn't verify;
-#   a wrong password, or a tag instead of a digest, can't sign.
+#   a wrong password, or a tag instead of a digest, can't sign;
+#   check-key.sh passes the right key and password for its public key, and
+#   refuses a wrong password, a trailing newline, and another key's public key.
 # Removes everything afterward. Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -83,6 +85,13 @@ label="a wrong password can't sign";                  expect fail sign A wrong "
 label="b still doesn't verify";                       expect fail "$HERE/verify.sh" "$WORK/keys/A/cosign.pub" "$B"
 label="a tag, not a digest, isn't signed";            expect fail sign A pw-A registry:5000/namuroh-test:a X refs/heads/main
 label="a tag, not a digest, isn't verified";          expect fail "$HERE/verify.sh" "$WORK/keys/A/cosign.pub" registry:5000/namuroh-test:a
+# shellcheck disable=SC2329 # run through expect
+checkkey() { COSIGN_PRIVATE_KEY="$(cat "$WORK/keys/$1/cosign.key")" COSIGN_PASSWORD="$2" "$HERE/check-key.sh" "$WORK/keys/$3/cosign.pub"; }
+label="check-key: key A, its password, public key A";   expect pass checkkey A pw-A A
+label="check-key: a wrong password";                    expect fail checkkey A wrong A
+label="check-key: the password plus a trailing newline"; expect fail checkkey A "pw-A
+" A
+label="check-key: key A against public key B";          expect fail checkkey A pw-A B
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"
