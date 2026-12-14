@@ -75,6 +75,9 @@ variable "vm_secret_names" {
     "keycloak-bootstrap-admin",
     "keycloak-client-gateway",
     "redis-gateway",
+    # The deployer's own: GitHub's read:packages token; never given to a
+    # container (ADR 0011, ADR 0013).
+    "deployer-registry-token",
   ]
 }
 

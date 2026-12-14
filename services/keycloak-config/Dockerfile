@@ -10,4 +10,7 @@ FROM adorsys/keycloak-config-cli:6.6.0-26.8.1@sha256:1fafe0823820981c5d33d0e7682
 # copied here as it stands. Keycloak's test (services/keycloak/test.sh) runs
 # this image, so a base image that changes its entrypoint shows up there.
 COPY --from=keycloak --chmod=755 file-env.sh /usr/local/bin/file-env.sh
+# Production's realm file, in the image (#92): production mounts no host
+# folders. The local stack mounts its own realm over /config.
+COPY --from=keycloak realm/production/ /config/
 ENTRYPOINT ["/usr/local/bin/file-env.sh", "/__cacert_entrypoint.sh", "sh", "-c", "exec java -Dpolyglot.engine.userResourceCache=/tmp/graalvm ${JAVA_OPTS:-} -jar /app/keycloak-config-cli.jar \"$@\"", "--"]

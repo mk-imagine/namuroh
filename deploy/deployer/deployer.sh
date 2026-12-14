@@ -78,7 +78,7 @@ read_secret() {
 if [ -n "${REGISTRY_USER:-}" ]; then
   export DOCKER_CONFIG="$WORK/docker" COSIGN_DOCKER_CONFIG="$WORK/docker"
   mkdir -m 700 "$DOCKER_CONFIG"
-  read_secret deployer_registry_token |
+  read_secret deployer-registry-token |
     docker login "${REGISTRY%%/*}" -u "$REGISTRY_USER" --password-stdin >/dev/null ||
     die "can't sign in to ${REGISTRY%%/*}"
 fi

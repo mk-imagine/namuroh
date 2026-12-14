@@ -24,6 +24,6 @@ trap 'exit 130' INT TERM
   sed -n 's/^ORACLE_PASSWORD=/ADMIN_PASSWORD=/p' "$ENV_FILE"
   printf 'ADMIN_USER=system\nDB_DSN=(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))\nDATA_TS=USERS\n'
 } > "$TEST_ENV"
-docker build -q --target test -t "$RUN_ID" . >/dev/null
+docker build -q --target test --build-context migrations=../../migrations -t "$RUN_ID" . >/dev/null
 compose up -d --quiet-pull --wait db
 docker run --rm --network "${RUN_ID}_default" --env-file "$TEST_ENV" "$RUN_ID" -q --tb=short tests "$@"

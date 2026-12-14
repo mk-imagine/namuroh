@@ -37,7 +37,10 @@ services:
   # (ADR 0003), counting each file's DDL as CI does. A schema's owner
   # password is wired here as MIG_<SCHEMA>_PASSWORD_FILE when its folder arrives.
   migrate:
-    build: tools/migrate
+    build:
+      context: tools/migrate
+      additional_contexts:
+        migrations: migrations
     command: ["apply", "--count-ddl", "/migrations"]
     depends_on:
       db: { condition: service_healthy }
