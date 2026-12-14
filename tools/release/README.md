@@ -15,12 +15,21 @@ Releasing images (ADR 0011, #91). After a push to `main`, `.github/workflows/rel
 
 The private key never touches namurim or the repository (ADR 0001, ADR 0011).
 
-1. **Make the key pair** in cosign's container, with a long random password from KeePassXC:
+1. **Make the key pair** in cosign's container, outside the repository, with a long random password from KeePassXC. Read the password once and use those same bytes at every step. A password pasted again can differ by an invisible character; the key then doesn't decrypt, and every release fails at signing with `decryption failed` (2026-12-14). In zsh:
    ```sh
-   docker run --rm -it -v "$PWD:/k" -w /k ghcr.io/sigstore/cosign/cosign:v3.1.6 generate-key-pair
+   mkdir -p ~/cosign-release && cd ~/cosign-release
+   read -rs "P?Password from KeePassXC: "; echo; export COSIGN_PASSWORD="$P"
+   docker run --rm -e COSIGN_PASSWORD -v "$PWD:/k" -w /k ghcr.io/sigstore/cosign/cosign:v3.1.6 generate-key-pair
+   docker run --rm -e COSIGN_PASSWORD -v "$PWD:/k" -w /k ghcr.io/sigstore/cosign/cosign:v3.1.6 public-key --key cosign.key | diff - cosign.pub && echo MATCH
    ```
+   Go on only after `MATCH`, which shows that the password decrypts the key.
 2. **Create the environment `release`** (Settings → Environments), with **Deployment branches: selected branches, `main` only**, before it holds anything.
-3. **Add two environment secrets:** `COSIGN_PRIVATE_KEY` (the contents of `cosign.key`) and `COSIGN_PASSWORD`. Then delete `cosign.key` from disk; KeePassXC keeps the password.
+3. **Add the two environment secrets** from the same shell, then delete the private key. KeePassXC keeps the password:
+   ```sh
+   gh secret set COSIGN_PRIVATE_KEY --env release --repo mk-imagine/namuroh < cosign.key
+   printf '%s' "$COSIGN_PASSWORD" | gh secret set COSIGN_PASSWORD --env release --repo mk-imagine/namuroh
+   rm cosign.key; unset P COSIGN_PASSWORD
+   ```
 4. **Commit `cosign.pub` as `deploy/cosign.pub`,** through a PR. The VM gets the same file.
 5. **Set the repository variable `RELEASE_ENABLED` to `true`** (Settings → Variables). The next push to `main` releases what it changed; a manual run (Actions → Release → Run workflow) releases every image.
 
