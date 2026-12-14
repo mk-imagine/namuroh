@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly.
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -110,10 +110,17 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - **Why:** a problem noticed late, after weeks or months nobody looked, still has a backup from before it.
 - **The dump password** is a Vault secret, `db-backup-dump` (ADR 0013), which the migrations store in `db_backup`'s table, with a copy in the password manager for restores. Each password is kept as long as its dumps: a year, for the monthly ones.
 - **The outside check** (decided 2026-12-14, #50; ADR 0015):
-  - **What it measures:** a daily timer on the VM reads the newest dump's time from the bucket, which the VM may list but not read, and posts its age as the metric `backup_age_hours`.
-  - **When it alerts:** the alarm fires at 30 hours, 6 past the next night's run, or when the age stops arriving.
+  - **What it measures:** an hourly timer on the VM reads the newest dump's time from the bucket, which the VM may list but not read, and posts its age as the metric `backup_age_hours`. Hourly, not daily: an alarm on a value posted once a day either clears a day late or flaps (revision 2026-12-14, as built).
+  - **When it alerts:** the alarm fires at 30 hours, 6 past the next night's run, or when the age stops arriving for 3 hours.
   - **A dead VM** fires the deployer's own absence alarm (ADR 0015).
 - **Tested first on namuroh-dev,** from namurim, as S5 was: the same migrations and job, into `qweezy`'s bucket. Production's first night is watched by the outside check.
+- **As built** (revision 2026-12-14; `migrations/_admin/012`–`022`, `deploy/deployer/backup-age.sh`):
+  - **`db_backup` is a schema-only account** (`NO AUTHENTICATION`): nobody can sign in as it, so it has no password at all. Its job runs as it regardless.
+  - **Its export role depends on where it runs:** `DATAPUMP_CLOUD_EXP` on Autonomous Database, `DATAPUMP_EXP_FULL_DATABASE` on Oracle Free, where the cloud role exists but fails (`ORA-39006`).
+  - **`SELECT_CATALOG_ROLE` and `EXECUTE_CATALOG_ROLE`** carry the session count and the run lock, which SYSTEM can't grant directly. They add little to what the export role already holds.
+  - **The procedure reaches what only roles carry through dynamic SQL,** since stored code compiles without roles. It's invoker's rights, which S5 showed works.
+  - **What exists only on Autonomous Database** (`DBMS_CLOUD`, the resource principal) is granted in blocks that do nothing on Oracle Free. So the same migrations run in CI, locally and in production.
+  - **Each run leaves a row in `db_backup.backup_log`:** done, retry and why, or failed and why, with Data Pump's own error lines.
 
 ## Evidence
 
@@ -143,6 +150,15 @@ S5, 2026-12-10. Locally on a Mac (arm64, Docker, Oracle Free 23.26.4); in the cl
 | Drill, from the download to the sign-in | | 94 s, plus about 3 minutes to create the database |
 
 The times are mostly Data Pump's fixed cost of starting a job.
+
+**Production's job on Oracle Free** (revision 2026-12-14, `tools/migrate/backup_check.py`, run by `apply-check.sh` and CI), 12 checks:
+- The job is daily at 3:30 `AMERICA/LOS_ANGELES`, owned by `db_backup`, and off locally.
+- `db_backup` has no password.
+- A run, as `db_backup` through a scheduler job, exports every `SVC_` schema and its users, and its log says it completed.
+- While a migration holds the run lock, it records "retry" and schedules itself 15 minutes later; the same without 6 free sessions.
+- Six hours past its time, it records "failed …; gave up" and schedules nothing more.
+
+Encryption, compression, the upload and the monthly copy can't run on Oracle Free. They wait for namuroh-dev.
 
 ## Consequences
 
