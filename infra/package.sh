@@ -9,13 +9,12 @@ root=$(dirname "$here")
 # The version Resource Manager runs (versions.tf), pinned by digest.
 tf="hashicorp/terraform:1.5.7@sha256:9fc0d70fb0f858b0af1fadfcf8b7510b1b61e8b35e7a4bb9ff39f7f6568c321d"
 
-docker run --rm -v "$here":/w -w /w "$tf" fmt -check -diff
-work=$(mktemp -d)
-# shellcheck disable=SC2064 # expand now: the folder to remove is this one
-trap "rm -rf '$work'" EXIT
-cp "$here"/*.tf "$work"/
-docker run --rm -v "$work":/w -w /w "$tf" init -backend=false -input=false >/dev/null
-docker run --rm -v "$work":/w -w /w "$tf" validate
+docker run --rm -v "$here":/w:ro -w /w "$tf" fmt -check -diff
+# init and validate inside the container's own filesystem, from a read-only
+# mount: nothing is written to the host, so nothing is left owned by the
+# container's root for the host to fail to delete (as on CI's runners).
+docker run --rm -v "$here":/src:ro --entrypoint sh "$tf" -c \
+  'mkdir /w && cp /src/*.tf /w/ && cd /w && terraform init -backend=false -input=false >/dev/null && terraform validate'
 [ "${1:-}" = "--check" ] && exit 0
 
 mkdir -p "$root/dist"
