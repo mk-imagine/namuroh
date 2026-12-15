@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested.
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -18,7 +18,9 @@ The plan's pass criterion: the restore produces identical data and a working sig
 **What is backed up.**
 - One Data Pump export a night, in schema mode, of every service schema, Keycloak's schema, and their runtime users.
 - All of them in one job, as of one moment (`FLASHBACK_TIME => SYSTIMESTAMP`), so Keycloak's users and every service's rows agree with each other.
-- The dump carries each schema's user, password verifier, grants and quota, so a restore into an empty database needs no migrations first.
+- The dump carries each schema's user, password verifier, grants and quota, so a restore into an empty database needs no migrations first, except the users' profiles (revision 2026-12-15).
+  - A schema-mode export carries each user with its profile's name, but not the profile. Since ADR 0010's session limits, every service user has one, so on a fresh database each `CREATE USER` fails (`ORA-02380`), and everything after it fails too. S5 predates the profiles.
+  - So a restore into a fresh database first runs the admin folder's `create profile` migrations, from the release's own image. Found by the drill's first run, on namuroh-dev, 2026-12-15.
 - One file restores everything, or any one schema, so there is no file per service.
 
 **How it runs: a scheduled job in the database (`DBMS_SCHEDULER`), not cron on a VM.**
@@ -83,7 +85,7 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - Tested on Oracle Free only.
 - **Into a fresh database:**
   1. Create it, in the second Always Free slot. Give it read-only access to the bucket through a dynamic group of its own, and the VM's address on its access list.
-  2. Import the latest backup as ADMIN, with the dump password from the password manager. Run the drill's checks (below).
+  2. As ADMIN, create the profiles (the admin folder's `create profile` migrations), then import the latest backup, with the dump password from the password manager. Run the drill's checks (below).
   3. Point the services and Keycloak at it. Its address is new, so each connection string changes. The passwords don't: the service and Keycloak accounts come back from the backup with their old ones. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
   4. Keep the old database, if it still exists, until the new one is checked. It may still hold data written since the last backup, which can be copied out, and it shows what went wrong.
   5. Then delete it. Always Free allows 2 databases, so while both exist, there is no slot for drills.
@@ -121,6 +123,46 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - **The procedure reaches what only roles carry through dynamic SQL,** since stored code compiles without roles. It's invoker's rights, which S5 showed works.
   - **What exists only on Autonomous Database** (`DBMS_CLOUD`, the resource principal) is granted in blocks that do nothing on Oracle Free. So the same migrations run in CI, locally and in production.
   - **Each run leaves a row in `db_backup.backup_log`:** done, retry and why, or failed and why, with Data Pump's own error lines.
+
+**The drill, scripted** (revision 2026-12-15, #51):
+- **It runs on production's VM, on a systemd timer beside the deployer** (decided 2026-12-15).
+  - The VM already holds what the drill needs: Docker, the release's signed images, the dump password and Keycloak's secrets from Vault, and an instance principal. So no new credential exists anywhere.
+  - Rejected: running it by hand from the Mac, which isn't on a schedule; and a GitHub Actions schedule, which needs an OCI key stored outside OCI.
+- **Its own compartment, `namuroh-drill`,** holds nothing but the drill's database. Terraform makes it, with:
+  - **the VM's only new grant:** `manage autonomous-databases` in `namuroh-drill`. It can create and delete databases there and nowhere else; production's database stays out of its reach.
+  - **a compartment quota:** every paid Autonomous Database size zeroed, and `adb-free-count` set to 1. So the VM can create one Always Free database there, and nothing that costs money. Oracle documents both quotas but not the two combined, so the build tests it before relying on it.
+  - **a dynamic group matching any Autonomous Database in `namuroh-drill`,** with `OBJECT_INSPECT` and `OBJECT_READ` on the backup bucket. Each drill's new database can read backups at once, with no group made per drill.
+- **The fingerprint** (decided 2026-12-15). Production keeps changing after the backup, so the copy can't be compared with the live database.
+  - Each night the job takes one SCN. The export uses it (`FLASHBACK_SCN`, in place of `FLASHBACK_TIME`), and so does a fingerprint taken as of that SCN.
+  - The fingerprint holds each exported table's row count and an order-independent hash of its rows, and the exported users, system and schema grants, quotas and objects.
+  - It's uploaded next to the dump, as `<name>.json`, under both `nightly/` and `monthly/`.
+  - The drill computes the same fingerprint on the copy, with the same function, and compares.
+- **A run, monthly** (decided 2026-12-15), on the 2nd at 5:00 am Pacific, restoring the newest nightly backup:
+  1. Delete any database an earlier run left in `namuroh-drill`.
+  2. Create `namuroh-drill`: Always Free, Transaction Processing, production's version, TLS without mTLS, admitting only the VM's address. Its ADMIN password is random, made for the run and never stored.
+  3. As ADMIN on it, fetch the newest `nightly/` dump and its fingerprint through its resource principal, and import with the dump password.
+  4. Run the checks (below).
+  5. Delete the database, whether the checks passed or not.
+  6. Post the result (below).
+- **Sign-in is checked on the copy only** (decided 2026-12-15):
+  - Production's realm holds a user `drill`, disabled and with no password. It's in the realm file, so every deploy keeps it that way.
+  - The drill runs the release's Keycloak image against the copy, as Keycloak's runtime user, validate only, with no realm import, on a Docker network of its own.
+  - Through that Keycloak's admin API, as the bootstrap admin, whose password the copy carries, it enables `drill`, gives it a random password, and adds a temporary client allowing password sign-in. None of these exist in production.
+  - Rejected: a standing test user and password-login client in production, as S5 had, which would leave a permanent password-login path into it.
+- **A drill passes when:**
+  - the copy's fingerprint matches the backup's;
+  - whoami's runtime user signs in to the copy with its password and writes a row;
+  - `drill` signs in through the copy's Keycloak, and the token's `namuroh_uid` is `drill`'s ID;
+  - the copy's Keycloak serves the same signing keys as production's.
+- **It alerts through ADR 0015's channel.**
+  - Each run posts `drill_ok`, 1 or 0. At 0, the alarm "the restore drill failed" fires.
+  - The VM keeps the time of the last passing drill, and the hourly backup check posts its age as `drill_age_days`. Above 35, the alarm "no passing drill in 35 days" fires. That also catches a timer that stopped, and the check's own absence alarm covers the check.
+- **It gives way to a real restore.** The drill holds Always Free's second slot for about 10 minutes a month. A restore into a fresh database first deletes any database in `namuroh-drill`.
+- **What the VM gains** is creating and deleting one Always Free database in a compartment of its own. The copy holds production's data, but the VM can already read it: it holds the dump password and every service's password.
+- **Checked when it's built:**
+  - the quota allows one Always Free database and refuses a paid one. *Tested 2026-12-15 in `qweezy`:* a paid database was refused, and an Always Free one created;
+  - a database deleted from `namuroh-drill` frees its slot in time for the next run. *Tested 2026-12-15 in `qweezy`:* a new Always Free database was accepted moments after the last one showed Terminated;
+  - keycloak-config-cli, given one user in the realm file, leaves every other user alone.
 
 ## Evidence
 
@@ -171,9 +213,9 @@ Encryption, compression, the upload and the monthly copy can't run on Oracle Fre
 
 ## Open for Phase 1
 
-- **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested. *Decided (revision 2026-12-14):* two tiers; see Production's job. The overwrite test stays open until namuroh-dev's run.
+- **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested. *Decided (revision 2026-12-14):* two tiers; see Production's job. *Tested 2026-12-14 on namuroh-dev,* with production's grants: the database's overwrite and delete were both refused (`tools/migrate/backup_check_adb.py`).
 - **The outside check** that the newest backup is recent: what runs it, and how it alerts. *Decided (revision 2026-12-14):* see Production's job.
-- **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate.
+- **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate. *Decided (revision 2026-12-15):* see The drill, scripted.
 - **ADMIN's record of the admin folder after a restore into a fresh database:** export it with the nightly dump, keep it in a schema the dump carries, or make the admin folder's files safe to apply again.
 - **Whether `db_backup` can be locked** (`ACCOUNT LOCK`) while its job still runs. Untested.
 - **An in-place restore on Autonomous Database.** S5 tested it on Oracle Free only.

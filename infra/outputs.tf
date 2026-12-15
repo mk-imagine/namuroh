@@ -49,3 +49,8 @@ output "compartment_id" {
   description = "The namuroh compartment: the deployer posts its heartbeat here (ADR 0015), as COMPARTMENT_ID."
   value       = oci_identity_compartment.namuroh.id
 }
+
+output "drill_compartment_id" {
+  description = "The restore drill's compartment (ADR 0009): install-deployer.sh's DRILL_COMPARTMENT_ID."
+  value       = oci_identity_compartment.drill.id
+}

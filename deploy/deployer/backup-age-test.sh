@@ -3,7 +3,8 @@
 # Tests backup-age.sh with a stand-in for Oracle's CLI, offline: the newest
 # dump's age across nightly/ and monthly/, logs ignored; 9999 with no dump;
 # nothing posted, and a failure, when the listing fails; a refusal of a
-# BACKUP_BUCKET_URI that isn't one. Needs python3.
+# BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, since
+# its last pass or, before one, its install. Needs python3.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -52,7 +53,18 @@ touch "$WORK/l/nightly.fail"
 check "a listing that fails: the run fails" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" LISTINGS="$1/l" HEARTBEAT_FILE="$1/beats" "$2/backup-age.sh" >/dev/null 2>&1' sh "$WORK" "$HERE"
 rm -f "$WORK/beats"
 run || true; check "  ... and posts nothing" test ! -e "$WORK/beats"
-rm "$WORK/l/nightly.fail"; settings "https://example.com/not-a-bucket"
+rm "$WORK/l/nightly.fail"
+# The drill's age, from STATE_DIR.
+mkdir -p "$WORK/state"; echo "STATE_DIR=$WORK/state" >> "$WORK/deployer.env"
+drill() { grep -qx "drill_age_days $1" "$WORK/beats"; }
+run; check "no drill state at all: no drill age posted" sh -c '! grep -q drill_age_days "$1/beats"' sh "$WORK"
+echo $(( $(date -u +%s) - 3 * 86400 - 60 )) > "$WORK/state/drill-installed"
+run; check "installed 3 days ago, never passed: 3 days" drill 3
+echo $(( $(date -u +%s) - 86400 - 60 )) > "$WORK/state/drill-passed"
+run; check "passed a day ago: 1 day" drill 1
+echo $(( $(date -u +%s) - 40 * 86400 )) > "$WORK/state/drill-passed"
+run; check "passed 40 days ago, installed 3 days ago: 40 days, so the alarm fires" drill 40
+settings "https://example.com/not-a-bucket"
 check "a BACKUP_BUCKET_URI that isn't a bucket's: refused" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" LISTINGS="$1/l" "$2/backup-age.sh" >/dev/null 2>&1' sh "$WORK" "$HERE"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"

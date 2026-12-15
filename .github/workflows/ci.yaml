@@ -57,7 +57,7 @@ jobs:
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
             echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
-            echo "deployer=$(match '^(deploy/|tools/release/|infra/variables\.tf$|\.github/workflows/ci\.yaml$)')"
+            echo "deployer=$(match '^(deploy/|tools/release/|infra/variables\.tf$|infra/database\.tf$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:
@@ -246,8 +246,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The allowlist and the record's images
+      - name: The allowlist and the record's images; the restore drill's offline parts (#51)
         run: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
+
+      - name: shellcheck the restore drill (#51)
+        run: >-
+          docker run --rm -v "$PWD":/mnt:ro -w /mnt
+          koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+          deploy/deployer/drill.sh deploy/deployer/backup-age.sh
 
       - name: The backups' outside check, with a stand-in CLI (#50)
         run: deploy/deployer/backup-age-test.sh

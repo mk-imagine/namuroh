@@ -21,8 +21,10 @@ root=$(cd "$here/../.." && pwd -P)
 host=${NAMUROH_SSH:-namuroh}
 files="infra/host/install-deployer.sh deploy/cosign.pub
 deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh
+deploy/deployer/drill.sh deploy/deployer/drill.py
 deploy/deployer/namuroh-deployer.service deploy/deployer/namuroh-deployer.timer
 deploy/deployer/namuroh-backup-check.service deploy/deployer/namuroh-backup-check.timer
+deploy/deployer/namuroh-drill.service deploy/deployer/namuroh-drill.timer
 tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
 
 # shellcheck disable=SC2029 # callers build their commands on this Mac on purpose
@@ -45,7 +47,7 @@ echo "sending the deployer from $(git -C "$root" rev-parse --short HEAD) ($(git 
 # A value, quoted for the VM's shell.
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 settings=""
-for name in VAULT_ID OCI_REGION COMPARTMENT_ID REGISTRY_USER DB_DSN SITE_HOST AUTH_HOST BACKUP_BUCKET_URI; do
+for name in VAULT_ID OCI_REGION COMPARTMENT_ID REGISTRY_USER DB_DSN SITE_HOST AUTH_HOST BACKUP_BUCKET_URI DRILL_COMPARTMENT_ID PUBLIC_IP; do
   eval "value=\${$name:-}"
   if [ -n "$value" ]; then settings="$settings $name=$(shq "$value")"; fi
 done

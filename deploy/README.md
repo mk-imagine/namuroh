@@ -10,6 +10,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
 | `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". Its test: `backup-age-test.sh` |
+| `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline test: `test_drill.py`; the rest, below |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
 
@@ -64,7 +65,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 ### Tests
 
 ```sh
-python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist and the record's images
+python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons
 deploy/deployer/test.sh                                          # 54 checks
 ```
 
@@ -79,7 +80,24 @@ deploy/deployer/test.sh                                          # 54 checks
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/variables.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
-CI's `deployer` job runs all three on PRs that touch `deploy/`, `tools/release/` or `infra/variables.tf`.
+CI's `deployer` job runs all three, and shellchecks the drill, on PRs that touch `deploy/`, `tools/release/`, `infra/variables.tf` or `infra/database.tf`.
+
+## The restore drill
+
+On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.sh` as root on the VM (ADR 0009, #51). It:
+1. deletes any database an earlier run left in `namuroh-drill`;
+2. creates one there: Always Free, production's version, TLS, admitting only the VM, with a random ADMIN password that's never stored;
+3. restores the newest nightly backup into it and compares the copy with the fingerprint the backup took (`drill.py restore`, in the release's `migrate` image), then signs in as whoami's runtime user and writes a row;
+4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
+5. deletes the database, pass or fail, and posts `drill_ok` (1 or 0).
+
+On a pass it records the time in `/var/lib/namuroh-deployer/drill-passed`. The hourly backup check posts its age as `drill_age_days`, or the age since the install before the first pass. Alarms: "the restore drill failed", and "no passing restore drill in 35 days" (`infra/drill.tf`).
+
+To run one now, and follow it:
+```sh
+ssh namuroh 'sudo systemctl start --no-block namuroh-drill && sudo journalctl -u namuroh-drill -f'
+```
+A drill takes the second Always Free slot for its run, about 10 to 20 minutes. A real restore into a fresh database deletes any database in `namuroh-drill` first (ADR 0009).
 
 ## Rolling back
 

@@ -1,0 +1,14 @@
+# The restore drill (ADR 0009, #51): restores the newest nightly backup into
+# a database made for it in namuroh-drill, checks it, and deletes it. Started
+# monthly by its timer; start it by hand to run one now.
+[Unit]
+Description=namuroh's restore drill
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/namuroh/deploy/deployer/drill.sh
+# Creating and deleting the database take up to 30 minutes each, at most.
+TimeoutStartSec=2h

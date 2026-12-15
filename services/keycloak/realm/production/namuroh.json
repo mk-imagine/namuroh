@@ -11,6 +11,12 @@
       "path": "/whoami"
     }
   ],
+  "users": [
+    {
+      "username": "drill",
+      "enabled": false
+    }
+  ],
   "clients": [
     {
       "clientId": "gateway",

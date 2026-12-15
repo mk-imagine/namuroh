@@ -3,7 +3,8 @@ apply-check.sh after the real migrations, in the runner's image:
 
 - the job DB_BACKUP.NIGHTLY: 3:30 am Pacific, as db_backup, off locally;
 - nobody signs in as db_backup (a schema-only account);
-- a run exports every SVC_ schema as of one moment, into DATA_PUMP_DIR;
+- a run exports every SVC_ schema as of one moment, into DATA_PUMP_DIR,
+  with a fingerprint at the same SCN that a restore of it matches;
 - a run while a migration holds the run lock tries again in 15 minutes;
 - so does a run without room (too few free sessions);
 - 6 hours past its time, it gives up instead, saying why.
@@ -112,6 +113,56 @@ with admin() as conn:
               f"its log: completed, with the users, and every SVC_ schema's tables ({', '.join(owners)})")
         if failures and failures[-1].startswith("its log"):
             print(text[:2000])
+
+        # Its fingerprint (ADR 0009, the drill): taken at the export's SCN, it
+        # matches the database as of that SCN, not after a change; and after
+        # the dump is restored in place, the restored tables match it.
+        import json  # noqa: PLC0415
+        cur.execute("select fingerprint from db_backup.backup_log where name = :n", n=name)
+        stored = json.loads(cur.fetchone()[0].read())
+        check(bool(stored.get("tables")) and "SVC_WHOAMI.NOTES" in stored["tables"] and stored["users"],
+              f"its fingerprint: {len(stored.get('tables', {}))} tables, {len(stored.get('users', []))} users,"
+              f" at SCN {stored.get('scn')}")
+
+        # Calling db_backup's invoker-rights function directly, as ADMIN,
+        # needs ADMIN to let it inherit ADMIN's privileges: for this check
+        # only, revoked after. The job runs it as db_backup, and the drill
+        # creates its own copy, so production never grants this.
+        cur.execute(f"grant inherit privileges on user {ENV['ADMIN_USER']} to db_backup")
+
+        def fingerprint(scn: str | None = None) -> dict:
+            out = cur.var(oracledb.DB_TYPE_CLOB)
+            cur.execute("begin :o := db_backup.fingerprint(:s); end;", o=out, s=scn)
+            return json.loads(out.getvalue().read())
+
+        check(fingerprint(stored["scn"]) == stored, "taken again as of its SCN, it's the same")
+        cur.execute("insert into svc_whoami.notes (owner_uid, text) values ('check', 'after the backup')")
+        conn.commit()
+        now = fingerprint()
+        check(now["tables"]["SVC_WHOAMI.NOTES"] != stored["tables"]["SVC_WHOAMI.NOTES"]
+              and fingerprint(stored["scn"])["tables"] == stored["tables"],
+              "a row written after it changes the table's fingerprint now, not as of the SCN")
+
+        state = cur.var(str)
+        cur.execute("""declare h number; st varchar2(30);
+                       begin
+                         h := dbms_datapump.open('IMPORT', 'SCHEMA');
+                         dbms_datapump.add_file(h, :d, 'DATA_PUMP_DIR');
+                         dbms_datapump.add_file(h, :l, 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file,
+                                                reusefile => 1);
+                         dbms_datapump.set_parameter(h, 'TABLE_EXISTS_ACTION', 'REPLACE');
+                         dbms_datapump.start_job(h);
+                         dbms_datapump.wait_for_job(h, st);
+                         :st := st;
+                       end;""", d=name + ".dmp", l=name + "-import.log", st=state)
+        restored = fingerprint()
+        differ = [t for t in sorted(set(stored["tables"]) | set(restored["tables"]))
+                  if stored["tables"].get(t) != restored["tables"].get(t)]
+        check(state.getvalue() == "COMPLETED" and not differ,
+              f"restored in place, every table matches the fingerprint: {state.getvalue()}, differing {differ}")
+        check(all(restored[k] == stored[k] for k in ("users", "system grants", "schema grants", "quotas", "objects")),
+              "and so do the users, grants, quotas and objects")
+        cur.execute(f"revoke inherit privileges on user {ENV['ADMIN_USER']} from db_backup")
 
     # A migration holds the run lock: try again in 15 minutes.
     handle = cur.var(str)

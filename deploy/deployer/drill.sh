@@ -1,0 +1,177 @@
+#!/bin/bash
+# The restore drill (ADR 0009, the drill, scripted; #51), monthly on
+# production's VM (namuroh-drill.timer), as root, with the deployer's
+# settings. One run:
+#   1. deletes any database an earlier run left in namuroh-drill;
+#   2. creates namuroh-drill there: Always Free, Transaction Processing,
+#      production's version, TLS without mTLS, admitting only this VM, with
+#      an ADMIN password made for the run and never stored;
+#   3. restores the newest nightly backup into it and checks the copy
+#      (drill.py restore, in the release's migrate image);
+#   4. runs the release's Keycloak on the copy, as its runtime user, validate
+#      only, on a Docker network of its own, and signs the realm's `drill`
+#      user in through it (drill.py keycloak);
+#   5. deletes the database, whether the checks passed or not;
+#   6. posts drill_ok, 1 or 0, and on a pass records its time for the
+#      hourly check's drill_age_days (backup-age.sh).
+# The VM may manage Autonomous Databases in namuroh-drill only, whose quota
+# allows one Always Free database and nothing paid (infra/drill.tf).
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
+[ -r "$ENV_FILE" ] || { echo "drill: no settings at $ENV_FILE" >&2; exit 2; }
+set -a
+# shellcheck disable=SC1090 # the settings file is the VM's
+. "$ENV_FILE"
+set +a
+: "${STATE_DIR:?}" "${SETTINGS_FILE:?}" "${VAULT_ID:?}" "${OCI_REGION:?}" "${COMPARTMENT_ID:?}"
+: "${DRILL_COMPARTMENT_ID:?set DRILL_COMPARTMENT_ID with install-deployer.sh, from the stack output drill_compartment_id}"
+: "${PUBLIC_IP:?set PUBLIC_IP with install-deployer.sh, from the stack output public_ip}"
+OCI_CLI_IMAGE="$(sed -n 's/^OCI_CLI_IMAGE="\(.*\)"$/\1/p' "$HERE/deployer.sh")"
+# Production's version (infra/database.tf; test.sh checks they agree).
+DB_VERSION="26ai"
+DB_NAME="namurohdrill"
+NETWORK="namuroh-drill"
+KEYCLOAK="namuroh-drill-keycloak"
+
+say() { echo "drill: $*"; }
+die() { echo "drill: $*" >&2; exit 1; }
+setting() { sed -n "s/^$1=//p" "$SETTINGS_FILE" | tail -1; }
+oci() { docker run --rm -i --network host "$OCI_CLI_IMAGE" "$@" --auth instance_principal --region "$OCI_REGION"; }
+
+exec 8>"$STATE_DIR/drill.lock"
+flock -n 8 || die "another drill is running"
+
+work="$(mktemp -d /run/namuroh-drill.XXXXXX)"
+chmod 700 "$work"
+mkdir -m 700 "$work/secrets" "$work/out"
+result=0
+post() {
+  oci monitoring metric-data post \
+    --endpoint "https://telemetry-ingestion.$OCI_REGION.oraclecloud.com" \
+    --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"drill_ok\", \"dimensions\": {\"source\": \"drill\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $1}]}]" \
+    >/dev/null || echo "drill: couldn't post drill_ok $1" >&2
+}
+
+# Every database in namuroh-drill not already gone, by OCID.
+drill_databases() {
+  oci db autonomous-database list --compartment-id "$DRILL_COMPARTMENT_ID" --all |
+    python3 -I -c 'import json, sys
+t = sys.stdin.read().strip()
+for d in (json.loads(t)["data"] if t else []):
+    if d["lifecycle-state"] not in ("TERMINATED", "TERMINATING"):
+        print(d["id"])'
+}
+delete_databases() {
+  local id
+  for id in $(drill_databases); do
+    say "deleting $id"
+    oci db autonomous-database delete --autonomous-database-id "$id" --force \
+      --wait-for-state TERMINATED --max-wait-seconds 1800 >/dev/null || echo "drill: couldn't delete $id" >&2
+  done
+}
+
+finish() {
+  local code=$?
+  docker rm -f "$KEYCLOAK" >/dev/null 2>&1 || true
+  docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  delete_databases
+  rm -rf "$work"
+  if [ "$code" -eq 0 ] && [ "$result" -eq 1 ]; then
+    date -u +%s > "$STATE_DIR/drill-passed"
+    post 1
+    say "passed"
+  else
+    post 0
+    say "FAILED"
+    code=1
+  fi
+  exit "$code"
+}
+trap finish EXIT
+
+say "the release's images"
+record="$(cat "$STATE_DIR/current" 2>/dev/null)" || die "no release deployed yet"
+images="$STATE_DIR/records/${record##*@sha256:}/deploying"
+image_migrate="$(sed -n 's/^migrate //p' "$images")"
+image_keycloak="$(sed -n 's/^keycloak //p' "$images")"
+[ -n "$image_migrate" ] && [ -n "$image_keycloak" ] || die "no migrate or keycloak image in $images"
+docker image inspect "$image_migrate" "$image_keycloak" >/dev/null || die "the release's images aren't on this VM"
+say "running $record"
+
+say "secrets, from Vault"
+read_secret() {
+  oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$VAULT_ID" --secret-name "$1" \
+    --query 'data."secret-bundle-content".content' --raw-output | base64 -d > "$work/secrets/$1"
+}
+for s in db-backup-dump db-svc-whoami-runtime db-svc-keycloak-runtime keycloak-bootstrap-admin; do
+  read_secret "$s" || die "can't read $s"
+done
+# Upper, lower and a digit, 12 to 30 characters, no quote (Autonomous
+# Database's rule for ADMIN).
+python3 -I -c 'import secrets; print("Dr1" + secrets.token_hex(12))' > "$work/secrets/drill-admin"
+
+say "the production Keycloak's signing keys"
+auth_host="$(setting AUTH_HOST)"
+curl -fsS --max-time 30 --resolve "$auth_host:443:127.0.0.1" \
+  "https://$auth_host/realms/namuroh/protocol/openid-connect/certs" > "$work/production-certs.json" ||
+  die "can't read production's signing keys"
+
+say "deleting what an earlier run left"
+delete_databases
+
+say "creating $DB_NAME ($DB_VERSION, Always Free) in namuroh-drill"
+python3 -I - "$DRILL_COMPARTMENT_ID" "$DB_NAME" "$DB_VERSION" "$PUBLIC_IP" "$work/secrets/drill-admin" <<'PY' |
+import json, sys
+c, name, version, ip, pw = sys.argv[1:]
+print(json.dumps({"compartmentId": c, "dbName": name, "displayName": "namuroh-drill",
+                  "isFreeTier": True, "dbWorkload": "OLTP", "dbVersion": version,
+                  "computeModel": "ECPU", "computeCount": 2, "dataStorageSizeInTBs": 1,
+                  "isMtlsConnectionRequired": False, "whitelistedIps": [ip],
+                  "adminPassword": open(pw).read().strip()}))
+PY
+  oci db autonomous-database create --from-json file:///dev/stdin \
+    --wait-for-state AVAILABLE --max-wait-seconds 1800 > "$work/db.json" ||
+  die "couldn't create the drill's database"
+
+# Its TLS descriptor for the consumer group production's DB_DSN names.
+group="$(setting DB_DSN | tr '[:upper:]' '[:lower:]' | sed -n 's/.*service_name *= *[a-z0-9]*_\([a-z]*\)\.adb\..*/\1/p')"
+dsn="$(python3 -I - "$work/db.json" "${group:-low}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+for p in d["connection-strings"]["profiles"]:
+    if (p["consumer-group"].lower() == sys.argv[2] and p["tls-authentication"] == "SERVER"
+            and p["protocol"] == "TCPS" and p["host-format"] == "FQDN" and p["syntax-format"] == "LONG"):
+        print(p["value"]); break
+PY
+)"
+[ -n "$dsn" ] || die "the drill's database has no TLS descriptor for ${group:-low}"
+bucket="$(setting BACKUP_BUCKET_URI)"
+printf 'DSN=%s\nBUCKET_URI=%s\nKEYCLOAK_URL=http://%s:8080\nKEYCLOAK_HEALTH=http://%s:9000/health/ready\n' \
+  "$dsn" "$bucket" "$KEYCLOAK" "$KEYCLOAK" > "$work/drill.env"
+# The migrate image runs as its own user, 10001.
+chown -R 10001 "$work/secrets" "$work/out" "$work/drill.env" "$work/production-certs.json"
+chmod 711 "$work"
+
+checks() {
+  docker run --rm --network "$1" -v "$work:/work" -v "$HERE/drill.py:/drill/drill.py:ro" \
+    --entrypoint python "$image_migrate" -I /drill/drill.py "$2" /work
+}
+
+say "restoring and checking the copy"
+checks host restore || die "the restore's checks failed"
+
+say "Keycloak on the copy"
+docker network create "$NETWORK" >/dev/null
+install -m 400 -o 1000 "$work/secrets/db-svc-keycloak-runtime" "$work/kc-db-password"
+docker run -d --name "$KEYCLOAK" --network "$NETWORK" \
+  -v "$work/kc-db-password:/run/secrets/db-svc-keycloak-runtime:ro" \
+  -e KC_DB_URL="jdbc:oracle:thin:@$dsn" -e KC_DB_SCHEMA=SVC_KEYCLOAK \
+  -e KC_DB_USERNAME=svc_keycloak_app -e KC_DB_PASSWORD_FILE=/run/secrets/db-svc-keycloak-runtime \
+  -e KC_HTTP_ENABLED=true -e KC_HOSTNAME="http://$KEYCLOAK:8080" \
+  "$image_keycloak" start --optimized --spi-connections-jpa--quarkus--migration-strategy=validate >/dev/null
+if ! checks "$NETWORK" keycloak; then
+  docker logs --tail 50 "$KEYCLOAK" >&2 || true
+  die "the sign-in checks failed"
+fi
+result=1

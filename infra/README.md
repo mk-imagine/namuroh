@@ -78,7 +78,8 @@ After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. 
 4. **The deployer.** First: Vault holds every secret in `vm_secret_names` (`deploy/README.md` says who gets each), the database exists, and DNS names the reserved IP (ADR 0014). Then, from a clean checkout of `main`:
    ```sh
    VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \
-     DB_DSN='<descriptor>' BACKUP_BUCKET_URI=<backup_bucket_uri> infra/client/send-deployer.sh
+     DB_DSN='<descriptor>' BACKUP_BUCKET_URI=<backup_bucket_uri> \
+     DRILL_COMPARTMENT_ID=<drill_compartment_id> PUBLIC_IP=<public_ip> infra/client/send-deployer.sh
    ```
    The timer runs the deployer at once, then every five minutes: `ssh namuroh 'journalctl -u namuroh-deployer -f'`.
 
@@ -101,6 +102,8 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 | `OCI_REGION` | The stack's region, `us-sanjose-1` |
 | `COMPARTMENT_ID` | The stack's output `compartment_id`: where the deployer posts its heartbeat (ADR 0015) |
 | `BACKUP_BUCKET_URI` | The stack's output `backup_bucket_uri`: where the nightly backup uploads, and what its hourly check lists (ADR 0009) |
+| `DRILL_COMPARTMENT_ID` | The stack's output `drill_compartment_id`: where the monthly restore drill creates and deletes its database (ADR 0009) |
+| `PUBLIC_IP` | The stack's output `public_ip`: the only address the drill's database admits |
 | `REGISTRY_USER` | The GitHub account whose `read:packages` token is Vault's `deployer-registry-token` (ADR 0011) |
 | `DB_DSN` | The database's TLS descriptor: in the console, the database's **Database connection**, TLS selected, the `namuroh_tp` string. In single quotes |
 | `SITE_HOST`, `AUTH_HOST` | `namuroh.com` and `auth.namuroh.com` unless set |
