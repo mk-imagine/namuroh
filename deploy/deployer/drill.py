@@ -27,7 +27,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-FINGERPRINT_SQL = sorted(Path("/migrations/_admin").glob("*_create_function_db_backup_fingerprint.sql"))
+ADMIN_MIGRATIONS = Path("/migrations/_admin")
+FINGERPRINT_SQL = sorted(ADMIN_MIGRATIONS.glob("*_create_function_db_backup_fingerprint.sql"))
 checks: list[list] = []
 
 
@@ -100,6 +101,25 @@ def read_log(cur, name: str) -> str:
     return out.getvalue().read()
 
 
+def statement(path: Path) -> str:
+    """A migration's one statement (one per file, ADR 0003), its comment
+    lines dropped."""
+    lines = [l for l in path.read_text().splitlines() if not l.lstrip().startswith("--")]
+    return "\n".join(lines).strip().rstrip("/").strip().rstrip(";").strip()
+
+
+def profile_statements(folder: Path) -> list[str]:
+    """The admin folder's profiles, in order. The dump carries each user with
+    its profile's name, but not the profile (a schema-mode export has none),
+    so a fresh database refuses every CREATE USER until they exist."""
+    out = []
+    for f in sorted(folder.glob("*.sql")):
+        s = statement(f)
+        if s.lower().split()[:2] in (["create", "profile"], ["alter", "profile"]):
+            out.append(s)
+    return out
+
+
 def compare(source: dict, copy: dict) -> None:
     # Everything but the SCN, which is the source's own.
     for key in sorted((set(source) | set(copy)) - {"scn"}):
@@ -137,6 +157,8 @@ def restore(work: Path) -> None:
         blob = cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB,
                             ["OCI$RESOURCE_PRINCIPAL", uri + "nightly/" + base + ".json"])
         source = json.loads(blob.read())
+        for s in profile_statements(ADMIN_MIGRATIONS):
+            cur.execute(s)
         cur.execute("""begin dbms_cloud.get_object(credential_name => 'OCI$RESOURCE_PRINCIPAL',
                          object_uri => :u, directory_name => 'DATA_PUMP_DIR'); end;""",
                     u=uri + "nightly/" + name)

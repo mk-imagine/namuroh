@@ -49,6 +49,21 @@ class Compare(unittest.TestCase):
         self.assertTrue(any(not ok and "quotas" in what for ok, what in drill.checks))
 
 
+class Profiles(unittest.TestCase):
+    def test_the_admin_folders_profiles_in_order(self):
+        got = drill.profile_statements(ROOT / "migrations/_admin")
+        names = [s.split()[2].lower() for s in got]
+        self.assertEqual(names, ["svc_owner", "svc_app_2", "svc_keycloak", "db_backup"])
+        self.assertTrue(all(not s.endswith(";") and "--" not in s for s in got))
+
+    def test_every_profile_a_user_names_is_created(self):
+        made = {s.split()[2].lower() for s in drill.profile_statements(ROOT / "migrations/_admin")}
+        named = set()
+        for f in (ROOT / "migrations/_admin").glob("*.sql"):
+            named |= {m.lower() for m in re.findall(r"\bprofile\s+(\w+)\s*;", f.read_text(), re.I)}
+        self.assertLessEqual(named, made)
+
+
 class Readers(unittest.TestCase):
     def test_claims(self):
         payload = base64.urlsafe_b64encode(json.dumps({"namuroh_uid": "u-1"}).encode()).rstrip(b"=").decode()
