@@ -68,7 +68,10 @@ start=$(date +%s)
 compose --profile deploy run --rm -T keycloak-owner >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 compose up -d --no-build --wait keycloak
 # The old branch's realm file.
-REALM_DIR="$old/realm/local" compose --profile deploy run --rm -T keycloak-config >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
+# In a subshell: an assignment before a function call may outlast the call
+# (macOS's /bin/sh, bash 3.2, keeps it), and step 3 must apply the new realm (#150).
+(REALM_DIR="$old/realm/local"; export REALM_DIR
+  compose --profile deploy run --rm -T keycloak-config) >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 echo "old Keycloak: schema created and realm applied in $(( $(date +%s) - start )) s"
 # The test means nothing unless the old phase really ran the old Keycloak.
 [ "$(ran keycloak)" = "$old_tag" ] || { echo "FAIL: the old phase ran Keycloak $(ran keycloak), not $old_tag" >&2; exit 1; }
