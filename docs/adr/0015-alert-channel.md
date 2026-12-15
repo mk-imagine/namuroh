@@ -1,6 +1,6 @@
 # ADR 0015: The alert channel
 
-**Status:** Accepted (2026-12-12). Proposed the same day.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped.
 **Spike:** the alerts spike (#80). Results in `spikes/alerts/README.md`.
 
 ## Context
@@ -55,7 +55,8 @@ The spike, run 2026-12-12 in the `namuroh` tenancy:
 
 Oracle's docs (read 2026-12-12):
 - Always Free includes 1,000 notification emails and 1 million HTTPS notifications a month, and 500 million Monitoring data points ingested.
-- `absent()` takes a detection window from 1 minute to 3 days.
+- `absent()` is 1 while the query's interval holds no point. Its argument, from 1 minute to 3 days, is only how long a silent stream is still tracked, not how long it must be silent (revision 2026-12-15). So an absence alarm's interval spans at least two of its metric's posts, and the silence it waits for is its pending duration, at most an hour.
+  - **Why:** the spike posted every minute, so `[1m]` fit there. Production's deployer posts every 5 minutes, and its `[1m]` alarm fired and cleared every few minutes on the night of 2026-12-14, while every heartbeat arrived.
 - Notifications also delivers to Slack, PagerDuty, SMS, HTTPS and functions.
 - Budget alerts are documented as email only.
 
