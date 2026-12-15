@@ -1,6 +1,6 @@
 # ADR 0001: Database version and connection mode
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-15** (proposed and accepted the same day): production's keep-alive user made by the admin folder, and its daily run on the VM with its alarms (#90).
 **Spike:** S0, with S1 step 5. Results in `spikes/s0/README.md` and `spikes/s1/README.md`.
 
 ## Context
@@ -48,6 +48,7 @@ Autonomous Database offers two ways to connect:
 - **mTLS stays available as a fallback.** Turning it on is a console switch plus a wallet download, and the migration runner already accepts a wallet (`TNS_ADMIN`).
 - **Every database gets a daily keep-alive.** Always Free stops a database after 7 days without activity, and may permanently delete one that stays stopped for 90 days. Oracle's docs say a connection that runs SQL resets the count.
   - The keep-alive signs in once a day as `keepalive`, a user that can only sign in, and runs one query.
+  - Production's `keepalive` is made by the admin folder (`migrations/_admin/027`, profile `one_session`), its password in Vault (`db-keepalive`). Its keep-alive runs daily on the VM (`deploy/deployer/keepalive.sh`, #90), posting `keepalive_ok`. Alarms: a failed run, and no pass in 50 hours (revision 2026-12-15).
   - Oracle's 4 Always Free warning events (stop and termination reminders, and the stop or termination itself) are emailed through an Events rule and a Notifications topic.
   - `namuroh-dev`'s keep-alive runs on namurim (namurim decision 59). Production's runs on production's own server, with its own rule and topic in `namuroh` (Phase 1).
 

@@ -22,9 +22,11 @@ host=${NAMUROH_SSH:-namuroh}
 files="infra/host/install-deployer.sh deploy/cosign.pub
 deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh
 deploy/deployer/drill.sh deploy/deployer/drill.py
+deploy/deployer/keepalive.sh deploy/deployer/keepalive.py
 deploy/deployer/namuroh-deployer.service deploy/deployer/namuroh-deployer.timer
 deploy/deployer/namuroh-backup-check.service deploy/deployer/namuroh-backup-check.timer
 deploy/deployer/namuroh-drill.service deploy/deployer/namuroh-drill.timer
+deploy/deployer/namuroh-keepalive.service deploy/deployer/namuroh-keepalive.timer
 tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
 
 # shellcheck disable=SC2029 # callers build their commands on this Mac on purpose

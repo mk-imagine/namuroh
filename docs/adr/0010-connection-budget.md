@@ -1,6 +1,6 @@
 # ADR 0010: The connection budget
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62). **Revised 2026-12-15** (proposed and accepted the same day): `one_session` for `keepalive`, and the keep-alive's retries (#90).
 **Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
 
 ## Context
@@ -37,14 +37,14 @@ Decided: the goal is sessions allocated on demand, not a way around the 30. Sess
 
 - **On demand, not reserved.** A quiet service holds no sessions, so its share is free for the backup and migrations. A busy service waits in its own pool once it reaches its cap, without taking another service's share.
 - **Why the caps add up to 22 or less.** A profile caps one user; nothing caps a group of users. If the services' caps added up to more, a surge could take ADMIN's and Oracle's seats. Keycloak would still be safe, since it holds its 5.
-- **Caps are enforced by the database, not only by each pool.** Each user is created with a profile whose `SESSIONS_PER_USER` is its cap, in the admin folder's migration that creates it (ADR 0003). A pool set higher than its cap gets `ORA-02391` on its extra sessions, instead of taking others' sessions. Profiles: one per service cap in use (for example `svc_app_2`), `svc_owner` (1), `svc_keycloak` (5) and `one_session` (1, for `keepalive` and `db_backup`'s own sign-ins).
+- **Caps are enforced by the database, not only by each pool.** Each user is created with a profile whose `SESSIONS_PER_USER` is its cap, in the admin folder's migration that creates it (ADR 0003). A pool set higher than its cap gets `ORA-02391` on its extra sessions, instead of taking others' sessions. Profiles: one per service cap in use (for example `svc_app_2`), `svc_owner` (1), `svc_keycloak` (5) and `one_session` (1, for `keepalive`). `db_backup` has its own profile.
 
 **CI checks the budget** (revision 2026-12-13, #61). After applying the migrations to Oracle Free, CI reads every user's profile from the database, so a later `ALTER PROFILE` or `ALTER USER` counts too. It fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user the migrations created has no capped profile from the list above (`DEFAULT` allows unlimited sessions). `tools/migrate/session_budget.py`, run by `apply-check.sh`.
 
 **Operations borrow and wait:**
 - **The backup** runs at the quietest hour. It starts only when at least 6 sessions are free: its 3, plus the 3 kept free for ADMIN and Oracle. Otherwise it tries again 15 minutes later. If no backup has succeeded for about 6 hours past its time, the outside freshness check alerts (ADR 0009). A surge of half an hour only delays it.
 - Its 3 sessions (the scheduler's, and Data Pump's master and worker) can't be capped by a profile, which is why the job checks first rather than relying on a cap.
-- **Migrations** (1 session, at deploy) and **the keep-alive** (1, a second a day) retry when refused.
+- **Migrations** (1 session, at deploy) and **the keep-alive** (1, a second a day) retry when refused. The keep-alive retries for about 7 minutes, except on `ORA-01017`, `ORA-28000`, `ORA-28001` or `ORA-01045` (revision 2026-12-15, #90).
 - **Restores** (ADMIN, with Data Pump's 2) run when the database is quiet.
 
 **A refused connection means "wait and retry".** At 30 the database drops a new connection without an Oracle error (`DPY-4011`). Every pool retries with backoff for a few seconds, and a service then answers 503.

@@ -169,3 +169,41 @@ resource "oci_monitoring_alarm" "keycloak_indexes" {
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true
 }
+
+# The database's keep-alive (ADR 0001, #90): daily, production's VM signs in
+# as keepalive and runs one query (deploy/deployer/keepalive.sh), posting
+# keepalive_ok, 1 or 0. Always Free stops a database after 7 days without
+# activity, so a failed run alerts at once, with days to spare.
+resource "oci_monitoring_alarm" "keepalive_failed" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the database keep-alive failed"
+  namespace             = "namuroh"
+  query                 = "keepalive_ok[1h]{source = \"keepalive\"}.min() < 1"
+  pending_duration      = "PT1M"
+  severity              = "CRITICAL"
+  body                  = "Today's keep-alive couldn't sign in as keepalive and run its query, after retrying (ADR 0001). Always Free stops the database after 7 days without activity. See why over WireGuard: sudo journalctl -u namuroh-keepalive -n 100. Run it again: sudo systemctl start namuroh-keepalive."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# No passing keep-alive in 50 hours: two daily runs missed or failed.
+# keepalive_age_hours is posted hourly by the backups' check
+# (deploy/deployer/backup-age.sh), whose own absence alarm covers it, so a
+# daily job needs no absence alarm of its own (ADR 0015: an absence alarm's
+# interval spans two posts, and a daily one's would be two days).
+resource "oci_monitoring_alarm" "keepalive_stale" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: no passing keep-alive in 2 days"
+  namespace             = "namuroh"
+  # Two hours, so a late hourly check never leaves the interval empty.
+  query            = "keepalive_age_hours[2h]{source = \"backup-check\"}.max() > 50"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "No keep-alive has passed in over 2 days: the daily run failed or didn't run (ADR 0001). Always Free stops the database after 7 days without activity. Over WireGuard: systemctl list-timers namuroh-keepalive.timer; sudo journalctl -u namuroh-keepalive -n 100."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}

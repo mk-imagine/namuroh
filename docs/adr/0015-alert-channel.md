@@ -1,6 +1,6 @@
 # ADR 0015: The alert channel
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped. **Revised 2026-12-15** (proposed and accepted the same day): a daily or monthly job's age is posted by the hourly check (#90).
 **Spike:** the alerts spike (#80). Results in `spikes/alerts/README.md`.
 
 ## Context
@@ -65,7 +65,7 @@ Oracle's docs (read 2026-12-12):
 - **Every alert is an email.** No paging; a phone's mail app is the pager.
 - **An alarm emails twice:** when it fires, and when it clears. A fixed problem is visible too.
 - **A dead VM fires every absence alarm at once,** since every heartbeat comes from it. Several emails arrive together; their common cause is plain.
-- **Each check's absence window is a little over its interval,** at most 3 days: a daily check uses about 26 hours.
+- **Each check's absence window is a little over its interval,** at most 3 days. A daily or monthly job's age is posted by the hourly check instead (`drill_age_days`, `keepalive_age_hours`), since an absence alarm's interval must span two posts (revision 2026-12-15, #90).
 - **An alarm that flaps uses up the 1,000 free emails.** Pending durations and absence windows keep alarms from flapping.
 - **The email's time is when the problem began,** not when the alarm fired: 06:55 for a heartbeat that stopped after 06:54, though the alarm fired at about 06:58.
 - **The VM needs two permissions** through its instance principal: posting metrics in the `namuroh` namespace, and reading the topic's subscriptions.

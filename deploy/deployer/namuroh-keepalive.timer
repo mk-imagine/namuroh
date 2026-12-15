@@ -1,0 +1,15 @@
+# Daily at 10:00 am Pacific (ADR 0001): clear of the nightly backup at 3:30
+# and the monthly drill at 5:00. Persistent, so a day the VM was down runs
+# at boot. Always Free stops a database after 7 days without activity, so a
+# missed day or two still leaves time; the alarms (infra/alerts.tf) report
+# a failure at once, and two days without a pass.
+[Unit]
+Description=Run namuroh's database keep-alive, daily
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 America/Los_Angeles
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

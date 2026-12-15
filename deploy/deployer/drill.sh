@@ -137,7 +137,7 @@ read_secret() {
 # The owners' and runtime users' passwords are the admin folder's, as the
 # deployer's migrate service gets them.
 for s in db-backup-dump db-svc-whoami-owner db-svc-whoami-runtime db-svc-keycloak-owner \
-  db-svc-keycloak-runtime keycloak-bootstrap-admin; do
+  db-svc-keycloak-runtime db-keepalive keycloak-bootstrap-admin; do
   read_secret "$s" || die "can't read $s"
 done
 # Upper, lower and a digit, 12 to 30 characters, no quote (Autonomous

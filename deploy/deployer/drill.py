@@ -126,6 +126,7 @@ def runner_env(work: Path, dsn: str) -> dict[str, str]:
         "MIG_BACKUP_BUCKET_URI": "none",
         "MIG_BACKUP_JOB_ENABLED": "FALSE",
         "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
+        "MIG_KEEPALIVE_PASSWORD_FILE": str(secrets_dir / "db-keepalive"),
     }
 
 
