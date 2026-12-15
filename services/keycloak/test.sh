@@ -76,7 +76,10 @@ json.dump(r, open(sys.argv[2], "w"), indent=2)
 PY
 chmod -R a+rX "$STATE/changed"
 realm_check start
-REALM_DIR="$STATE/changed" compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
+# In a subshell: an assignment before a function call may outlast the call
+# (macOS's /bin/sh, bash 3.2, keeps it), and the next run must not see it (#150).
+(REALM_DIR="$STATE/changed"; export REALM_DIR
+  compose --profile deploy run --rm -T keycloak-config) >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
 realm_check changed
 compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
 realm_check restored
