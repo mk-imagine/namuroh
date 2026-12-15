@@ -253,10 +253,13 @@ jobs:
         run: >-
           docker run --rm -v "$PWD":/mnt:ro -w /mnt
           koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
-          deploy/deployer/drill.sh deploy/deployer/backup-age.sh
+          deploy/deployer/drill.sh deploy/deployer/drill-test.sh deploy/deployer/backup-age.sh
 
       - name: The backups' outside check, with a stand-in CLI (#50)
         run: deploy/deployer/backup-age-test.sh
+
+      - name: The restore drill's cleanup, with a stand-in CLI (#51)
+        run: deploy/deployer/drill-test.sh
 
       - name: Production's compose file passes the allowlist, and Vault's policy names its secrets
         run: deploy/deployer/check-release.sh
