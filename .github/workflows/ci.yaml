@@ -57,7 +57,7 @@ jobs:
             echo "browser=$(match '^(services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
             echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
-            echo "deployer=$(match '^(deploy/|tools/release/|infra/variables\.tf$|infra/database\.tf$|\.github/workflows/ci\.yaml$)')"
+            echo "deployer=$(match '^(deploy/|tools/release/|infra/vault\.tf$|infra/database\.tf$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   migrate:

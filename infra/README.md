@@ -30,7 +30,7 @@ The database needs ADMIN's password from a Vault secret that doesn't exist until
 8. Confirm both subscriptions from their inboxes.
 9. Set up the VM ("Setting up a new VM", below). It ends with `allow_public_ssh = false` applied again.
 
-**Later changes:** edit the `.tf` files, run `infra/package.sh`, upload the zip to the stack (**Edit**), then plan, read, and apply that plan job. CI runs `infra/package.sh --check` on every PR that touches `infra/`.
+**Later changes:** edit the `.tf` files, run `infra/package.sh`, upload the zip to the stack (**Edit**), then plan, read, and apply that plan job. CI runs `infra/package.sh --check` on every PR that touches `infra/`. The secrets the VM may read are `local.vm_secret_names` in `vault.tf`, not a stack variable, so a change there reaches the policy with the upload alone (#161).
 
 ## Checked at the first build
 

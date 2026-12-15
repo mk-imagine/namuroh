@@ -79,9 +79,9 @@ deploy/deployer/test.sh                                          # 54 checks
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 
-`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/variables.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
+`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
-CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/variables.tf` or `infra/database.tf`.
+CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf` or `infra/database.tf`.
 
 ## The restore drill
 
@@ -192,7 +192,7 @@ DB_DSN=(description=...)   # the Autonomous Database's TLS descriptor
 BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the stack's output backup_bucket_uri (ADR 0009)
 ```
 
-**Its secrets,** by Vault's names (`infra/variables.tf`, `vm_secret_names`), each read by the deployer at deploy time. Values go in through the console, where Vault can generate those that only machines use (ADR 0013).
+**Its secrets,** by Vault's names (`infra/vault.tf`, `vm_secret_names`), each read by the deployer at deploy time. Values go in through the console, where Vault can generate those that only machines use (ADR 0013).
 
 | Secret | Who gets it |
 |---|---|

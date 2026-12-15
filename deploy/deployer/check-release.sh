@@ -3,7 +3,7 @@
 # deployer's allowlist (#92): rendered in the same sandbox the deployer uses,
 # with a made-up digest for each image in tools/release/images.json and
 # made-up settings, then checked by plan.py; and every secret it names is one
-# the VM's policy allows (infra/variables.tf, vm_secret_names). Prints the
+# the VM's policy allows (infra/vault.tf, vm_secret_names). Prints the
 # plan: the secrets Vault must hold, by name, and the order services start
 # in. Needs Docker.
 set -eu
@@ -34,12 +34,12 @@ python3 -I "$HERE/plan.py" check "$WORK/resolved.json" "$WORK/release.json" /run
 python3 -I -c 'import json, re, sys
 p = json.load(open(sys.argv[1]))
 tf = open(sys.argv[2]).read()
-block = re.search(r"variable \"vm_secret_names\".*?default = \[(.*?)\]", tf, re.S).group(1)
+block = re.search(r"\bvm_secret_names = \[(.*?)\]", tf, re.S).group(1)
 allowed = set(re.findall(r"^\s*\"([^\"]+)\",", block, re.M))
 missing = sorted(set(p["secrets"]) - allowed)
 if missing:
-    sys.exit("check-release.sh: Vault'"'"'s policy (infra/variables.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
+    sys.exit("check-release.sh: Vault'"'"'s policy (infra/vault.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
 print("check-release.sh: production'"'"'s compose file passes the allowlist, and Vault'"'"'s policy names its secrets")
 print("  secrets Vault must hold:", " ".join(p["secrets"]))
 print("  deploy steps:", " ".join(p["steps"]))
-print("  services, in order:", " ".join(p["services"]))' "$WORK/plan.json" "$ROOT/infra/variables.tf"
+print("  services, in order:", " ".join(p["services"]))' "$WORK/plan.json" "$ROOT/infra/vault.tf"

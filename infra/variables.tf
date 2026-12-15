@@ -63,30 +63,6 @@ variable "admin_password_secret_id" {
   default     = ""
 }
 
-variable "vm_secret_names" {
-  description = "The Vault secrets the VM's deployer may read (ADR 0013), one policy condition each."
-  type        = list(string)
-  default = [
-    "db-admin",
-    "db-svc-whoami-owner",
-    "db-svc-whoami-runtime",
-    "db-svc-keycloak-owner",
-    "db-svc-keycloak-runtime",
-    "keycloak-bootstrap-admin",
-    "keycloak-client-gateway",
-    "redis-gateway",
-    # The nightly backup's dump password (ADR 0009), which the migrations
-    # store for its job; kept in the password manager too, for restores.
-    "db-backup-dump",
-    # The keep-alive user's password (ADR 0001): the migrations create the
-    # user with it, and the VM's daily keep-alive signs in with it.
-    "db-keepalive",
-    # The deployer's own: GitHub's read:packages token; never given to a
-    # container (ADR 0011, ADR 0013).
-    "deployer-registry-token",
-  ]
-}
-
 variable "alert_emails" {
   description = "Where alerts go: two addresses (ADR 0015), set in Resource Manager, never in the repository. Each subscription must be confirmed from its inbox."
   type        = list(string)
