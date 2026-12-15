@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested.
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -18,7 +18,9 @@ The plan's pass criterion: the restore produces identical data and a working sig
 **What is backed up.**
 - One Data Pump export a night, in schema mode, of every service schema, Keycloak's schema, and their runtime users.
 - All of them in one job, as of one moment (`FLASHBACK_TIME => SYSTIMESTAMP`), so Keycloak's users and every service's rows agree with each other.
-- The dump carries each schema's user, password verifier, grants and quota, so a restore into an empty database needs no migrations first.
+- The dump carries each schema's user, password verifier, grants and quota, so a restore into an empty database needs no migrations first, except the users' profiles (revision 2026-12-15).
+  - A schema-mode export carries each user with its profile's name, but not the profile. Since ADR 0010's session limits, every service user has one, so on a fresh database each `CREATE USER` fails (`ORA-02380`), and everything after it fails too. S5 predates the profiles.
+  - So a restore into a fresh database first runs the admin folder's `create profile` migrations, from the release's own image. Found by the drill's first run, on namuroh-dev, 2026-12-15.
 - One file restores everything, or any one schema, so there is no file per service.
 
 **How it runs: a scheduled job in the database (`DBMS_SCHEDULER`), not cron on a VM.**
@@ -83,7 +85,7 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - Tested on Oracle Free only.
 - **Into a fresh database:**
   1. Create it, in the second Always Free slot. Give it read-only access to the bucket through a dynamic group of its own, and the VM's address on its access list.
-  2. Import the latest backup as ADMIN, with the dump password from the password manager. Run the drill's checks (below).
+  2. As ADMIN, create the profiles (the admin folder's `create profile` migrations), then import the latest backup, with the dump password from the password manager. Run the drill's checks (below).
   3. Point the services and Keycloak at it. Its address is new, so each connection string changes. The passwords don't: the service and Keycloak accounts come back from the backup with their old ones. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
   4. Keep the old database, if it still exists, until the new one is checked. It may still hold data written since the last backup, which can be copied out, and it shows what went wrong.
   5. Then delete it. Always Free allows 2 databases, so while both exist, there is no slot for drills.
@@ -158,8 +160,8 @@ The plan's pass criterion: the restore produces identical data and a working sig
 - **It gives way to a real restore.** The drill holds Always Free's second slot for about 10 minutes a month. A restore into a fresh database first deletes any database in `namuroh-drill`.
 - **What the VM gains** is creating and deleting one Always Free database in a compartment of its own. The copy holds production's data, but the VM can already read it: it holds the dump password and every service's password.
 - **Checked when it's built:**
-  - the quota allows one Always Free database and refuses a paid one;
-  - a database deleted from `namuroh-drill` frees its slot in time for the next run;
+  - the quota allows one Always Free database and refuses a paid one. *Tested 2026-12-15 in `qweezy`:* a paid database was refused, and an Always Free one created;
+  - a database deleted from `namuroh-drill` frees its slot in time for the next run. *Tested 2026-12-15 in `qweezy`:* a new Always Free database was accepted moments after the last one showed Terminated;
   - keycloak-config-cli, given one user in the realm file, leaves every other user alone.
 
 ## Evidence
