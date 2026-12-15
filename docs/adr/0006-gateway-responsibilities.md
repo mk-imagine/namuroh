@@ -1,6 +1,6 @@
 # ADR 0006: Gateway responsibilities
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34). **Revised 2026-12-14** (proposed and accepted the same day): TLS in front and rate limiting, through Caddy (#35, #36).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34). **Revised 2026-12-14** (proposed and accepted the same day): TLS in front and rate limiting, through Caddy (#35, #36). **Revised 2026-12-15** (proposed and accepted the same day): a sign-in the gateway no longer knows starts again (#155).
 **Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -12,7 +12,7 @@ The plan decides that the gateway handles browser sign-in, and that services onl
 **The gateway does:**
 
 1. **Browser sign-in.** It uses the authorization code flow with PKCE (S256), as a confidential client.
-   - A random state, kept server-side for 10 minutes and taken once (Redis `GETDEL`).
+   - A random state, kept server-side for 10 minutes and taken once (Redis `GETDEL`). A callback with a state the gateway doesn't know (expired, used or never issued), or Keycloak's `authentication_expired`, starts the sign-in again at `/login`, without `return_to` (revision 2026-12-15, #155).
    - A nonce, checked in the ID token.
    - `?idp=<alias>` passes `kc_idp_hint`, for a "Sign in with LinkedIn" button. Keycloak does the brokering, so the gateway has no code for any particular provider.
 2. **The ID token check:** signature, issuer, audience, expiry and nonce, through the library. **It re-fetches the issuer's keys itself on a signature failure,** at most once a minute (10 s in S3), and checks again. `openidconnect` keeps the keys from discovery, so without this every sign-in after a key rotation would fail until a restart.

@@ -60,15 +60,16 @@ compose up -d --wait redis gateway
 browser -m after_restart || status=$?
 
 # Rate limits (#36), from a client of their own, so the browser's sign-ins
-# aren't counted: past 20 a minute, /login gets 429.
+# aren't counted: past 20 a minute, /login gets 429. First, a minute for the
+# browser's sign-ins to leave the window, since a new container may reuse an
+# address the browser had: then some must be let through, not only refused.
+sleep 61
 codes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c \
   'for i in $(seq 25); do curl -sk -o /dev/null -w "%{http_code}\n" https://namuroh.test/login; done')
-# A new container may reuse an address the browser's had, whose sign-ins
-# already count, so: some refused, and no more than 20 let through.
 limited=$(printf '%s\n' "$codes" | grep -c '^429$' || true)
 passed=$(( 25 - limited ))
 echo "rate limit: $passed of 25 sign-in requests let through, $limited refused with 429"
-if [ "$limited" -lt 1 ] || [ "$passed" -gt 20 ]; then
+if [ "$limited" -lt 1 ] || [ "$passed" -gt 20 ] || [ "$passed" -lt 1 ]; then
   echo "FAIL: /login isn't limited to 20 a minute per address (#36)" >&2
   status=1
 fi

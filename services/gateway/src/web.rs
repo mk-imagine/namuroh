@@ -1,7 +1,8 @@
 //! The gateway's routes (ADR 0006).
 //!
 //! - `GET /login`: starts sign-in (authorization code flow with PKCE).
-//! - `GET /callback`: finishes it, and starts a session behind a cookie.
+//! - `GET /callback`: finishes it, and starts a session behind a cookie. A
+//!   sign-in it no longer knows starts again at `/login` (#155).
 //! - `POST /logout`: ends the session here and at Keycloak.
 //! - `POST /backchannel-logout`: Keycloak ending a session elsewhere (#29).
 //! - `/{service}/{path}`, any method: forwarded with a token for that service
@@ -29,7 +30,7 @@ use crate::{
     config::{Config, Service},
     oidc::{Issuer, RefreshError, now},
     refresh::{self, EARLY, NoSession, Refresher, Sessions},
-    store::{PendingLogin, SESSION_TTL, Session, Store, Token},
+    store::{self, PendingLogin, SESSION_TTL, Session, Store, Token},
 };
 
 /// The largest request body forwarded to a service.
@@ -165,23 +166,63 @@ struct CallbackParams {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// Starts the sign-in again (#155). `return_to` was kept with the state, so
+/// it's lost: the new sign-in returns to `/`. With a Keycloak session, the
+/// new sign-in finishes without a form; without one, it stops at the form,
+/// so a restart can't repeat on its own.
+fn restart_sign_in() -> Response {
+    Redirect::to("/login").into_response()
+}
+
+/// Keycloak's answer when its sign-in form is submitted after its own record
+/// of that sign-in has ended while its session exists, as when the same form
+/// is submitted twice: `already_logged_in`, which it sends to the client as
+/// this pair (#155). A new sign-in finishes at once, on that session.
+fn authentication_expired(error: &str, description: Option<&str>) -> bool {
+    error == "temporarily_unavailable" && description == Some("authentication_expired")
+}
+
+/// The started sign-in that `state` names, or the answer when there's none.
+/// A state the gateway doesn't know (expired after `LOGIN_TTL`, already used,
+/// or never issued) starts the sign-in again: Keycloak's form outlives the
+/// state, so a slow sign-in, or one from an old tab, lands here (#155).
+fn pending_login(
+    taken: store::Result<Option<PendingLogin>>,
+) -> std::result::Result<PendingLogin, Response> {
+    match taken {
+        Ok(Some(p)) => Ok(p),
+        Ok(None) => {
+            tracing::info!("unknown or used sign-in; starting again");
+            Err(restart_sign_in())
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "Redis: taking a sign-in");
+            Err(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sign-in is unavailable",
+            ))
+        }
+    }
 }
 
 async fn callback(State(app): State<Arc<App>>, Query(p): Query<CallbackParams>) -> Response {
     if let Some(e) = p.error {
+        if authentication_expired(&e, p.error_description.as_deref()) {
+            tracing::info!("sign-in expired at the issuer; starting again");
+            return restart_sign_in();
+        }
         tracing::info!(error = %e, "sign-in refused by the issuer");
         return error(StatusCode::UNAUTHORIZED, "sign-in failed");
     }
     let (Some(code), Some(state)) = (p.code, p.state) else {
         return error(StatusCode::BAD_REQUEST, "missing code or state");
     };
-    let pending = match app.store.take_login(&state).await {
-        Ok(Some(p)) => p,
-        Ok(None) => return error(StatusCode::BAD_REQUEST, "unknown or used sign-in"),
-        Err(e) => {
-            tracing::error!(error = %e, "Redis: taking a sign-in");
-            return error(StatusCode::SERVICE_UNAVAILABLE, "sign-in is unavailable");
-        }
+    let pending = match pending_login(app.store.take_login(&state).await) {
+        Ok(p) => p,
+        Err(resp) => return resp,
     };
     let signed_in = match app
         .issuer
@@ -490,6 +531,56 @@ mod tests {
         );
         assert!(origin_ok(&Method::POST, &h, me));
         assert!(origin_ok(&Method::PATCH, &h, me));
+    }
+
+    fn pending() -> PendingLogin {
+        PendingLogin {
+            verifier: "v".into(),
+            nonce: "n".into(),
+            return_to: "/whoami/me".into(),
+        }
+    }
+
+    fn location(r: &Response) -> &str {
+        r.headers()[header::LOCATION].to_str().unwrap()
+    }
+
+    #[test]
+    fn known_sign_in_goes_on() {
+        assert_eq!(pending_login(Ok(Some(pending()))).ok(), Some(pending()));
+    }
+
+    #[test]
+    fn unknown_sign_in_starts_again() {
+        // An expired, used or forged state: back to /login, without the
+        // return_to the state held (#155).
+        let r = pending_login(Ok(None)).unwrap_err();
+        assert_eq!(r.status(), StatusCode::SEE_OTHER);
+        assert_eq!(location(&r), "/login");
+    }
+
+    #[test]
+    fn redis_failure_is_not_a_restart() {
+        let e = redis::RedisError::from((redis::ErrorKind::Io, "down"));
+        let r = pending_login(Err(e)).unwrap_err();
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(r.headers().get(header::LOCATION).is_none());
+    }
+
+    #[test]
+    fn only_an_expired_sign_in_restarts() {
+        assert!(authentication_expired(
+            "temporarily_unavailable",
+            Some("authentication_expired")
+        ));
+        for (e, d) in [
+            ("temporarily_unavailable", None),
+            ("temporarily_unavailable", Some("other")),
+            ("access_denied", Some("authentication_expired")),
+            ("login_required", None),
+        ] {
+            assert!(!authentication_expired(e, d), "{e} {d:?}");
+        }
     }
 
     #[test]
