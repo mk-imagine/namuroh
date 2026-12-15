@@ -100,10 +100,14 @@ resource "oci_monitoring_alarm" "deployer_silent" {
   namespace             = "namuroh"
   # It runs every five minutes; a deploy can take up to 45. No heartbeat for
   # an hour means the VM, Docker or the deployer's timer is down.
-  query            = "deploy_ok[1m]{source = \"deployer\"}.absent(1h)"
-  pending_duration = "PT1M"
+  # absent() is 1 while the interval holds no point, so the interval spans
+  # two of the deployer's 5-minute runs, and the silence must last an hour
+  # (pending_duration's most) before it fires. absent(3d) keeps tracking a
+  # stream that went quiet for 3 days, so a dead VM stays firing.
+  query            = "deploy_ok[10m]{source = \"deployer\"}.groupBy(source).absent(3d)"
+  pending_duration = "PT1H"
   severity         = "CRITICAL"
-  body             = "No heartbeat from production's deployer for an hour: the VM may be down, or its timer stopped. Check the VM in the console, then over WireGuard: systemctl status namuroh-deployer.timer docker."
+  body             = "No heartbeat from production's deployer for over an hour: the VM may be down, or its timer stopped. Check the VM in the console, then over WireGuard: systemctl status namuroh-deployer.timer docker."
   message_format   = "ONS_OPTIMIZED"
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true
@@ -118,7 +122,8 @@ resource "oci_monitoring_alarm" "backups_stale" {
   namespace             = "namuroh"
   # The job runs at 3:30 am Pacific and retries for 6 hours: past 30 hours,
   # a night's backup is missing (ADR 0010).
-  query            = "backup_age_hours[1h]{source = \"backup-check\"}.max() > 30"
+  # Two hours, so a late hourly check never leaves the interval empty.
+  query            = "backup_age_hours[2h]{source = \"backup-check\"}.max() > 30"
   pending_duration = "PT5M"
   severity         = "CRITICAL"
   body             = "The newest backup in namuroh-backups is over 30 hours old: last night's didn't happen. See why in the database: select * from db_backup.backup_log order by started desc (ADR 0009)."
@@ -133,8 +138,10 @@ resource "oci_monitoring_alarm" "backup_check_silent" {
   display_name          = "namuroh: the backup check stopped reporting"
   namespace             = "namuroh"
   # Hourly; three missed hours means the check, or the VM, is down.
-  query            = "backup_age_hours[1h]{source = \"backup-check\"}.absent(3h)"
-  pending_duration = "PT1M"
+  # As deployer_silent: the interval spans two hourly checks, and the
+  # silence must last another hour, so it fires about 3 hours after the last.
+  query            = "backup_age_hours[2h]{source = \"backup-check\"}.groupBy(source).absent(3d)"
+  pending_duration = "PT1H"
   severity         = "CRITICAL"
   body             = "No backup age from production's VM for 3 hours: its hourly check stopped. Over WireGuard: systemctl status namuroh-backup-check.timer."
   message_format   = "ONS_OPTIMIZED"
