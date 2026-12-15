@@ -59,6 +59,29 @@ class Restore(unittest.TestCase):
                'Job "ADMIN"."SYS_IMPORT_FULL_01" completed with 2 error(s)\n')
         self.assertEqual(drill.unexpected_errors(log, self.USERS), [])
 
+    def test_a_dumped_users_skipped_password_history_is_expected(self):
+        # The drill's run on production, 2026-12-15: Autonomous Database also
+        # skips each existing user's password history.
+        log = ('ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
+               'ORA-31684: Object type USER:"SVC_WHOAMI_APP" already exists\n'
+               'ORA-39111: Dependent object type PASSWORD_HISTORY:"SVC_WHOAMI_APP" skipped,'
+               ' base object type USER:"SVC_WHOAMI_APP" already exists\n'
+               'ORA-39111: Dependent object type PASSWORD_HISTORY:"SVC_WHOAMI" skipped,'
+               ' base object type USER:"SVC_WHOAMI" already exists\n')
+        self.assertEqual(drill.unexpected_errors(log, self.USERS), [])
+
+    def test_another_skipped_dependent_is_unexpected(self):
+        log = ('ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
+               'ORA-31684: Object type USER:"SVC_WHOAMI_APP" already exists\n'
+               'ORA-39111: Dependent object type SYSTEM_GRANT:"SVC_WHOAMI" skipped,'
+               ' base object type USER:"SVC_WHOAMI" already exists\n'
+               'ORA-39111: Dependent object type PASSWORD_HISTORY:"SVC_OTHER" skipped,'
+               ' base object type USER:"SVC_OTHER" already exists\n')
+        got = drill.unexpected_errors(log, self.USERS)
+        self.assertEqual(len(got), 2)
+        self.assertIn("SYSTEM_GRANT", got[0])
+        self.assertIn("SVC_OTHER", got[1])
+
     def test_any_other_error_is_unexpected(self):
         log = ('ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
                'ORA-31684: Object type USER:"SVC_WHOAMI_APP" already exists\n'
