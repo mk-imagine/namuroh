@@ -142,7 +142,11 @@
   "users": [
     {
       "username": "drill",
-      "enabled": false
+      "enabled": false,
+      "email": "drill@example.invalid",
+      "emailVerified": true,
+      "firstName": "Restore",
+      "lastName": "Drill"
     },
     {
       "username": "alice",

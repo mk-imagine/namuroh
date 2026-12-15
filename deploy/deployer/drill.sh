@@ -37,6 +37,8 @@ KEYCLOAK="namuroh-drill-keycloak"
 say() { echo "drill: $*"; }
 die() { echo "drill: $*" >&2; exit 1; }
 setting() { sed -n "s/^$1=//p" "$SETTINGS_FILE" | tail -1; }
+# Oracle's CLI prints its own errors (a usage error, for one) on stdout, so
+# a call whose output is discarded keeps it and shows it when it fails.
 oci() { docker run --rm -i --network host "$OCI_CLI_IMAGE" "$@" --auth instance_principal --region "$OCI_REGION"; }
 
 exec 8>"$STATE_DIR/drill.lock"
@@ -47,10 +49,11 @@ chmod 700 "$work"
 mkdir -m 700 "$work/secrets" "$work/out"
 result=0
 post() {
-  oci monitoring metric-data post \
+  local out
+  out="$(oci monitoring metric-data post \
     --endpoint "https://telemetry-ingestion.$OCI_REGION.oraclecloud.com" \
-    --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"drill_ok\", \"dimensions\": {\"source\": \"drill\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $1}]}]" \
-    >/dev/null || echo "drill: couldn't post drill_ok $1" >&2
+    --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"drill_ok\", \"dimensions\": {\"source\": \"drill\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $1}]}]")" ||
+    echo "drill: couldn't post drill_ok $1: $out" >&2
 }
 
 # Every database in namuroh-drill not already gone, by OCID.
@@ -62,12 +65,17 @@ for d in (json.loads(t)["data"] if t else []):
     if d["lifecycle-state"] not in ("TERMINATED", "TERMINATING"):
         print(d["id"])'
 }
+# A delete waits on its work request, whose states are ACCEPTED, IN_PROGRESS,
+# FAILED and SUCCEEDED; the database's own TERMINATED isn't one, and the CLI
+# refuses it. Waiting for either end, it prints the state it reached.
 delete_databases() {
-  local id
+  local id state
   for id in $(drill_databases); do
     say "deleting $id"
-    oci db autonomous-database delete --autonomous-database-id "$id" --force \
-      --wait-for-state TERMINATED --max-wait-seconds 1800 >/dev/null || echo "drill: couldn't delete $id" >&2
+    state="$(oci db autonomous-database delete --autonomous-database-id "$id" --force \
+      --wait-for-state SUCCEEDED --wait-for-state FAILED --max-wait-seconds 1800 \
+      --query data.status --raw-output)" || true
+    [ "$state" = SUCCEEDED ] || echo "drill: couldn't delete $id: $state" >&2
   done
 }
 
