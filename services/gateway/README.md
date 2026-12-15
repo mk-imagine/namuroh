@@ -19,6 +19,8 @@ The gateway (ADR 0006), in Rust with axum: the only part of the platform that ru
 
 **Not signed in:** a GET or HEAD is sent to sign in, and returns to the same path after; any other method gets 401.
 
+**A sign-in the gateway no longer knows** (#155): Keycloak's form accepts a password for 30 minutes, but the state lives 10, so a slow sign-in, an old tab or a replayed callback reaches `/callback` with a state that's expired, used or never issued. The gateway logs it and redirects (303) to `/login`; the new sign-in returns to `/`, since `return_to` was lost with the state. With a Keycloak session the new sign-in finishes at once; without one it stops at Keycloak's form, so it can't repeat on its own. The same goes for Keycloak's `already_logged_in` (a form submitted again after it signed in), which reaches the gateway as `error=temporarily_unavailable` with `error_description=authentication_expired`. Every other error from Keycloak still gets 401.
+
 ## Sessions in Redis
 
 | Key | Holds | Lives |

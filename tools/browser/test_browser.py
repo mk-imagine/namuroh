@@ -228,3 +228,109 @@ def test_back_channel_logout(browser: Browser):
     page.goto(f"{GATEWAY}/whoami/me")
     assert at_keycloak_form(page), f"still signed in at the gateway: {page.url}"
     ctx.close()
+
+
+# --- A sign-in the gateway no longer knows (#155) --------------------------------
+# Keycloak's form outlives the gateway's record of a started sign-in (the
+# state, 10 minutes), so a slow sign-in, an old tab, or a form submitted twice
+# reaches /callback with a state the gateway doesn't know. Each starts the
+# sign-in again at /login; with a Keycloak session it finishes at once. These
+# tests stay few in sign-ins: /login and /callback allow 20 a minute (#36).
+
+CALLBACK = re.compile(re.escape(GATEWAY) + r"/callback\?")
+
+
+def answer(r) -> tuple:
+    """A /callback response as (status, Location), or (status, body) when
+    it isn't a redirect."""
+    if 300 <= r.status < 400:
+        return (r.status, r.headers.get("location"))
+    return (r.status, r.text())
+
+
+def callbacks(page: Page) -> list:
+    """The gateway's answers to /callback, in order: (status, Location)."""
+    seen = []
+    page.on("response", lambda r: CALLBACK.match(r.url) and seen.append((r.status, r.headers.get("location"))))
+    return seen
+
+
+def signed_in(page: Page) -> None:
+    """The gateway has a session: whoami answers without a trip to Keycloak."""
+    page.goto(f"{GATEWAY}/whoami/me")
+    assert page.url == f"{GATEWAY}/whoami/me", page.url
+    assert UUID.match(body_json(page)["namuroh_uid"])
+
+
+@pytest.mark.after_restart
+def test_unknown_state_starts_again(browser: Browser):
+    """The state is unknown when the form is submitted, as after 10 minutes: the
+    gateway sends the browser to /login, and Keycloak, whose session the
+    password just started, sends it straight back, signed in. Then the used
+    callback, replayed in a browser without Keycloak's session, stops at
+    Keycloak's form: a forged or replayed callback can't repeat on its own."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    seen = callbacks(page)
+    requested = []
+    page.on("request", lambda r: CALLBACK.match(r.url) and requested.append(r.url))
+
+    # The gateway's sign-in, with a state it never kept, as one that expired.
+    start = ctx.request.get(f"{GATEWAY}/login", max_redirects=0)
+    assert start.status == 303, start.status
+    forged = re.sub(r"([?&]state=)[^&]*", r"\1expired-state", start.headers["location"])
+    page.goto(forged)
+    assert at_keycloak_form(page), page.url
+    page.fill("#username", "alice")
+    page.fill("#password", PASSWORD)
+    with page.expect_response(CALLBACK) as first:
+        page.click("#kc-login")
+    assert answer(first.value) == (303, "/login")
+    page.wait_for_url(f"{GATEWAY}/")  # return_to is lost with the state
+    assert len(seen) == 2 and seen[1][0] == 303, seen
+    signed_in(page)
+    used = requested[-1]
+    ctx.close()
+
+    fresh = browser.new_context(ignore_https_errors=True)
+    page = fresh.new_page()
+    seen = callbacks(page)
+    page.goto(used)
+    assert at_keycloak_form(page), page.url
+    assert seen == [(303, "/login")], seen
+    fresh.close()
+
+
+@pytest.mark.after_restart
+def test_form_submitted_twice_starts_again(browser: Browser):
+    """The same form submitted again after it signed in, as from an old tab:
+    Keycloak answers already_logged_in, sent as temporarily_unavailable with
+    authentication_expired, and the gateway starts the sign-in again."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    page.goto(f"{GATEWAY}/whoami/me")
+    assert at_keycloak_form(page), page.url
+    action = page.get_attribute("#kc-form-login", "action")
+    page.fill("#username", "alice")
+    page.fill("#password", PASSWORD)
+    page.click("#kc-login")
+    page.wait_for_url(f"{GATEWAY}/whoami/me")
+
+    with page.expect_response(CALLBACK) as first:
+        page.evaluate(
+            """([action, user, password]) => {
+                const f = document.createElement("form");
+                f.method = "post"; f.action = action;
+                for (const [k, v] of [["username", user], ["password", password]]) {
+                    const i = document.createElement("input"); i.name = k; i.value = v; f.appendChild(i);
+                }
+                document.body.appendChild(f); f.submit();
+            }""",
+            [action, "alice", PASSWORD],
+        )
+    url = first.value.url
+    assert "error=temporarily_unavailable" in url and "error_description=authentication_expired" in url, url
+    assert answer(first.value) == (303, "/login")
+    page.wait_for_url(f"{GATEWAY}/")
+    signed_in(page)
+    ctx.close()
