@@ -57,9 +57,30 @@ PY
 )"
 echo "backup-age: the newest backup is $age hours old"
 
-if [ -n "${HEARTBEAT_FILE:-}" ]; then echo "backup_age_hours $age" >> "$HEARTBEAT_FILE"; exit 0; fi
+# The restore drill's age, in days (ADR 0009, #51): since the last passing
+# drill (drill.sh writes STATE_DIR/drill-passed), or, before the first, since
+# the drill was installed (STATE_DIR/drill-installed), so a drill that never
+# passes alerts too.
+drill_age=""
+if [ -n "${STATE_DIR:-}" ]; then
+  since="$(cat "$STATE_DIR/drill-passed" 2>/dev/null || cat "$STATE_DIR/drill-installed" 2>/dev/null || true)"
+  case "$since" in
+    ''|*[!0-9]*) ;;
+    *) drill_age="$(( ($(date -u +%s) - since) / 86400 ))"
+       echo "backup-age: the last passing drill was $drill_age days ago" ;;
+  esac
+fi
+
+if [ -n "${HEARTBEAT_FILE:-}" ]; then
+  echo "backup_age_hours $age" >> "$HEARTBEAT_FILE"
+  if [ -n "$drill_age" ]; then echo "drill_age_days $drill_age" >> "$HEARTBEAT_FILE"; fi
+  exit 0
+fi
 : "${COMPARTMENT_ID:?set COMPARTMENT_ID}"
+now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+metric() { printf '{"namespace": "namuroh", "compartmentId": "%s", "name": "%s", "dimensions": {"source": "backup-check"}, "datapoints": [{"timestamp": "%s", "value": %s}]}' "$COMPARTMENT_ID" "$1" "$now" "$2"; }
+data="$(metric backup_age_hours "$age")"
+if [ -n "$drill_age" ]; then data="$data, $(metric drill_age_days "$drill_age")"; fi
 oci monitoring metric-data post --auth instance_principal \
   --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
-  --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"backup_age_hours\", \"dimensions\": {\"source\": \"backup-check\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $age}]}]" \
-  >/dev/null
+  --metric-data "[$data]" >/dev/null

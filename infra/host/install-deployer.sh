@@ -19,6 +19,10 @@
 #   AUTH_HOST      Keycloak's name, auth.namuroh.com unless set
 #   BACKUP_BUCKET_URI  the backup bucket, the stack's output backup_bucket_uri
 #                  (ADR 0009): for the migrations, and the backups' check
+#   DRILL_COMPARTMENT_ID  the restore drill's compartment, the stack's output
+#                  drill_compartment_id (ADR 0009, #51)
+#   PUBLIC_IP      this VM's reserved address, the stack's output public_ip:
+#                  the only one the drill's database admits
 # Each one left unset keeps the value already installed, so a re-run after a
 # change to the deployer needs none of them.
 set -euo pipefail
@@ -41,8 +45,8 @@ SECRETS_DIR=/run/namuroh/secrets
 # What the deployer runs, by their paths in the repository. It finds the
 # release tools at ../../tools/release from itself (RELEASE_TOOLS), so the
 # layout stays the repository's.
-CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
-UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer"
+CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh deploy/deployer/drill.sh deploy/deployer/drill.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
+UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer namuroh-drill.service namuroh-drill.timer"
 
 die() { echo "install-deployer.sh: $*" >&2; exit 1; }
 
@@ -71,12 +75,16 @@ SITE_HOST=${SITE_HOST:-namuroh.com}
 AUTH_HOST=${AUTH_HOST:-$(installed AUTH_HOST "$SETTINGS_FILE")}
 AUTH_HOST=${AUTH_HOST:-auth.namuroh.com}
 BACKUP_BUCKET_URI=${BACKUP_BUCKET_URI:-$(installed BACKUP_BUCKET_URI "$SETTINGS_FILE")}
+DRILL_COMPARTMENT_ID=${DRILL_COMPARTMENT_ID:-$(installed DRILL_COMPARTMENT_ID "$DEPLOYER_ENV")}
+PUBLIC_IP=${PUBLIC_IP:-$(installed PUBLIC_IP "$DEPLOYER_ENV")}
 # Strict shapes: deployer.env is read by sh, and settings.env by Docker, one
 # value a line, taken literally.
 host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 [[ $VAULT_ID =~ ^ocid1\.vault\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set VAULT_ID to the vault's OCID (ocid1.vault.oc1...): '$VAULT_ID'"
 [[ $OCI_REGION =~ ^[a-z]+(-[a-z]+)+-[0-9]+$ ]] || die "set OCI_REGION to a region, such as us-sanjose-1: '$OCI_REGION'"
 [[ $COMPARTMENT_ID =~ ^ocid1\.compartment\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set COMPARTMENT_ID to the stack's compartment_id (ocid1.compartment.oc1...): '$COMPARTMENT_ID'"
+[[ $DRILL_COMPARTMENT_ID =~ ^ocid1\.compartment\.oc[0-9]+\.[a-z0-9.-]+$ ]] || die "set DRILL_COMPARTMENT_ID to the stack's drill_compartment_id (ocid1.compartment.oc1...): '$DRILL_COMPARTMENT_ID'"
+[[ $PUBLIC_IP =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "set PUBLIC_IP to the stack's public_ip: '$PUBLIC_IP'"
 [[ $REGISTRY_USER =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] || die "set REGISTRY_USER to a GitHub account: '$REGISTRY_USER'"
 [[ $SITE_HOST =~ $host_re ]] || die "SITE_HOST isn't a host name: '$SITE_HOST'"
 [[ $AUTH_HOST =~ $host_re ]] || die "AUTH_HOST isn't a host name: '$AUTH_HOST'"
@@ -156,6 +164,8 @@ VAULT_ID=$VAULT_ID
 OCI_REGION=$OCI_REGION
 COMPARTMENT_ID=$COMPARTMENT_ID
 REGISTRY_USER=$REGISTRY_USER
+DRILL_COMPARTMENT_ID=$DRILL_COMPARTMENT_ID
+PUBLIC_IP=$PUBLIC_IP
 EOF
 put "$SETTINGS_FILE" 600 <<EOF
 # Production's settings for its compose file (deploy/README.md), in Docker's
@@ -185,5 +195,11 @@ systemctl start namuroh-deployer.timer
 # The backups' outside check, hourly (ADR 0009, #50).
 systemctl enable --quiet namuroh-backup-check.timer
 systemctl start namuroh-backup-check.timer
-systemctl list-timers --no-pager namuroh-deployer.timer namuroh-backup-check.timer
+# The restore drill, monthly (ADR 0009, #51). Its age counts from now until
+# its first pass, so a drill that never passes alerts in 35 days; a later
+# run of this script keeps the first install's time.
+[ -s "$STATE_DIR/drill-installed" ] || date -u +%s > "$STATE_DIR/drill-installed"
+systemctl enable --quiet namuroh-drill.timer
+systemctl start namuroh-drill.timer
+systemctl list-timers --no-pager namuroh-deployer.timer namuroh-backup-check.timer namuroh-drill.timer
 echo "== done: follow its runs with journalctl -u namuroh-deployer -f"

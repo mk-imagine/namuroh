@@ -141,6 +141,10 @@
   ],
   "users": [
     {
+      "username": "drill",
+      "enabled": false
+    },
+    {
       "username": "alice",
       "enabled": true,
       "email": "alice@example.invalid",

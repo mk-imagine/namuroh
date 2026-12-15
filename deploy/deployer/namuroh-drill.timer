@@ -1,0 +1,11 @@
+# Monthly, on the 2nd at 5:00 am Pacific (ADR 0009): after that night's
+# backup, and after the 1st's monthly one.
+[Unit]
+Description=Run namuroh's restore drill, monthly
+
+[Timer]
+OnCalendar=*-*-02 05:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
