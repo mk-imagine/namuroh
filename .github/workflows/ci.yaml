@@ -249,6 +249,9 @@ jobs:
       - name: The allowlist and the record's images
         run: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
 
+      - name: The backups' outside check, with a stand-in CLI (#50)
+        run: deploy/deployer/backup-age-test.sh
+
       - name: Production's compose file passes the allowlist, and Vault's policy names its secrets
         run: deploy/deployer/check-release.sh
 

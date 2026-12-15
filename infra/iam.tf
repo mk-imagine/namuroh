@@ -18,6 +18,9 @@ resource "oci_identity_policy" "vm" {
   statements = [
     "Allow ${local.vm_group} to read secret-bundles in ${local.compartment} where any {${join(", ", [for n in var.vm_secret_names : "target.secret.name = '${n}'"])}}",
     "Allow ${local.vm_group} to use metrics in ${local.compartment} where target.metrics.namespace = 'namuroh'",
+    # The backups' outside check lists them, names and times only: inspect
+    # can't read a dump (ADR 0009, #50).
+    "Allow ${local.vm_group} to inspect objects in ${local.compartment} where target.bucket.name = '${oci_objectstorage_bucket.backups.name}'",
   ]
 }
 

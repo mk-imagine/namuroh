@@ -38,16 +38,33 @@ resource "oci_objectstorage_bucket" "backups" {
   versioning     = "Disabled"
 }
 
+# Two tiers (ADR 0009, #49): each night's dump under nightly/, and the first
+# good one of each month under monthly/ too, each folder with its own rule.
 resource "oci_objectstorage_object_lifecycle_policy" "backups" {
   namespace = data.oci_objectstorage_namespace.ns.namespace
   bucket    = oci_objectstorage_bucket.backups.name
 
   rules {
-    name        = "delete-old-backups"
+    name        = "delete-old-nightly-backups"
     action      = "DELETE"
     is_enabled  = true
-    time_amount = var.backup_retention_days
+    time_amount = var.backup_nightly_days
     time_unit   = "DAYS"
     target      = "objects"
+    object_name_filter {
+      inclusion_prefixes = ["nightly/"]
+    }
+  }
+
+  rules {
+    name        = "delete-old-monthly-backups"
+    action      = "DELETE"
+    is_enabled  = true
+    time_amount = var.backup_monthly_days
+    time_unit   = "DAYS"
+    target      = "objects"
+    object_name_filter {
+      inclusion_prefixes = ["monthly/"]
+    }
   }
 }

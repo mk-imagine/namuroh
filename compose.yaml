@@ -56,7 +56,12 @@ services:
       MIG_SVC_WHOAMI_APP_PASSWORD_FILE: /run/secrets/svc_whoami_app_password
       MIG_SVC_KEYCLOAK_PASSWORD_FILE: /run/secrets/svc_keycloak_password
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/svc_keycloak_app_password
-    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password]
+      # The nightly backup (ADR 0009): no bucket here, and its job off;
+      # Oracle Free can't encrypt or upload.
+      MIG_BACKUP_BUCKET_URI: none
+      MIG_BACKUP_JOB_ENABLED: "FALSE"
+      MIG_BACKUP_DUMP_PASSWORD_FILE: /run/secrets/backup_dump_password
+    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, backup_dump_password]
 
   # Keycloak's owner run (ADR 0004): runs once, after the migrations and
   # before Keycloak starts, as the schema's owner. It creates Keycloak's
@@ -256,6 +261,7 @@ secrets:
   kc_local_check_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_check_secret" }
   kc_local_test_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_test_password" }
   redis_gateway_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/redis_gateway_password" }
+  backup_dump_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/backup_dump_password" }
 
 volumes:
   redis-data:

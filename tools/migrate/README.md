@@ -60,6 +60,8 @@ tools/migrate/apply-check.sh     # the repository's migrations, as CI applies th
 
 `session_budget.py` is ADR 0010's budget check (#61), run by `apply-check.sh` after the migrations are applied. It reads each user's profile from the database and fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user has no capped profile from ADR 0010.
 
+`backup_check.py` is the nightly backup's check (ADR 0009, #94), also run by `apply-check.sh`: the job's schedule, `db_backup` with no password, a real export of every `SVC_` schema, and the waits for the run lock and for free sessions. Oracle Free has no Object Storage, encryption or compression, so `backup_check_adb.py` checks those on Autonomous Database, by hand, against namuroh-dev (never production); its docstring has the command. One run as the job runs, then: the dump under `nightly/`, and under `monthly/` only as the month's first; no local copies left; compressed and encrypted; unreadable without the dump password and readable with it; and the database unable to overwrite or delete a backup (#49).
+
 `check_changes.py` is CI's check of a branch against `main` (#15, #16). It needs only Python's standard library and git, with `main`'s history: `python3 tools/migrate/check_changes.py --base origin/main`.
 
 ## Dependencies

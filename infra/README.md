@@ -8,7 +8,7 @@ Terraform for the `namuroh` tenancy, production (#89). Layout: ADR 0012. It's ap
 |---|---|
 | `network.tf` | The compartment `namuroh`, its VCN and public subnet. Open to the internet: TCP 80 and 443 (the reverse proxy, #35) and WireGuard's UDP port. SSH only while `allow_public_ssh` is on, from one address |
 | `compute.tf` | The A1 VM (4 OCPUs, 24 GB, Ubuntu 26.04 Minimal), its 50 GB boot volume, IMDSv2 only, and its **reserved public IP**, which DNS (ADR 0014) and the database's allow list (ADR 0001) use. The IP outlives the instance |
-| `storage.tf` | The 75 GB data volume for `/data` (Stage 0, #68), protected from deletion; the private backup bucket, Standard tier, with a lifecycle rule deleting backups after `backup_retention_days` (provisional, #49) |
+| `storage.tf` | The 75 GB data volume for `/data` (Stage 0, #68), protected from deletion; the private backup bucket, Standard tier, in two tiers: `nightly/` kept `backup_nightly_days` (30) and `monthly/` kept `backup_monthly_days` (365), each with its own lifecycle rule (ADR 0009, #49) |
 | `database.tf` | Production's database: Always Free, 26ai, TLS without a wallet, the reserved IP alone on its allow list. ADMIN's password comes from a Vault secret by OCID; Terraform never holds the value (ADR 0013). Protected from deletion |
 | `vault.tf` | A default vault and a software-protected key. Secrets are made in the console |
 | `iam.tf` | Dynamic groups for the VM and the database. The VM reads only the secrets named in `vm_secret_names` and posts metrics in the `namuroh` namespace; the database may inspect, read and create objects in the backup bucket, never delete them (ADR 0009); Object Storage applies the lifecycle rule |
@@ -78,7 +78,7 @@ After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. 
 4. **The deployer.** First: Vault holds every secret in `vm_secret_names` (`deploy/README.md` says who gets each), the database exists, and DNS names the reserved IP (ADR 0014). Then, from a clean checkout of `main`:
    ```sh
    VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \
-     DB_DSN='<descriptor>' infra/client/send-deployer.sh
+     DB_DSN='<descriptor>' BACKUP_BUCKET_URI=<backup_bucket_uri> infra/client/send-deployer.sh
    ```
    The timer runs the deployer at once, then every five minutes: `ssh namuroh 'journalctl -u namuroh-deployer -f'`.
 
@@ -100,6 +100,7 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 | `VAULT_ID` | The stack's output `vault_id` |
 | `OCI_REGION` | The stack's region, `us-sanjose-1` |
 | `COMPARTMENT_ID` | The stack's output `compartment_id`: where the deployer posts its heartbeat (ADR 0015) |
+| `BACKUP_BUCKET_URI` | The stack's output `backup_bucket_uri`: where the nightly backup uploads, and what its hourly check lists (ADR 0009) |
 | `REGISTRY_USER` | The GitHub account whose `read:packages` token is Vault's `deployer-registry-token` (ADR 0011) |
 | `DB_DSN` | The database's TLS descriptor: in the console, the database's **Database connection**, TLS selected, the `namuroh_tp` string. In single quotes |
 | `SITE_HOST`, `AUTH_HOST` | `namuroh.com` and `auth.namuroh.com` unless set |

@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly.
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -96,6 +96,32 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - the service's runtime user signs in with its password and writes a row;
   - the test user signs in through Keycloak running on the restored database, with the same `namuroh_uid`.
 
+**Production's job** (revision 2026-12-14):
+- **Nightly, at 3:30 am Pacific** (decided 2026-12-14, #56, #59). The scheduler follows `America/Los_Angeles`, so the hour holds across daylight saving. Up to a day of data can still be lost.
+- **It shares the migrations' run lock** (decided 2026-12-14, #59), the user lock `NAMUROH_MIGRATE` (ADR 0003), so a backup never catches a schema halfway through a migration.
+  - **A migration holds it:** the backup tries again in 15 minutes.
+  - **The backup holds it:** the runner waits its 30 seconds and fails, and the deployer tries again 5 minutes later.
+- **It starts only with room** (ADR 0010, #60): at least 6 free sessions, or it tries again in 15 minutes. It gives up 6 hours past its time, when the outside check alerts.
+- **Retention in two tiers** (decided 2026-12-14, #49):
+  - Each night's dump goes under `nightly/`, kept 30 days.
+  - The first good dump of each month also goes under `monthly/`, kept 365 days.
+  - The job finds out whether this month's is there by listing `monthly/`, which it may. So a failed night on the 1st doesn't lose the month.
+  - The bucket's lifecycle rules delete each folder's old dumps: 30 nightly and 12 monthly at any time, about 290 MB at today's size.
+  - **Why:** a problem noticed late, after weeks or months nobody looked, still has a backup from before it.
+- **The dump password** is a Vault secret, `db-backup-dump` (ADR 0013), which the migrations store in `db_backup`'s table, with a copy in the password manager for restores. Each password is kept as long as its dumps: a year, for the monthly ones.
+- **The outside check** (decided 2026-12-14, #50; ADR 0015):
+  - **What it measures:** an hourly timer on the VM reads the newest dump's time from the bucket, which the VM may list but not read, and posts its age as the metric `backup_age_hours`. Hourly, not daily: an alarm on a value posted once a day either clears a day late or flaps (revision 2026-12-14, as built).
+  - **When it alerts:** the alarm fires at 30 hours, 6 past the next night's run, or when the age stops arriving for 3 hours.
+  - **A dead VM** fires the deployer's own absence alarm (ADR 0015).
+- **Tested first on namuroh-dev,** from namurim, as S5 was: the same migrations and job, into `qweezy`'s bucket. Production's first night is watched by the outside check.
+- **As built** (revision 2026-12-14; `migrations/_admin/012`–`022`, `deploy/deployer/backup-age.sh`):
+  - **`db_backup` is a schema-only account** (`NO AUTHENTICATION`): nobody can sign in as it, so it has no password at all. Its job runs as it regardless.
+  - **Its export role depends on where it runs:** `DATAPUMP_CLOUD_EXP` on Autonomous Database, `DATAPUMP_EXP_FULL_DATABASE` on Oracle Free, where the cloud role exists but fails (`ORA-39006`).
+  - **`SELECT_CATALOG_ROLE` and `EXECUTE_CATALOG_ROLE`** carry the session count and the run lock, which SYSTEM can't grant directly. They add little to what the export role already holds.
+  - **The procedure reaches what only roles carry through dynamic SQL,** since stored code compiles without roles. It's invoker's rights, which S5 showed works.
+  - **What exists only on Autonomous Database** (`DBMS_CLOUD`, the resource principal) is granted in blocks that do nothing on Oracle Free. So the same migrations run in CI, locally and in production.
+  - **Each run leaves a row in `db_backup.backup_log`:** done, retry and why, or failed and why, with Data Pump's own error lines.
+
 ## Evidence
 
 S5, 2026-12-10. Locally on a Mac (arm64, Docker, Oracle Free 23.26.4); in the cloud on namuroh-dev (Always Free, 26ai), run from namurim.
@@ -125,6 +151,15 @@ S5, 2026-12-10. Locally on a Mac (arm64, Docker, Oracle Free 23.26.4); in the cl
 
 The times are mostly Data Pump's fixed cost of starting a job.
 
+**Production's job on Oracle Free** (revision 2026-12-14, `tools/migrate/backup_check.py`, run by `apply-check.sh` and CI), 12 checks:
+- The job is daily at 3:30 `AMERICA/LOS_ANGELES`, owned by `db_backup`, and off locally.
+- `db_backup` has no password.
+- A run, as `db_backup` through a scheduler job, exports every `SVC_` schema and its users, and its log says it completed.
+- While a migration holds the run lock, it records "retry" and schedules itself 15 minutes later; the same without 6 free sessions.
+- Six hours past its time, it records "failed …; gave up" and schedules nothing more.
+
+Encryption, compression, the upload and the monthly copy can't run on Oracle Free. They wait for namuroh-dev.
+
 ## Consequences
 
 - **"Backup-only" is a separate account, not a narrow one.** `DATAPUMP_CLOUD_EXP` includes `SELECT ANY TABLE`, `FLASHBACK ANY TABLE` and `EXECUTE ANY PROCEDURE`, among others. What the account gains is that its password is in no job and on no VM.
@@ -136,14 +171,14 @@ The times are mostly Data Pump's fixed cost of starting a job.
 
 ## Open for Phase 1
 
-- **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested.
-- **The outside check** that the newest backup is recent: what runs it, and how it alerts.
+- **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested. *Decided (revision 2026-12-14):* two tiers; see Production's job. The overwrite test stays open until namuroh-dev's run.
+- **The outside check** that the newest backup is recent: what runs it, and how it alerts. *Decided (revision 2026-12-14):* see Production's job.
 - **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate.
 - **ADMIN's record of the admin folder after a restore into a fresh database:** export it with the nightly dump, keep it in a schema the dump carries, or make the admin folder's files safe to apply again.
 - **Whether `db_backup` can be locked** (`ACCOUNT LOCK`) while its job still runs. Untested.
 - **An in-place restore on Autonomous Database.** S5 tested it on Oracle Free only.
 - **Keeping the old addresses after a restore into a fresh database,** for example with the console's "Rename database". Untested.
-- **How often to back up,** given that up to a day of data can be lost.
+- **How often to back up,** given that up to a day of data can be lost. *Decided (revision 2026-12-14):* nightly, for now.
 - **Rotating the dump password.** Each dump needs the password it was made with, so each password is kept as long as its dumps.
 - **A copy outside `namuroh`:** whether to keep one, where, and how it gets there without a `qweezy` credential in production's database.
-- **The job's hour,** and what happens when it overlaps a migration.
+- **The job's hour,** and what happens when it overlaps a migration. *Decided (revision 2026-12-14):* see Production's job.

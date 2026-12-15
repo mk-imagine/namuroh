@@ -108,3 +108,36 @@ resource "oci_monitoring_alarm" "deployer_silent" {
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true
 }
+
+# The backups' outside check (ADR 0009, #50): backup_age_hours, the newest
+# dump's age, posted hourly from the VM (deploy/deployer/backup-age.sh).
+resource "oci_monitoring_alarm" "backups_stale" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: no recent backup"
+  namespace             = "namuroh"
+  # The job runs at 3:30 am Pacific and retries for 6 hours: past 30 hours,
+  # a night's backup is missing (ADR 0010).
+  query            = "backup_age_hours[1h]{source = \"backup-check\"}.max() > 30"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "The newest backup in namuroh-backups is over 30 hours old: last night's didn't happen. See why in the database: select * from db_backup.backup_log order by started desc (ADR 0009)."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+resource "oci_monitoring_alarm" "backup_check_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the backup check stopped reporting"
+  namespace             = "namuroh"
+  # Hourly; three missed hours means the check, or the VM, is down.
+  query            = "backup_age_hours[1h]{source = \"backup-check\"}.absent(3h)"
+  pending_duration = "PT1M"
+  severity         = "CRITICAL"
+  body             = "No backup age from production's VM for 3 hours: its hourly check stopped. Over WireGuard: systemctl status namuroh-backup-check.timer."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}

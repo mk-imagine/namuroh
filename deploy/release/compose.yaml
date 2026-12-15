@@ -9,6 +9,8 @@
 #   SITE_HOST   the site's name, namuroh.com
 #   AUTH_HOST   Keycloak's name, auth.namuroh.com
 #   DB_DSN      the Autonomous Database's TLS descriptor, (description=...)
+#   BACKUP_BUCKET_URI  the backup bucket, https://objectstorage.<region>.
+#               oraclecloud.com/n/<ns>/b/namuroh-backups/o/ (infra's output)
 #
 # The local stack (the root compose.yaml) is the same platform with a local
 # database and Caddy's own CA; the two change together.
@@ -34,7 +36,12 @@ services:
       MIG_SVC_WHOAMI_APP_PASSWORD_FILE: /run/secrets/db-svc-whoami-runtime
       MIG_SVC_KEYCLOAK_PASSWORD_FILE: /run/secrets/db-svc-keycloak-owner
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/db-svc-keycloak-runtime
-    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime]
+      # The nightly backup (ADR 0009): its bucket, its job on, and the dump
+      # password the migrations store for it.
+      MIG_BACKUP_BUCKET_URI: ${BACKUP_BUCKET_URI:?the backup bucket's URI, from the settings file}
+      MIG_BACKUP_JOB_ENABLED: "TRUE"
+      MIG_BACKUP_DUMP_PASSWORD_FILE: /run/secrets/db-backup-dump
+    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-backup-dump]
 
   # Keycloak's owner run (ADR 0004): while Keycloak is stopped, as the
   # schema's owner, when Keycloak's image changes (the deployer decides).
@@ -199,3 +206,4 @@ secrets:
   keycloak-bootstrap-admin: { file: "${SECRETS_DIR:?}/keycloak-bootstrap-admin" }
   keycloak-client-gateway: { file: "${SECRETS_DIR:?}/keycloak-client-gateway" }
   redis-gateway: { file: "${SECRETS_DIR:?}/redis-gateway" }
+  db-backup-dump: { file: "${SECRETS_DIR:?}/db-backup-dump" }

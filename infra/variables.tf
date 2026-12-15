@@ -75,6 +75,9 @@ variable "vm_secret_names" {
     "keycloak-bootstrap-admin",
     "keycloak-client-gateway",
     "redis-gateway",
+    # The nightly backup's dump password (ADR 0009), which the migrations
+    # store for its job; kept in the password manager too, for restores.
+    "db-backup-dump",
     # The deployer's own: GitHub's read:packages token; never given to a
     # container (ADR 0011, ADR 0013).
     "deployer-registry-token",
@@ -87,10 +90,16 @@ variable "alert_emails" {
   default     = []
 }
 
-variable "backup_retention_days" {
-  description = "How long the bucket keeps a nightly backup before its lifecycle rule deletes it. Provisional until #49 decides."
+variable "backup_nightly_days" {
+  description = "How long the bucket keeps each nightly backup, under nightly/ (ADR 0009, #49)."
   type        = number
   default     = 30
+}
+
+variable "backup_monthly_days" {
+  description = "How long the bucket keeps each month's first good backup, under monthly/ (ADR 0009, #49)."
+  type        = number
+  default     = 365
 }
 
 variable "identity_domain" {
