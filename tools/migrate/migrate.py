@@ -6,6 +6,11 @@ in the cloud), then each schema folder as that schema's owner, in name order.
   python migrate.py plan  <migrations-dir>   # check everything, list what would run
   python migrate.py apply <migrations-dir>   # check everything, then apply
 
+With --admin-only, plan and apply take the admin folder alone: the first step
+of a restore into a fresh database (ADR 0009), which makes what a dump doesn't
+carry (the profiles, db_backup and ADMIN's record of the folder) before the
+import brings back the schemas, each with its own record.
+
 Every check runs before anything is applied: file names, history (changed,
 missing or out-of-order files), and the variables each pending file needs.
 A run holds the Oracle user lock NAMUROH_MIGRATE from start to end, so a second
@@ -265,11 +270,16 @@ def apply(admin: oracledb.Connection, planned: list[Folder], env: Mapping[str, s
     return applied
 
 
-def run(command: str, root: Path, env: Mapping[str, str], lock_timeout: int, count_ddl: bool) -> int:
+def run(command: str, root: Path, env: Mapping[str, str], lock_timeout: int, count_ddl: bool,
+        admin_only: bool = False) -> int:
     try:
         folders = rules.load(root)
     except rules.RuleError as e:
         return report(e.problems)
+    if admin_only:
+        if rules.ADMIN_FOLDER not in folders:
+            return report([f"no {rules.ADMIN_FOLDER}/ folder in {root}"])
+        folders = {rules.ADMIN_FOLDER: folders[rules.ADMIN_FOLDER]}
     needed = ["DB_DSN", "ADMIN_USER", "ADMIN_PASSWORD"]
     needed += [rules.owner_password_var(name) for name in folders if name != rules.ADMIN_FOLDER]
     if missing := [v for v in needed if not env.get(v)]:
@@ -385,7 +395,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="how long to wait for another run to finish (default 30)")
     parser.add_argument("--count-ddl", action="store_true",
                         help="CI's database only: fail a file that runs more than one DDL statement")
+    parser.add_argument("--admin-only", action="store_true",
+                        help="plan or apply the admin folder alone: the first step of a restore (ADR 0009)")
     args = parser.parse_args(argv)
+    if args.admin_only and args.command not in ("plan", "apply"):
+        parser.error("--admin-only goes with plan or apply")
     try:
         env = rules.with_secret_files(os.environ)
     except rules.RuleError as e:
@@ -396,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"{args.command} needs the migrations folder")
     if args.command == "ahead":
         return ahead(args.migrations, env)
-    return run(args.command, args.migrations, env, args.lock_timeout, args.count_ddl)
+    return run(args.command, args.migrations, env, args.lock_timeout, args.count_ddl, args.admin_only)
 
 
 if __name__ == "__main__":

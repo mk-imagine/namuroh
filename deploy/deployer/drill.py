@@ -2,10 +2,14 @@
 runs it twice, in the release's migrate image, which carries python-oracledb
 and the migrations:
 
-  drill.py restore WORK    on the host's network: as ADMIN on the drill's
-      fresh database, fetch the newest nightly dump and its fingerprint from
-      the bucket, import it, fingerprint the copy with the nightly job's own
-      function, and sign in as whoami's runtime user and write a row.
+  drill.py restore WORK    on the host's network, on the drill's fresh
+      database, a restore as ADR 0009 says to make one: the release's
+      runner applies the admin folder alone (the profiles, db_backup and
+      ADMIN's record, which a dump doesn't carry); then, as ADMIN, fetch the
+      newest nightly dump and its fingerprint from the bucket, import it,
+      fingerprint the copy with the nightly job's own function, sign in as
+      whoami's runtime user and write a row, and last, a full migration run
+      must find nothing to apply (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
       with a random password, add a temporary password-login client, sign
@@ -19,7 +23,9 @@ Each check prints PASS or FAIL. No secret is printed.
 import base64
 import json
 import os
+import re
 import secrets
+import subprocess
 import sys
 import time
 import urllib.error
@@ -27,8 +33,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ADMIN_MIGRATIONS = Path("/migrations/_admin")
-FINGERPRINT_SQL = sorted(ADMIN_MIGRATIONS.glob("*_create_function_db_backup_fingerprint.sql"))
+MIGRATIONS = Path("/migrations")
+RUNNER = Path("/app/migrate.py")
 checks: list[list] = []
 
 
@@ -101,22 +107,46 @@ def read_log(cur, name: str) -> str:
     return out.getvalue().read()
 
 
-def statement(path: Path) -> str:
-    """A migration's one statement (one per file, ADR 0003), its comment
-    lines dropped."""
-    lines = [l for l in path.read_text().splitlines() if not l.lstrip().startswith("--")]
-    return "\n".join(lines).strip().rstrip("/").strip().rstrip(";").strip()
+def runner_env(work: Path, dsn: str) -> dict[str, str]:
+    """The runner's settings on the drill's copy, as production's migrate
+    service gives them (deploy/release/compose.yaml), each secret as a file.
+    The copy's backup job stays off, with no bucket: a drill never writes
+    to production's backups."""
+    secrets_dir = work / "secrets"
+    return {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "DB_DSN": dsn,
+        "ADMIN_USER": "ADMIN",
+        "ADMIN_PASSWORD_FILE": str(secrets_dir / "drill-admin"),
+        "MIG_DATA_TS": "DATA",
+        "MIG_SVC_WHOAMI_PASSWORD_FILE": str(secrets_dir / "db-svc-whoami-owner"),
+        "MIG_SVC_WHOAMI_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-whoami-runtime"),
+        "MIG_SVC_KEYCLOAK_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-owner"),
+        "MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-runtime"),
+        "MIG_BACKUP_BUCKET_URI": "none",
+        "MIG_BACKUP_JOB_ENABLED": "FALSE",
+        "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
+    }
 
 
-def profile_statements(folder: Path) -> list[str]:
-    """The admin folder's profiles, in order. The dump carries each user with
-    its profile's name, but not the profile (a schema-mode export has none),
-    so a fresh database refuses every CREATE USER until they exist."""
-    out = []
-    for f in sorted(folder.glob("*.sql")):
-        s = statement(f)
-        if s.lower().split()[:2] in (["create", "profile"], ["alter", "profile"]):
-            out.append(s)
+def migrate(work: Path, dsn: str, *args: str) -> subprocess.CompletedProcess:
+    """The release's own runner. Its output names files, never a secret."""
+    out = subprocess.run([sys.executable, str(RUNNER), *args, str(MIGRATIONS)], env=runner_env(work, dsn),
+                         capture_output=True, text=True, timeout=1800)
+    print(out.stdout[-4000:], out.stderr[-4000:], sep="", flush=True)
+    return out
+
+
+def unexpected_errors(log: str, users: list[str]) -> list[str]:
+    """The import log's errors, but for the one kind a restore expects: the
+    admin folder made each service user first, so the import reports it as
+    existing (ORA-31684), once per user the dump carries."""
+    existing = set(re.findall(r'^ORA-31684: Object type USER:"(\w+)" already exists', log, re.M))
+    errors = [line for line in log.splitlines() if line.startswith("ORA-")]
+    out = [e for e in errors if not (e.startswith("ORA-31684: Object type USER:")
+                                      and re.search(r'"(\w+)"', e).group(1) in users)]
+    if missing := sorted(set(users) - existing):
+        out.append(f"no ORA-31684 for {', '.join(missing)}: the admin folder didn't make them")
     return out
 
 
@@ -139,11 +169,18 @@ def restore(work: Path) -> None:
     import oracledb
     s = settings(work)
     dsn, uri = s["DSN"], s["BUCKET_URI"]
+    # 1. The admin folder alone, as a restore into a fresh database begins
+    # (ADR 0009, #52): the profiles, db_backup with its job (off) and its
+    # dump password, the resource principal, and ADMIN's record.
+    connect("ADMIN", secret(work, "drill-admin"), dsn).close()  # waits until it takes sign-ins
+    first = migrate(work, dsn, "apply", "--admin-only")
+    if not check(first.returncode == 0, "the release's runner applies the admin folder alone"):
+        return
+
     with connect("ADMIN", secret(work, "drill-admin"), dsn) as conn:
         cur = conn.cursor()
-        # Its own resource principal: the drill compartment's dynamic group
-        # may inspect and read the bucket, nothing more (ADR 0009).
-        cur.execute("begin dbms_cloud_admin.enable_resource_principal(); end;")
+        # The resource principal: the drill compartment's dynamic group may
+        # inspect and read the bucket, nothing more (ADR 0009).
         cur.execute("""select object_name, created from dbms_cloud.list_objects('OCI$RESOURCE_PRINCIPAL', :u)""",
                     u=uri + "nightly/")
         objects = {name: created for name, created in cur}
@@ -157,12 +194,11 @@ def restore(work: Path) -> None:
         blob = cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB,
                             ["OCI$RESOURCE_PRINCIPAL", uri + "nightly/" + base + ".json"])
         source = json.loads(blob.read())
-        for s in profile_statements(ADMIN_MIGRATIONS):
-            cur.execute(s)
         cur.execute("""begin dbms_cloud.get_object(credential_name => 'OCI$RESOURCE_PRINCIPAL',
                          object_uri => :u, directory_name => 'DATA_PUMP_DIR'); end;""",
                     u=uri + "nightly/" + name)
 
+        # 2. The import: every schema, with its own record of its folder.
         state = datapump(cur, """
             h := dbms_datapump.open('IMPORT', 'FULL');
             dbms_datapump.add_file(h, :d, 'DATA_PUMP_DIR');
@@ -170,24 +206,23 @@ def restore(work: Path) -> None:
                                    reusefile => 1);
             dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', :p);""",
             d=name, l="drill-import.log", p=secret(work, "db-backup-dump"))
+        users = [u.split("|")[0] for u in source.get("users", [])]
         try:
             log = read_log(cur, "drill-import.log")
-            errors = sorted({line.split(":")[0] for line in log.splitlines() if line.startswith("ORA-")})
+            errors = unexpected_errors(log, users)
         except Exception as e:  # the log is evidence, not a check
             log, errors = "", [f"no log: {e}"]
         print(log[-4000:], flush=True)
-        # A fresh database holds none of the dump's users, so no error is
-        # expected at all, not even S5's ORA-31684.
+        state_line = state.splitlines()[0] if state else "no state"
         check(state == "COMPLETED" and not errors,
-              f"the import completed without errors ({state.splitlines()[0] if state else 'no state'}"
-              f"{'; ' + ', '.join(errors) if errors else ''})")
+              f"the import completed, its only errors ORA-31684 for the {len(users)} users the admin folder made"
+              f" ({state_line}{'; ' + '; '.join(errors[:5]) if errors else ''})")
 
-        # The same function the nightly job ran, from this release's
-        # migrations, in a schema-only db_backup as in production.
-        cur.execute("create user db_backup no authentication")
-        cur.execute(FINGERPRINT_SQL[-1].read_text().strip().rstrip("/").strip())
+        # 3. The copy against the backup's fingerprint, with the function the
+        # admin folder made, as the nightly job ran it.
         cur.execute("grant inherit privileges on user admin to db_backup")
         copy = json.loads(cur.callfunc("db_backup.fingerprint", oracledb.DB_TYPE_CLOB, []).read())
+        cur.execute("revoke inherit privileges on user admin from db_backup")
         compare(source, copy)
 
     try:
@@ -199,6 +234,11 @@ def restore(work: Path) -> None:
             check(cur.fetchone()[0] >= 1, "whoami's runtime user signs in to the copy and writes a row")
     except Exception as e:
         check(False, f"whoami's runtime user signs in to the copy and writes a row: {str(e).splitlines()[0]}")
+
+    # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
+    again = migrate(work, dsn, "apply")
+    check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",
+          f"a full migration run on the copy finds nothing to apply: {again.stdout.strip()[-200:]}")
 
 
 # Keycloak --------------------------------------------------------------------

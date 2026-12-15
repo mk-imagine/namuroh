@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested. **Revised again 2026-12-15** (proposed): a restore into a fresh database runs the admin folder first, with the release's runner, then imports; the drill does the same and checks that a migration run then finds nothing to apply (#52).
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -18,9 +18,11 @@ The plan's pass criterion: the restore produces identical data and a working sig
 **What is backed up.**
 - One Data Pump export a night, in schema mode, of every service schema, Keycloak's schema, and their runtime users.
 - All of them in one job, as of one moment (`FLASHBACK_TIME => SYSTIMESTAMP`), so Keycloak's users and every service's rows agree with each other.
-- The dump carries each schema's user, password verifier, grants and quota, so a restore into an empty database needs no migrations first, except the users' profiles (revision 2026-12-15).
-  - A schema-mode export carries each user with its profile's name, but not the profile. Since ADR 0010's session limits, every service user has one, so on a fresh database each `CREATE USER` fails (`ORA-02380`), and everything after it fails too. S5 predates the profiles.
-  - So a restore into a fresh database first runs the admin folder's `create profile` migrations, from the release's own image. Found by the drill's first run, on namuroh-dev, 2026-12-15.
+- The dump carries each schema's user, password verifier, grants, quota and own migration history. It doesn't carry what the admin folder makes outside those schemas: the users' profiles, `db_backup` with its job, procedures and dump password, and ADMIN's record of the admin folder (ADR 0003).
+  - A schema-mode export carries each user with its profile's name, but not the profile. Since ADR 0010's session limits, every service user has one, so on a fresh database each `CREATE USER` fails (`ORA-02380`), and everything after it fails too. S5 predates the profiles. Found by the drill's first run, on namuroh-dev, 2026-12-15.
+  - **So a restore into a fresh database runs the admin folder first** (revision 2026-12-15, #52), with the release's own runner: `migrate apply --admin-only`, with the deployer's settings and secrets. That makes the profiles, the service users with their passwords from Vault (the same ones the dump carries), `db_backup` and everything it needs, and ADMIN's record, so a restored database is the same as one built by migrations. Then the import brings back the schemas, each with its own record, and the next deploy's run finds nothing to apply.
+  - The import then reports `ORA-31684` (the user already exists) once for each service user. Those are expected; any other error is a failure.
+  - Rejected: bringing back only ADMIN's record, in the dump or beside it, would mark `db_backup` as made when it isn't, so backups would stop with nothing to say why until the stale-backup alarm. Making the admin folder's files safe to apply again would mean changing files already applied, which ADR 0003 forbids.
 - One file restores everything, or any one schema, so there is no file per service.
 
 **How it runs: a scheduled job in the database (`DBMS_SCHEDULER`), not cron on a VM.**
@@ -85,11 +87,12 @@ The plan's pass criterion: the restore produces identical data and a working sig
   - Tested on Oracle Free only.
 - **Into a fresh database:**
   1. Create it, in the second Always Free slot. Give it read-only access to the bucket through a dynamic group of its own, and the VM's address on its access list.
-  2. As ADMIN, create the profiles (the admin folder's `create profile` migrations), then import the latest backup, with the dump password from the password manager. Run the drill's checks (below).
+  2. Run the admin folder alone with the release's runner (`migrate apply --admin-only`, with the deployer's settings), then, as ADMIN, import the latest backup, with the dump password from the password manager. Run the drill's checks (below), and a full migration run, which must find nothing to apply.
   3. Point the services and Keycloak at it. Its address is new, so each connection string changes. The passwords don't: the service and Keycloak accounts come back from the backup with their old ones. Keycloak runs as its runtime user in validate-only mode (ADR 0004).
   4. Keep the old database, if it still exists, until the new one is checked. It may still hold data written since the last backup, which can be copied out, and it shows what went wrong.
   5. Then delete it. Always Free allows 2 databases, so while both exist, there is no slot for drills.
-  6. Recreate what the dump doesn't carry: `db_backup` with its job and the dump password's table, the keep-alive user, and ADMIN's record of the admin folder's migrations (ADR 0003). Without that record, the next deploy's runner would apply the admin folder again and fail at its first `create user`. How to bring it back is open (below).
+  6. Recreate what neither the admin folder nor the dump brings back: the keep-alive user (ADR 0001).
+  7. Give the new database write access to the bucket, so its nightly job can upload. The dynamic group `namuroh-db` matches the old database's ID (`infra/iam.tf`), so it needs a Terraform apply that names the new one. Until then, its uploads fail, and the stale-backup alarm fires after 30 hours.
 
 **Restore drills** go into the environment's second Always Free slot, created for the drill and deleted afterward.
 - The drill database reads the bucket through a dynamic group of its own, with `OBJECT_INSPECT` and `OBJECT_READ` only.
@@ -140,8 +143,8 @@ The plan's pass criterion: the restore produces identical data and a working sig
 - **A run, monthly** (decided 2026-12-15), on the 2nd at 5:00 am Pacific, restoring the newest nightly backup:
   1. Delete any database an earlier run left in `namuroh-drill`.
   2. Create `namuroh-drill`: Always Free, Transaction Processing, production's version, TLS without mTLS, admitting only the VM's address. Its ADMIN password is random, made for the run and never stored.
-  3. As ADMIN on it, fetch the newest `nightly/` dump and its fingerprint through its resource principal, and import with the dump password.
-  4. Run the checks (below).
+  3. Run the admin folder alone with the release's runner, its backup job off and with no bucket, so the copy never writes to production's backups. Then, as ADMIN on it, fetch the newest `nightly/` dump and its fingerprint through its resource principal, and import with the dump password.
+  4. Run the checks (below), and last a full migration run, which must find nothing to apply (#52).
   5. Delete the database, whether the checks passed or not.
   6. Post the result (below).
 - **Sign-in is checked on the copy only** (decided 2026-12-15):
@@ -216,7 +219,8 @@ Encryption, compression, the upload and the monthly copy can't run on Oracle Fre
 - **Retention:** the bucket's lifecycle rule, and how many nightly backups to keep. Also a check that the database can't overwrite an object; `OBJECT_OVERWRITE` isn't granted, but that is untested. *Decided (revision 2026-12-14):* two tiers; see Production's job. *Tested 2026-12-14 on namuroh-dev,* with production's grants: the database's overwrite and delete were both refused (`tools/migrate/backup_check_adb.py`).
 - **The outside check** that the newest backup is recent: what runs it, and how it alerts. *Decided (revision 2026-12-14):* see Production's job.
 - **The drill's schedule, and scripting it** with the OCI CLI or Terraform instead of the console: create the database, its dynamic group and policy, restore, check, terminate. *Decided (revision 2026-12-15):* see The drill, scripted.
-- **ADMIN's record of the admin folder after a restore into a fresh database:** export it with the nightly dump, keep it in a schema the dump carries, or make the admin folder's files safe to apply again.
+- **ADMIN's record of the admin folder after a restore into a fresh database:** export it with the nightly dump, keep it in a schema the dump carries, or make the admin folder's files safe to apply again. *Decided (revision 2026-12-15, #52):* none of these; the admin folder runs first, then the import. See What is backed up. *Tested on Oracle Free* (`tools/migrate/restore_check.py`, in `apply-check.sh`).
+- **The new database's write access after a restore into a fresh one** (step 7): how Terraform takes over a database made in the console, or whether the restore should make it through Terraform. Found while writing revision 2026-12-15 (#52); untested.
 - **Whether `db_backup` can be locked** (`ACCOUNT LOCK`) while its job still runs. Untested.
 - **An in-place restore on Autonomous Database.** S5 tested it on Oracle Free only.
 - **Keeping the old addresses after a restore into a fresh database,** for example with the console's "Rename database". Untested.

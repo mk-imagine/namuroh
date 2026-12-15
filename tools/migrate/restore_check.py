@@ -1,0 +1,154 @@
+"""A restore into a fresh database, on Oracle Free (ADR 0009, #52), run by
+apply-check.sh after the real migrations, in the runner's image:
+1. a nightly backup run exports every SVC_ schema, with its fingerprint;
+2. the database is made fresh again: every SVC_ user, db_backup, the
+   profiles and ADMIN's record of the admin folder dropped;
+3. the admin folder alone runs (migrate.py apply --admin-only), making what
+   a dump doesn't carry: the profiles, db_backup, and ADMIN's record;
+4. the import brings back the schemas, each with its own record; its only
+   errors are ORA-31684, one per service user the admin folder made;
+5. the copy matches the backup's fingerprint, and whoami's runtime user
+   signs in;
+6. a full migration run then finds nothing to apply.
+The drill does the same on Autonomous Database, monthly (deploy/deployer/
+drill.py). Destructive: only for apply-check.sh's throwaway database.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, "/app")  # rules, for secrets given as files
+import oracledb  # noqa: E402
+import rules  # noqa: E402
+
+ENV = rules.with_secret_files(os.environ)
+MIGRATIONS = Path("/migrations")
+failures: list[str] = []
+
+
+def check(ok: bool, what: str) -> None:
+    print(f"{'PASS' if ok else 'FAIL'} {what}", flush=True)
+    if not ok:
+        failures.append(what)
+
+
+def admin() -> oracledb.Connection:
+    return oracledb.connect(user=ENV["ADMIN_USER"], password=ENV["ADMIN_PASSWORD"], dsn=ENV["DB_DSN"])
+
+
+def migrate(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "/app/migrate.py", *args, str(MIGRATIONS)],
+                          env=os.environ, capture_output=True, text=True, timeout=600)
+
+
+def backup(cur) -> tuple[str, str, dict]:
+    """One run as the nightly job runs: a scheduler job owned by db_backup."""
+    cur.execute("select count(*) from db_backup.backup_log where finished is not null")
+    before = cur.fetchone()[0]
+    cur.execute("""begin dbms_scheduler.create_job(job_name => 'DB_BACKUP.' || dbms_scheduler.generate_job_name('RESTORE_'),
+                     job_type => 'PLSQL_BLOCK', job_action => q'[begin db_backup.nightly_backup(p_bucket_uri => 'none'); end;]',
+                     enabled => true, auto_drop => true); end;""")
+    t = time.time()
+    while time.time() - t < 300:
+        cur.execute("select count(*) from db_backup.backup_log where finished is not null")
+        if cur.fetchone()[0] > before:
+            break
+        time.sleep(2)
+    cur.execute("""select name, outcome, fingerprint from db_backup.backup_log where finished is not null
+                   order by finished desc fetch first 1 rows only""")
+    name, outcome, fp = cur.fetchone()
+    return name, outcome, json.loads(fp.read()) if fp else {}
+
+
+def profiles() -> list[str]:
+    out = []
+    for f in sorted((MIGRATIONS / rules.ADMIN_FOLDER).glob("*.sql")):
+        m = re.search(r"^\s*create\s+profile\s+(\w+)", f.read_text(), re.I | re.M)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def make_fresh(cur) -> None:
+    cur.execute("select username from dba_users where username like 'SVC\\_%' escape '\\' or username = 'DB_BACKUP'")
+    for (u,) in cur.fetchall():
+        cur.execute(f'drop user "{u}" cascade')
+    for p in profiles():
+        cur.execute(f"drop profile {p}")
+    cur.execute("drop table if exists schema_migrations purge")
+
+
+def import_dump(cur, name: str) -> tuple[str, str]:
+    state = cur.var(str)
+    cur.execute("""declare h number; st varchar2(30);
+                   begin
+                     h := dbms_datapump.open('IMPORT', 'FULL');
+                     dbms_datapump.add_file(h, :d, 'DATA_PUMP_DIR');
+                     dbms_datapump.add_file(h, :l, 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file,
+                                            reusefile => 1);
+                     dbms_datapump.start_job(h);
+                     dbms_datapump.wait_for_job(h, st);
+                     :st := st;
+                   end;""", d=name + ".dmp", l=name + "-restore.log", st=state)
+    log = cur.var(oracledb.DB_TYPE_CLOB)
+    cur.execute("""declare b bfile := bfilename('DATA_PUMP_DIR', :f); c clob; d integer := 1; s integer := 1;
+                     l integer := 0; w integer;
+                   begin dbms_lob.createtemporary(c, true); dbms_lob.fileopen(b);
+                     dbms_lob.loadclobfromfile(c, b, dbms_lob.lobmaxsize, d, s, 0, l, w);
+                     dbms_lob.fileclose(b); :c := c; end;""", f=name + "-restore.log", c=log)
+    return state.getvalue(), log.getvalue().read()
+
+
+with admin() as conn:
+    cur = conn.cursor()
+    name, outcome, stored = backup(cur)
+    check(outcome.startswith("done:") and bool(stored), f"a backup run, with its fingerprint: {outcome}")
+    users = [u.split("|")[0] for u in stored.get("users", [])]
+
+    make_fresh(cur)
+    cur.execute("select count(*) from dba_users where username like 'SVC\\_%' escape '\\' or username = 'DB_BACKUP'")
+    check(cur.fetchone()[0] == 0, "the database made fresh: no service user, no db_backup, no admin record")
+
+applied = migrate("apply", "--admin-only")
+admin_files = len(list((MIGRATIONS / rules.ADMIN_FOLDER).glob("*.sql")))
+ran = [line.split()[1] for line in applied.stdout.splitlines() if line.startswith("applied ")]
+check(applied.returncode == 0 and f"done: {admin_files} applied" in applied.stdout
+      and len(ran) == admin_files and all(r.startswith(rules.ADMIN_FOLDER + "/") for r in ran),
+      f"the admin folder alone runs: {applied.stdout.strip().splitlines()[-1:] or applied.stderr.strip()[-300:]}")
+
+with admin() as conn:
+    cur = conn.cursor()
+    state, log = import_dump(cur, name)
+    errors = re.findall(r"^(ORA-\d+): (.*)$", log, re.M)
+    codes = {code for code, _ in errors}
+    existing = sorted(re.findall(r'ORA-31684: Object type USER:"(\w+)" already exists', log))
+    check(codes <= {"ORA-31684"} and existing == sorted(users),
+          f"the import's only errors are ORA-31684, one per service user ({', '.join(existing)}): "
+          f"{state}; others {sorted(codes - {'ORA-31684'})}")
+    if codes - {"ORA-31684"}:
+        print("\n".join(f"{c}: {t}" for c, t in errors if c != "ORA-31684")[:3000])
+
+    cur.execute(f"grant inherit privileges on user {ENV['ADMIN_USER']} to db_backup")
+    out = cur.var(oracledb.DB_TYPE_CLOB)
+    cur.execute("begin :o := db_backup.fingerprint(null); end;", o=out)
+    restored = json.loads(out.getvalue().read())
+    cur.execute(f"revoke inherit privileges on user {ENV['ADMIN_USER']} from db_backup")
+    differ = sorted(k for k in set(stored) | set(restored) if k != "scn" and stored.get(k) != restored.get(k))
+    check(not differ, f"the copy matches the backup's fingerprint (differing: {differ or 'none'})")
+
+try:
+    with oracledb.connect(user="svc_whoami_app", password=ENV["MIG_SVC_WHOAMI_APP_PASSWORD"], dsn=ENV["DB_DSN"]):
+        check(True, "whoami's runtime user signs in to the copy")
+except oracledb.DatabaseError as e:
+    check(False, f"whoami's runtime user signs in to the copy: {str(e).splitlines()[0]}")
+
+again = migrate("apply")
+check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",
+      f"a full migration run then finds nothing to apply: {again.stdout.strip()[-200:] or again.stderr.strip()[-300:]}")
+
+print("ALL PASS" if not failures else f"{len(failures)} FAILED")
+sys.exit(1 if failures else 0)

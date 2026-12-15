@@ -6,7 +6,9 @@
 #   2. creates namuroh-drill there: Always Free, Transaction Processing,
 #      production's version, TLS without mTLS, admitting only this VM, with
 #      an ADMIN password made for the run and never stored;
-#   3. restores the newest nightly backup into it and checks the copy
+#   3. restores the newest nightly backup into it as ADR 0009 says, the
+#      admin folder first with the release's runner, then the import; checks
+#      the copy, and that a full migration run then finds nothing to apply
 #      (drill.py restore, in the release's migrate image);
 #   4. runs the release's Keycloak on the copy, as its runtime user, validate
 #      only, on a Docker network of its own, and signs the realm's `drill`
@@ -112,7 +114,10 @@ read_secret() {
   oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$VAULT_ID" --secret-name "$1" \
     --query 'data."secret-bundle-content".content' --raw-output | base64 -d > "$work/secrets/$1"
 }
-for s in db-backup-dump db-svc-whoami-runtime db-svc-keycloak-runtime keycloak-bootstrap-admin; do
+# The owners' and runtime users' passwords are the admin folder's, as the
+# deployer's migrate service gets them.
+for s in db-backup-dump db-svc-whoami-owner db-svc-whoami-runtime db-svc-keycloak-owner \
+  db-svc-keycloak-runtime keycloak-bootstrap-admin; do
   read_secret "$s" || die "can't read $s"
 done
 # Upper, lower and a digit, 12 to 30 characters, no quote (Autonomous

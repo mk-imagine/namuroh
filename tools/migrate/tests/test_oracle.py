@@ -100,6 +100,28 @@ def test_applies_admin_then_schemas_and_a_rerun_skips_everything(tmp_path, env):
     assert again.stdout.strip() == "nothing to apply"
 
 
+def test_admin_only_applies_the_admin_folder_alone(tmp_path, env):  # ADR 0009, #52
+    root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_items.sql": "create table items (x number)",
+                           "svc_t2/001_other.sql": "create table other (x number)"})
+    # A schema folder's owner password isn't needed: only the admin folder runs.
+    no_t2 = Env({k: v for k, v in env.items() if k != "MIG_SVC_T2_PASSWORD"})
+    first = run(root, no_t2, "apply", "--admin-only")
+    assert first.returncode == 0, first.stderr
+    assert "applied _admin/002_svc_t1_grants.sql" in first.stdout
+    assert "svc_t1/" not in first.stdout and "svc_t2/" not in first.stdout
+    assert history(os.environ["ADMIN_USER"]) == ["001_svc_t1.sql", "002_svc_t1_grants.sql"]
+    assert tables("svc_t1") == set()
+    # The admin folder is recorded, so a full run takes up after it.
+    plan = run(root, env, "plan")
+    assert plan.stdout.split("\n")[:2] == ["pending svc_t1/001_items.sql", "pending svc_t2/001_other.sql"]
+
+
+def test_admin_only_goes_with_plan_or_apply(tmp_path, env):
+    result = run(tree(tmp_path, ADMIN_FILES), env, "ahead", "--admin-only")
+    assert result.returncode == 2
+    assert "--admin-only goes with plan or apply" in result.stderr
+
+
 def test_plan_lists_pending_files_and_applies_nothing(tmp_path, env):
     root = tree(tmp_path, {**ADMIN_FILES, "svc_t1/001_items.sql": "create table items (x number)"})
     result = run(root, env, "plan")

@@ -1,5 +1,6 @@
-"""The restore drill's offline parts (ADR 0009, #51): the fingerprint
-comparison, the token and signing-key readers, and the drill's database
+"""The restore drill's offline parts (ADR 0009, #51, #52): the fingerprint
+comparison, the import's expected errors, the runner's settings, the token
+and signing-key readers, and the drill's database
 version against production's. The rest needs a database and runs only on
 the VM (deploy/README.md, The restore drill).
   python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
@@ -49,19 +50,39 @@ class Compare(unittest.TestCase):
         self.assertTrue(any(not ok and "quotas" in what for ok, what in drill.checks))
 
 
-class Profiles(unittest.TestCase):
-    def test_the_admin_folders_profiles_in_order(self):
-        got = drill.profile_statements(ROOT / "migrations/_admin")
-        names = [s.split()[2].lower() for s in got]
-        self.assertEqual(names, ["svc_owner", "svc_app_2", "svc_keycloak", "db_backup"])
-        self.assertTrue(all(not s.endswith(";") and "--" not in s for s in got))
+class Restore(unittest.TestCase):
+    USERS = ["SVC_WHOAMI", "SVC_WHOAMI_APP"]
 
-    def test_every_profile_a_user_names_is_created(self):
-        made = {s.split()[2].lower() for s in drill.profile_statements(ROOT / "migrations/_admin")}
-        named = set()
-        for f in (ROOT / "migrations/_admin").glob("*.sql"):
-            named |= {m.lower() for m in re.findall(r"\bprofile\s+(\w+)\s*;", f.read_text(), re.I)}
-        self.assertLessEqual(named, made)
+    def test_only_ora_31684_for_each_dumped_user_is_expected(self):
+        log = ('ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
+               'ORA-31684: Object type USER:"SVC_WHOAMI_APP" already exists\n'
+               'Job "ADMIN"."SYS_IMPORT_FULL_01" completed with 2 error(s)\n')
+        self.assertEqual(drill.unexpected_errors(log, self.USERS), [])
+
+    def test_any_other_error_is_unexpected(self):
+        log = ('ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
+               'ORA-31684: Object type USER:"SVC_WHOAMI_APP" already exists\n'
+               'ORA-39083: Object type TABLE:"SVC_WHOAMI"."NOTES" failed to create\n'
+               'ORA-31684: Object type USER:"SVC_OTHER" already exists\n')
+        got = drill.unexpected_errors(log, self.USERS)
+        self.assertEqual([e[:9] for e in got], ["ORA-39083", "ORA-31684"])
+
+    def test_a_user_the_admin_folder_did_not_make_is_named(self):
+        log = 'ORA-31684: Object type USER:"SVC_WHOAMI" already exists\n'
+        self.assertEqual(drill.unexpected_errors(log, self.USERS),
+                         ["no ORA-31684 for SVC_WHOAMI_APP: the admin folder didn't make them"])
+
+    def test_the_runner_gets_what_productions_migrate_service_does(self):
+        """Every setting production's migrate service passes (deploy/release/
+        compose.yaml), so every placeholder and owner password is there."""
+        env = drill.runner_env(Path("/work"), "dsn")
+        compose = (ROOT / "deploy/release/compose.yaml").read_text()
+        service = compose[compose.index("\n  migrate:"):compose.index("\n  keycloak-owner:")]
+        given = set(re.findall(r"^\s+((?:MIG_|ADMIN_|DB_)\w+):", service, re.M))
+        self.assertEqual(given - {"ADMIN_USER"}, set(env) - {"PATH", "ADMIN_USER"})
+        self.assertEqual(env["MIG_BACKUP_BUCKET_URI"], "none")
+        self.assertEqual(env["MIG_BACKUP_JOB_ENABLED"], "FALSE")
+        self.assertTrue(all(v.startswith("/work/secrets/") for k, v in env.items() if k.endswith("_FILE")))
 
 
 class Readers(unittest.TestCase):
