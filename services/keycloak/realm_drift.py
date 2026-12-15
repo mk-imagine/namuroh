@@ -4,7 +4,11 @@ The local realm adds test users (alice, carol) and the local-check client,
 which never belong in a real environment. Both hold the user drill, disabled
 and with no password, which only the restore drill enables, on its copy
 (ADR 0009). Anything else that differs is
-drift: change both files, or name the difference here. Standard library only.
+drift: change both files, or name the difference here. The master realm's
+file (master.json) is the same in both, frontendUrl included: the admin
+console is at http://localhost:8081 locally as in production (#141), and
+the owner run (owner-run.sh) sets the same URL first.
+Standard library only.
 """
 
 import json
@@ -36,6 +40,16 @@ def main() -> int:
               file=sys.stderr)
         return 1
     print("realm_drift.py: production's realm is the local one minus its test-only parts")
+    if json.loads((REALMS / "local" / "master.json").read_text()) != \
+            json.loads((REALMS / "production" / "master.json").read_text()):
+        print("realm_drift.py: the master realm's file differs between local and production", file=sys.stderr)
+        return 1
+    print("realm_drift.py: the master realm's file is the same in both")
+    url = json.loads((REALMS / "production" / "master.json").read_text())["attributes"]["frontendUrl"]
+    if f"attributes.frontendUrl={url}" not in REALMS.with_name("owner-run.sh").read_text():
+        print(f"realm_drift.py: owner-run.sh doesn't set the master realm's frontendUrl to {url}", file=sys.stderr)
+        return 1
+    print("realm_drift.py: the owner run sets the same frontendUrl")
     return 0
 
 

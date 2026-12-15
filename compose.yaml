@@ -89,7 +89,11 @@ services:
   # Keycloak (ADR 0004), as its runtime user: it validates the schema but
   # can't change it, and holds its 5 sessions at all times (ADR 0010). Browsers
   # reach it through Caddy, so its issuer is https://auth.namuroh.test/realms/
-  # namuroh; services inside the network may still call it directly.
+  # namuroh; services inside the network may still call it directly. Caddy
+  # passes only the namuroh realm (#141). The admin console's address is
+  # production's, http://localhost:8081, as is the master realm's frontendUrl
+  # (realm/local/master.json); no port is published, so stacks in parallel
+  # don't collide, and services/keycloak/README.md shows how to forward one.
   keycloak:
     build: services/keycloak
     command: ["start", "--optimized",
@@ -106,6 +110,7 @@ services:
       KC_DB_POOL_MAX_SIZE: "5"
       KC_HTTP_ENABLED: "true"
       KC_HOSTNAME: https://${AUTH_HOST:-auth.namuroh.test}
+      KC_HOSTNAME_ADMIN: http://localhost:8081
       KC_PROXY_HEADERS: xforwarded
     secrets: [svc_keycloak_app_password]
     healthcheck:

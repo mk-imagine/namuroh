@@ -9,6 +9,7 @@ The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus 
 - `file-env.sh`: the image's start script. Secrets arrive as files (ADR 0013), and Keycloak reads only environment variables, so it reads each `<NAME>_FILE` that points into `/run/secrets/` into `<NAME>`, then starts Keycloak, or the owner run. Only `/run/secrets/` counts: Keycloak's own options ending in `_FILE`, such as `KC_HTTPS_CERTIFICATE_FILE`, pass through untouched. keycloak-config-cli's image uses it too.
 - `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. The local stack mounts it.
 - `realm/production/namuroh.json`: production's realm, the local one minus its test users and the `local-check` client. keycloak-config's image carries it (#92), since production mounts no host folders. `realm_drift.py` (CI's `keycloak` job) fails if the two differ in anything else, so a change goes in both.
+- `realm/local/master.json`, `realm/production/master.json`: the master realm's settings, and only those named (#141): brute-force protection, and `frontendUrl`, the admin console's address (below). The two are the same, and `realm_drift.py` fails if they differ.
 - `test.sh`, `check.py`: the checks below.
 
 Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime user's grants in `migrations/svc_keycloak/`.
@@ -16,11 +17,25 @@ Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime 
 ## How it runs
 
 1. **The migrations** create `svc_keycloak` (the owner) and `svc_keycloak_app` (the runtime user), both on profile `svc_keycloak`: 5 sessions, passwords that don't expire or lock (ADR 0002, ADR 0010). The owner grants the runtime user read and write on every table in its schema before any table exists; schema privileges cover tables created later.
-2. **The owner run** (`keycloak-owner` in `compose.yaml`, profile `deploy`) starts Keycloak as the owner with `migration-strategy=update`. Liquibase creates the schema, or changes it after an upgrade; once `/health/ready` answers 200, the run stops Keycloak. It also creates the first admin, `bootstrap-admin`, since Keycloak does that only at its very first start. The owner's password never reaches the running service.
+2. **The owner run** (`keycloak-owner` in `compose.yaml`, profile `deploy`) starts Keycloak as the owner with `migration-strategy=update`. Liquibase creates the schema, or changes it after an upgrade; once `/health/ready` answers 200, the run stops Keycloak. It also creates the first admin, `bootstrap-admin`, since Keycloak does that only at its very first start, and sets the master realm's `frontendUrl` to the admin console's address (below) before keycloak-config signs in: changing it changes the master realm's token issuer, so a sign-in held across the change, keycloak-config's, gets 401 at its next call. The owner's password never reaches the running service.
 3. **Keycloak** starts as the runtime user with `migration-strategy=validate`, and holds its 5 sessions, pinned (`KC_DB_POOL_*` all 5).
 4. **The realm** (#20): keycloak-config-cli (`services/keycloak-config/`) creates the realm from its file, or changes it to match. Keycloak's own import isn't used, since it skips a realm that exists.
 
-`tools/stack.sh up` runs all four. Browsers reach Keycloak through Caddy (`services/proxy/`), so its issuer is its public name: `https://auth.namuroh.test/realms/namuroh` locally (`KC_HOSTNAME`). Services inside the network may still call `http://keycloak:8080` directly.
+`tools/stack.sh up` runs all four. Browsers reach Keycloak through Caddy (`services/proxy/`), so its issuer is its public name: `https://auth.namuroh.test/realms/namuroh` locally (`KC_HOSTNAME`). Services inside the network may still call `http://keycloak:8080` directly; the admin API is reached only that way.
+
+## The admin console
+
+Caddy passes only the namuroh realm (#141): the admin console, the admin API and the master realm answer 404 through it. The console's address is `http://localhost:8081` (`KC_HOSTNAME_ADMIN`), and so is the master realm's `frontendUrl` (`master.json`), so the console's own sign-in uses it too. Without the `frontendUrl`, the console would sign in through the public `/realms/master/`, which Caddy refuses.
+
+- **Production** publishes Keycloak on the VM's loopback, `127.0.0.1:8081`, reached through an SSH tunnel (`deploy/README.md`, "Keycloak's admin console").
+- **The local stack** publishes no port, so stacks in parallel don't collide. To open its console, forward one with Caddy's image, from the stack's network:
+  ```sh
+  docker run --rm -p 127.0.0.1:8081:8081 --network namuroh_default namuroh-proxy \
+    caddy reverse-proxy --from :8081 --to keycloak:8080
+  ```
+  then open http://localhost:8081/admin/ and sign in as `bootstrap-admin`, its password `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. On namurim, tunnel the port first: `ssh -L 8081:127.0.0.1:8081 namurim`.
+
+Admin tokens carry the issuer `http://localhost:8081/realms/master` wherever they're asked for, and Keycloak accepts them under any address it answers on, so `check.py`, `realm_check.py`, keycloak-config and the restore drill keep calling `http://keycloak:8080` (or the drill's own container) unchanged.
 
 **Settings that matter:**
 - `KC_DB_SCHEMA=SVC_KEYCLOAK`, in capitals, as Oracle stores it. Keycloak's index check passes the name to JDBC as written; in lower case it finds no index and reports every one missing (#21).

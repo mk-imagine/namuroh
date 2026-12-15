@@ -62,13 +62,18 @@ services:
     secrets: [db-svc-keycloak-owner, keycloak-bootstrap-admin]
 
   # Keycloak (ADR 0004), as its runtime user: it validates the schema but
-  # can't change it, and holds its 5 sessions (ADR 0010).
+  # can't change it, and holds its 5 sessions (ADR 0010). Caddy passes only
+  # the namuroh realm to the web (#141). The admin console is on the VM's
+  # loopback alone, reached through an SSH tunnel (deploy/README.md), and the
+  # master realm's frontendUrl (realm/production/master.json) is the same
+  # address, so the console signs in there too.
   keycloak:
     image: ${IMAGE_KEYCLOAK:?}
     command: ["start", "--optimized",
               "--spi-connections-jpa--quarkus--migration-strategy=validate"]
     restart: unless-stopped
     mem_limit: 1400m
+    ports: ["127.0.0.1:8081:8080"]
     environment:
       <<: *keycloak-db
       KC_DB_USERNAME: svc_keycloak_app
@@ -78,6 +83,7 @@ services:
       KC_DB_POOL_MAX_SIZE: "5"
       KC_HTTP_ENABLED: "true"
       KC_HOSTNAME: https://${AUTH_HOST:?}
+      KC_HOSTNAME_ADMIN: http://localhost:8081
       KC_PROXY_HEADERS: xforwarded
     secrets: [db-svc-keycloak-runtime]
     healthcheck:
