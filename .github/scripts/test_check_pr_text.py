@@ -2,7 +2,7 @@
 import pathlib
 import unittest
 
-from check_pr_text import problems, required
+from check_pr_text import is_fix, problems, required
 
 TEMPLATE = (pathlib.Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
 REQUIRED = required(TEMPLATE)
@@ -26,6 +26,22 @@ Low: a revert undoes it.
 class CheckPrText(unittest.TestCase):
     def test_required_sections_come_from_the_template(self):
         self.assertEqual(REQUIRED, ["Why", "Decisions", "Risk and rollback", "Test plan"])
+
+    def test_a_fix_also_requires_how_to_reproduce(self):
+        self.assertEqual(required(TEMPLATE, "fix: the drill's sign-in"),
+                         ["Why", "Decisions", "Risk and rollback", "How to reproduce", "Test plan"])
+
+    def test_fix_titles(self):
+        for title in ("fix: a", "fix(drill): a", "fix!: a", "  fix: a"):
+            self.assertTrue(is_fix(title), title)
+        for title in ("feat: a", "docs: fix the typo", "fixup: a", "fixes: a", "fix:a", ""):
+            self.assertFalse(is_fix(title), title)
+
+    def test_a_fix_without_how_to_reproduce_fails(self):
+        names = required(TEMPLATE, "fix: a")
+        self.assertEqual(problems(FILLED, names), ['The section "## How to reproduce" is missing.'])
+        reproduced = FILLED.replace("## Test plan", "## How to reproduce\n1. Start it. It fails with X.\n\n## Test plan")
+        self.assertEqual(problems(reproduced, names), [])
 
     def test_a_filled_body_passes(self):
         self.assertEqual(problems(FILLED, REQUIRED), [])

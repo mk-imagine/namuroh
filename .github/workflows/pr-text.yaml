@@ -32,4 +32,5 @@ jobs:
         if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: python3 .github/scripts/check_pr_text.py .github/pull_request_template.md
