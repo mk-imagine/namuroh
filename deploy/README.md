@@ -11,6 +11,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
 | `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's age, and Keycloak's index check (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup; the rest, below |
+| `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
 
@@ -65,7 +66,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 ### Tests
 
 ```sh
-python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons
+python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
 deploy/deployer/test.sh                                          # 54 checks
 ```
 
@@ -80,7 +81,7 @@ deploy/deployer/test.sh                                          # 54 checks
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/variables.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
-CI's `deployer` job runs all three, and shellchecks the drill, on PRs that touch `deploy/`, `tools/release/`, `infra/variables.tf` or `infra/database.tf`.
+CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/variables.tf` or `infra/database.tf`.
 
 ## The restore drill
 
@@ -98,6 +99,19 @@ To run one now, and follow it:
 ssh namuroh 'sudo systemctl start --no-block namuroh-drill && sudo journalctl -u namuroh-drill -f'
 ```
 A drill takes the second Always Free slot for its run, about 10 to 20 minutes. A real restore into a fresh database deletes any database in `namuroh-drill` first (ADR 0009).
+
+## The keep-alive
+
+Always Free stops a database after 7 days without activity (ADR 0001). Daily at 10:00 am Pacific, `namuroh-keepalive.timer` runs `keepalive.sh` as root on the VM (#90). It reads `keepalive`'s password from Vault (`db-keepalive`) and runs `keepalive.py` in the release's `migrate` image, which signs in as `keepalive` and runs `select 1 from dual`. The password reaches the container on stdin only. A refused or dropped connection is retried for about 7 minutes (ADR 0010); a wrong password or a locked account isn't. The run posts `keepalive_ok` (1 or 0).
+
+The admin folder makes `keepalive` (`migrations/_admin/027`), on the profile `one_session`: one session, a password that never expires or locks. It can only sign in.
+
+On a pass it records the time in `/var/lib/namuroh-deployer/keepalive-passed`. The hourly backup check posts its age as `keepalive_age_hours`, or the age since the install before the first pass. Alarms: "the database keep-alive failed", and "no passing keep-alive in 2 days" (`infra/alerts.tf`). Oracle's own stop reminder, 48 hours before a stop, also reaches the alert topic.
+
+To run one now, and follow it:
+```sh
+ssh namuroh 'sudo systemctl start namuroh-keepalive; sudo journalctl -u namuroh-keepalive -n 20'
+```
 
 ## Rolling back
 
@@ -189,4 +203,5 @@ BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |
 | `db-backup-dump` | The migrations, which store it for the nightly backup to encrypt each dump with (ADR 0009). Keep a copy in the password manager: a restore needs it, for as long as its dumps are kept, a year |
+| `db-keepalive` | The migrations, which create the keep-alive's user with it; the daily keep-alive, which signs in with it (ADR 0001) |
 | `deployer-registry-token` | The deployer alone: a classic GitHub token with `read:packages` only (ADR 0011). No container gets it |

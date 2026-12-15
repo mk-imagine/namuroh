@@ -64,19 +64,26 @@ def backup(cur) -> tuple[str, str, dict]:
     return name, outcome, json.loads(fp.read()) if fp else {}
 
 
-def profiles() -> list[str]:
+def created(kind: str) -> list[str]:
+    """What the admin folder creates of a kind (user, profile), by name."""
     out = []
     for f in sorted((MIGRATIONS / rules.ADMIN_FOLDER).glob("*.sql")):
-        m = re.search(r"^\s*create\s+profile\s+(\w+)", f.read_text(), re.I | re.M)
+        m = re.search(rf"^\s*create\s+{kind}\s+(\w+)", f.read_text(), re.I | re.M)
         if m:
-            out.append(m.group(1))
+            out.append(m.group(1).upper())
     return out
 
 
+def profiles() -> list[str]:
+    return created("profile")
+
+
 def make_fresh(cur) -> None:
+    # Every user the admin folder makes, such as the keep-alive's: a fresh
+    # database has none of them, and each holds its profile.
     cur.execute("select username from dba_users where username like 'SVC\\_%' escape '\\' or username = 'DB_BACKUP'")
-    for (u,) in cur.fetchall():
-        cur.execute(f'drop user "{u}" cascade')
+    for u in sorted({u for (u,) in cur.fetchall()} | set(created("user"))):
+        cur.execute(f'drop user if exists "{u}" cascade')
     for p in profiles():
         cur.execute(f"drop profile {p}")
     cur.execute("drop table if exists schema_migrations purge")
@@ -110,8 +117,9 @@ with admin() as conn:
     users = [u.split("|")[0] for u in stored.get("users", [])]
 
     make_fresh(cur)
-    cur.execute("select count(*) from dba_users where username like 'SVC\\_%' escape '\\' or username = 'DB_BACKUP'")
-    check(cur.fetchone()[0] == 0, "the database made fresh: no service user, no db_backup, no admin record")
+    cur.execute("select count(*) from dba_users where username like 'SVC\\_%' escape '\\' or username = 'DB_BACKUP'"
+                " or username = 'KEEPALIVE'")
+    check(cur.fetchone()[0] == 0, "the database made fresh: no service user, no db_backup or keepalive, no admin record")
 
 applied = migrate("apply", "--admin-only")
 admin_files = len(list((MIGRATIONS / rules.ADMIN_FOLDER).glob("*.sql")))

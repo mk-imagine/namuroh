@@ -41,7 +41,10 @@ services:
       MIG_BACKUP_BUCKET_URI: ${BACKUP_BUCKET_URI:?the backup bucket's URI, from the settings file}
       MIG_BACKUP_JOB_ENABLED: "TRUE"
       MIG_BACKUP_DUMP_PASSWORD_FILE: /run/secrets/db-backup-dump
-    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-backup-dump]
+      # The keep-alive's user (ADR 0001), which signs in daily from the VM
+      # (deploy/deployer/keepalive.sh).
+      MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/db-keepalive
+    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-backup-dump, db-keepalive]
 
   # Keycloak's owner run (ADR 0004): while Keycloak is stopped, as the
   # schema's owner, when Keycloak's image changes (the deployer decides).
@@ -213,3 +216,4 @@ secrets:
   keycloak-client-gateway: { file: "${SECRETS_DIR:?}/keycloak-client-gateway" }
   redis-gateway: { file: "${SECRETS_DIR:?}/redis-gateway" }
   db-backup-dump: { file: "${SECRETS_DIR:?}/db-backup-dump" }
+  db-keepalive: { file: "${SECRETS_DIR:?}/db-keepalive" }

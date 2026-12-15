@@ -78,6 +78,9 @@ variable "vm_secret_names" {
     # The nightly backup's dump password (ADR 0009), which the migrations
     # store for its job; kept in the password manager too, for restores.
     "db-backup-dump",
+    # The keep-alive user's password (ADR 0001): the migrations create the
+    # user with it, and the VM's daily keep-alive signs in with it.
+    "db-keepalive",
     # The deployer's own: GitHub's read:packages token; never given to a
     # container (ADR 0011, ADR 0013).
     "deployer-registry-token",
