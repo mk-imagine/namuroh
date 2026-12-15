@@ -8,7 +8,7 @@ The front door (ADR 0017): Caddy, the only thing on the VM the web reaches, on p
 |---|---|
 | `SITE_HOST` (`namuroh.com`; locally `namuroh.test`) | The gateway |
 | `www.` + `SITE_HOST` | A permanent redirect to `SITE_HOST` |
-| `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak |
+| `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak: only `/realms/namuroh/*`, `/resources/*`, `/.well-known/*` and `/robots.txt` (#141). Everything else, the admin console, the admin API and the master realm among them, answers 404 |
 
 - **HTTPS only** (#35). Plain HTTP answers only Let's Encrypt's check and redirects everything else to HTTPS; every answer carries HSTS (`max-age` a year) and no `Server` header.
 - **Certificates** (`TLS_MODE`): `acme` gets and renews them from Let's Encrypt alone, matching the CAA record (ADR 0014), with no fallback CA; `local` uses Caddy's own CA, for the local stack. They live in `/data`, on the VM's data volume in production.
@@ -25,6 +25,7 @@ Caddy's local CA isn't trusted by anything by default. `proxy-ca`, a one-shot st
 `tools/browser/test.sh` runs the stack behind Caddy and checks:
 - the redirects from HTTP and `www`, and HSTS on the gateway and on Keycloak;
 - the session cookie's `__Host-` prefix and `Secure`;
-- the rate limit: 25 sign-in requests from one client, some refused with 429, no more than 20 let through.
+- the rate limit: 25 sign-in requests from one client, some refused with 429, no more than 20 let through;
+- Keycloak's exposure (#141): `/admin/`, `/admin/master/console/`, the master realm's discovery document and token endpoint, the admin API, and `..` paths into the master realm or the console answer 404; the namuroh realm's discovery document answers 200.
 
 Docker gives a freed address to the next container, so a new client can inherit counts from one that just went; that's why the test asks for "no more than 20" rather than exactly 20. Two clients at once, at different addresses, made 15 requests each with none refused: the limit is per address, not global.

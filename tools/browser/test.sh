@@ -44,7 +44,8 @@ compose up -d --wait redis gateway
 
 browser() {
   docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
-    -e GATEWAY=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test -e STATE_DIR=/state \
+    -e GATEWAY=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test \
+    -e KEYCLOAK_DIRECT=http://keycloak:8080 -e STATE_DIR=/state \
     -e TOKEN_LIFESPAN="$KC_GATEWAY_TOKEN_LIFESPAN" -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     "$RUN_ID" "$@"
 }
@@ -69,6 +70,32 @@ passed=$(( 25 - limited ))
 echo "rate limit: $passed of 25 sign-in requests let through, $limited refused with 429"
 if [ "$limited" -lt 1 ] || [ "$passed" -gt 20 ]; then
   echo "FAIL: /login isn't limited to 20 a minute per address (#36)" >&2
+  status=1
+fi
+
+# Only the namuroh realm reaches the web (#141): Keycloak's admin console,
+# its admin API and the master realm answer 404 at Caddy; the realm's own
+# endpoints answer.
+# shellcheck disable=SC2016 # expanded by the container's shell
+exposure=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
+  k=https://auth.namuroh.test
+  code() { curl -sk -o /dev/null -w "%{http_code}" "$@"; }
+  echo "$(code "$k/admin/") GET /admin/"
+  echo "$(code "$k/admin/master/console/") GET /admin/master/console/"
+  echo "$(code "$k/realms/master/.well-known/openid-configuration") GET /realms/master/.well-known/openid-configuration"
+  echo "$(code -X POST -d grant_type=password -d client_id=admin-cli "$k/realms/master/protocol/openid-connect/token") POST /realms/master/protocol/openid-connect/token"
+  echo "$(code "$k/admin/realms/namuroh/users") GET /admin/realms/namuroh/users"
+  echo "$(code --path-as-is "$k/realms/namuroh/../master/.well-known/openid-configuration") GET /realms/namuroh/../master/.well-known/openid-configuration"
+  echo "$(code --path-as-is "$k/realms/namuroh/%2e%2e/master/.well-known/openid-configuration") GET /realms/namuroh/%2e%2e/master/.well-known/openid-configuration"
+  echo "$(code --path-as-is "$k/resources/../admin/master/console/") GET /resources/../admin/master/console/"
+  echo "$(code "$k/realms/namuroh/.well-known/openid-configuration") GET /realms/namuroh/.well-known/openid-configuration"')
+printf '%s\n' "$exposure" | sed 's/^/keycloak exposure: /'
+if printf '%s\n' "$exposure" | grep -v '/realms/namuroh/.well-known' | grep -qv '^404 '; then
+  echo "FAIL: Caddy passes something outside the namuroh realm to Keycloak (#141)" >&2
+  status=1
+fi
+if ! printf '%s\n' "$exposure" | grep -q '^200 GET /realms/namuroh/.well-known'; then
+  echo "FAIL: the namuroh realm's discovery document doesn't answer 200 through Caddy" >&2
   status=1
 fi
 
