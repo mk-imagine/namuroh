@@ -153,6 +153,8 @@ Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Pub
 6. If `base.sh` printed "reboot required": `ssh namuroh 'sudo systemctl reboot'`.
 7. Docker and the deployer ("Docker and the deployer", above).
 
+**Keycloak's admin console** is on the VM's loopback only, through an SSH tunnel: `ssh -N -L 8081:127.0.0.1:8081 namuroh`, then http://localhost:8081/admin/ (`deploy/README.md`, "Keycloak's admin console").
+
 **Adding a device:** with the tunnel up, `NAMUROH_ENDPOINT=<public_ip>:51820 infra/client/wg-new-peer.sh <name> 10.89.0.<n>`. Used so far: `.1` the VM, `.2` mac.
 
 **Break-glass, when the tunnel is broken:**

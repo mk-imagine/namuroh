@@ -3,7 +3,16 @@
 # Keycloak's Liquibase create the schema, or change it after an upgrade, and
 # stops once Keycloak is ready. A deploy step, run while the runtime Keycloak
 # is stopped; the owner's password never reaches the running service.
-# Takes the same KC_DB_* settings as Keycloak, with KC_DB_USERNAME the owner.
+# Takes the same KC_DB_* settings as Keycloak, with KC_DB_USERNAME the owner,
+# and the bootstrap admin's KC_BOOTSTRAP_ADMIN_USERNAME and _PASSWORD.
+#
+# Once ready, it also sets the master realm's frontendUrl to the admin
+# console's address (#141), before keycloak-config signs in. Changing that
+# URL changes the master realm's token issuer, so a sign-in held across the
+# change gets 401 at its next call: keycloak-config, setting it itself
+# (realm/*/master.json), would fail on every fresh Keycloak. Setting it here
+# makes keycloak-config's own setting a no-op. realm_drift.py checks the two
+# URLs match.
 set -euo pipefail
 timeout="${OWNER_RUN_TIMEOUT:-600}"
 
@@ -29,7 +38,14 @@ for ((i = 0; i < timeout; i++)); do
     exit 1
   fi
   if ready 2>/dev/null; then
-    echo "owner run: the schema is current; stopping"
+    echo "owner run: the schema is current"
+    cfg="$(mktemp)"
+    KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" /opt/keycloak/bin/kcadm.sh config credentials \
+      --config "$cfg" --server http://127.0.0.1:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"
+    /opt/keycloak/bin/kcadm.sh update realms/master --config "$cfg" \
+      -s attributes.frontendUrl=http://localhost:8081
+    rm -f "$cfg"
+    echo "owner run: the master realm's frontendUrl is the admin console's address; stopping"
     kill -TERM "$kc"
     wait "$kc" || true
     trap - EXIT

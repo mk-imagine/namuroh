@@ -1,6 +1,6 @@
 # ADR 0017: Production's front door and admin access
 
-**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126).
+**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126). **Revised 2026-12-15** (proposed and accepted the same day): Keycloak's admin console is an admin-only tool (#141).
 **Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89); WireGuard is set up on the VM (#126).
 
 ## Context
@@ -28,6 +28,7 @@ Production's VM (ADR 0001, #89) needs two ways in: one for everyone, over the we
 **Admins come in over WireGuard** (decided 2026-12-14), as on namurim: one UDP port, then SSH to the VM's tunnel address.
 - **No public SSH.** Port 22 opens only while setting up WireGuard, or for break-glass access, and only from one address (`allow_public_ssh`, `ssh_source_cidr`). Then it closes again.
 - **Admin-only tools are reached over WireGuard,** never through the proxy or a public port.
+- **Keycloak's admin console is an admin-only tool** (decided 2026-12-15, #141). Caddy passes to Keycloak only `/realms/namuroh/*`, `/resources/*`, `/.well-known/*` and `/robots.txt`; everything else, the admin console, admin API and master realm among them, answers 404. Keycloak publishes its port on the VM's loopback alone (`127.0.0.1:8081`), and its console address and the master realm's `frontendUrl` are `http://localhost:8081`, reached with `ssh -L 8081:127.0.0.1:8081 namuroh` over WireGuard. The master realm has brute-force protection on.
 - **Alternatives:** OCI Bastion opens no port at all, but every session goes through the console or CLI; SSH from one address breaks when that address changes, and leaves SSH open to it.
 - **As built** (revision 2026-12-14, #126), by the scripts in `infra/host/` and `infra/client/` (runbook: `infra/README.md`, "Admin access"):
   - **The tunnel is `10.89.0.0/24`** (decided 2026-12-14): the VM at `.1`, admin devices from `.2`. It stays clear of namurim's `10.88.0.0/24`, the VCN's `10.44.0.0/16` and Docker's `172.17.0.0/16`. Each device has its own key pair and a preshared key, both made on the admin's Mac.

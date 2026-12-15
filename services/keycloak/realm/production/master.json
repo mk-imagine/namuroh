@@ -1,0 +1,7 @@
+{
+  "realm": "master",
+  "bruteForceProtected": true,
+  "attributes": {
+    "frontendUrl": "http://localhost:8081"
+  }
+}

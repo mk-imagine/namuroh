@@ -134,6 +134,18 @@ Each Release run's summary names its record, and each record is tagged `sha-<com
 
 **Running `rollback` twice** goes back to where it started: the record before is then the one rolled back from.
 
+## Keycloak's admin console
+
+The web reaches only the namuroh realm: Caddy answers 404 for Keycloak's admin console, its admin API and the master realm (#141). Keycloak publishes its port on the VM's loopback alone, `127.0.0.1:8081`, and its console's address (`KC_HOSTNAME_ADMIN`) and the master realm's `frontendUrl` (`services/keycloak/realm/production/master.json`) are both `http://localhost:8081`, so the console and its sign-in stay on that address.
+
+**To open it,** with the WireGuard tunnel up (`infra/README.md`, "Admin access"):
+
+```sh
+ssh -N -L 8081:127.0.0.1:8081 namuroh
+```
+
+then open http://localhost:8081/admin/ and sign in. Port 8081 must be free on the Mac. The master realm locks an account for a while after repeated failed sign-ins (`bruteForceProtected`).
+
 ## Production's compose file
 
 `release/compose.yaml` is the local stack's platform, in production's form:

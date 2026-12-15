@@ -4,7 +4,9 @@ gateway and Redis: `-m before_restart`, then `-m after_restart`.
 
 Environment: GATEWAY (https://namuroh.test), KEYCLOAK (https://auth.namuroh.test),
 both through Caddy, whose certificates come from its own local CA (the
-browser accepts them: ignore_https_errors);
+browser accepts them: ignore_https_errors); KEYCLOAK_DIRECT
+(http://keycloak:8080), inside the network, for the admin API, which Caddy
+doesn't pass (#141);
 KC_LOCAL_TEST_PASSWORD, KC_BOOTSTRAP_ADMIN_PASSWORD, STATE_DIR (shared
 between the two parts), TOKEN_LIFESPAN (the gateway's access tokens, seconds).
 """
@@ -20,6 +22,7 @@ from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
 GATEWAY = os.environ["GATEWAY"]
 KEYCLOAK = os.environ["KEYCLOAK"]
+KEYCLOAK_DIRECT = os.environ["KEYCLOAK_DIRECT"]
 PASSWORD = os.environ["KC_LOCAL_TEST_PASSWORD"]
 STATE = Path(os.environ["STATE_DIR"])
 ALICE = STATE / "alice.json"
@@ -208,13 +211,13 @@ def test_back_channel_logout(browser: Browser):
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "alice")
-    admin = ctx.request.post(f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form={
+    admin = ctx.request.post(f"{KEYCLOAK_DIRECT}/realms/master/protocol/openid-connect/token", form={
         "grant_type": "password", "client_id": "admin-cli",
         "username": "bootstrap-admin", "password": os.environ["KC_BOOTSTRAP_ADMIN_PASSWORD"],
     }).json()["access_token"]
     auth = {"Authorization": f"Bearer {admin}"}
     uid = body_json(page)["namuroh_uid"]
-    r = ctx.request.post(f"{KEYCLOAK}/admin/realms/namuroh/users/{uid}/logout", headers=auth)
+    r = ctx.request.post(f"{KEYCLOAK_DIRECT}/admin/realms/namuroh/users/{uid}/logout", headers=auth)
     assert r.status == 204, (r.status, r.text())
     # Keycloak calls the gateway on its own schedule: wait until the gateway
     # sends a request to sign in, for up to 10 s.
