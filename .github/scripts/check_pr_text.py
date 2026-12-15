@@ -1,11 +1,14 @@
 """Checks a pull request's text against the PR template.
 
 The required sections are the template's headings whose instruction comment
-starts with "Required", so the template is the one place they're listed.
-The PR text comes from the PR_BODY environment variable, never from the
-command line, so nothing in it is ever run.
+starts with "Required", so the template is the one place they're listed. A
+comment starting "Required for a fix" makes its section required only when
+the PR's title marks it a fix ("fix:" or "fix(scope):"), and optional
+otherwise. The PR's text and title come from the PR_BODY and PR_TITLE
+environment variables, never from the command line, so nothing in them is
+ever run.
 
-Usage: PR_BODY=... python3 check_pr_text.py .github/pull_request_template.md
+Usage: PR_BODY=... PR_TITLE=... python3 check_pr_text.py .github/pull_request_template.md
 """
 import os
 import re
@@ -14,6 +17,7 @@ import sys
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 FENCE = re.compile(r"^\s*(```|~~~)")
 EMPTY_TASK = re.compile(r"^\s*[-*] \[[ xX]\]\s*$")
+FIX_TITLE = re.compile(r"^fix(\([^)]*\))?!?:\s")
 BARE_CLOSE = re.compile(r"^\s*(close[sd]?|fix(e[sd])?|resolve[sd]?) #\s*$", re.IGNORECASE)
 
 
@@ -35,10 +39,23 @@ def sections(text: str) -> dict[str, str]:
     return out
 
 
-def required(template: str) -> list[str]:
-    """The template's sections whose instruction comment starts with "Required"."""
-    return [name for name, body in sections(template).items()
-            if body.strip().startswith("<!-- Required")]
+def is_fix(title: str) -> bool:
+    """Whether a PR's title marks it a fix, as this repo's titles do."""
+    return bool(FIX_TITLE.match(title.strip()))
+
+
+def required(template: str, title: str = "") -> list[str]:
+    """The template's sections whose instruction comment starts with
+    "Required"; those starting "Required for a fix" only for a fix."""
+    out = []
+    for name, body in sections(template).items():
+        comment = body.strip()
+        if comment.startswith("<!-- Required for a fix"):
+            if is_fix(title):
+                out.append(name)
+        elif comment.startswith("<!-- Required"):
+            out.append(name)
+    return out
 
 
 def problems(body: str, required_names: list[str]) -> list[str]:
@@ -60,7 +77,7 @@ def problems(body: str, required_names: list[str]) -> list[str]:
 def main() -> int:
     template_path = sys.argv[1]
     with open(template_path, encoding="utf-8") as f:
-        names = required(f.read())
+        names = required(f.read(), os.environ.get("PR_TITLE", ""))
     if not names:
         print(f"::error title=PR text::{template_path} marks no section as Required, so there is nothing to check against.")
         return 1

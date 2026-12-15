@@ -24,6 +24,9 @@ Cases that usually need more than that:
 - new or changed secrets or grants, or something newly reachable from the network (a leaked secret stays leaked after a revert)
 - a required deploy order, or a step run by hand -->
 
+## How to reproduce
+<!-- Required for a fix (a title starting "fix:"); otherwise delete. The steps that show the problem: where (local, namuroh-dev or production, and the release or commit), what was run, what happened, and what should have happened. Say whether the steps still fail without this PR. If they can be automated, add the test, and name it here and in the test plan. If the issue already has the steps, link it and add only what changed. -->
+
 ## Test plan
 <!-- Required. Each item is a behavior that was checked. Leave unchecked what wasn't. -->
 - [ ]
