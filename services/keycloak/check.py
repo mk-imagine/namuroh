@@ -7,6 +7,8 @@ From an empty database, after the migrations and the owner run:
   namuroh_uid, and groups ["whoami"];
 - whoami accepts that token and names her by it; carol, in no group, is
   refused with 403 (new users get no groups, ADR 0005);
+- the realm's user drill, enabled and given a password as the restore drill
+  does on its copy (ADR 0009), signs in; then it's disabled again;
 - the runtime user holds exactly Keycloak's 5 sessions, the owner none, and
   a sixth is refused.
 `check.py rights`, run after Keycloak stops: the runtime user can't change
@@ -17,6 +19,7 @@ import base64
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import urllib.error
@@ -68,13 +71,26 @@ def claims(token):
     return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
 
 
-def user_id(username):
-    admin = post_form(f"{KC}/realms/master/protocol/openid-connect/token", {
+def admin_token():
+    return post_form(f"{KC}/realms/master/protocol/openid-connect/token", {
         "grant_type": "password", "client_id": "admin-cli",
         "username": "bootstrap-admin", "password": ENV["KC_BOOTSTRAP_ADMIN_PASSWORD"],
     })["access_token"]
-    _, users = get(f"{KC}/admin/realms/namuroh/users?exact=true&username={username}", admin)
+
+
+def user_id(username):
+    _, users = get(f"{KC}/admin/realms/namuroh/users?exact=true&username={username}", admin_token())
     return users[0]["id"]
+
+
+def put(url, token, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="PUT", headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def secret(name):
@@ -127,6 +143,30 @@ status, body = get("http://whoami:8080/notes", token)
 check(status == 200 and body == {"notes": []}, f"alice has no notes yet: {status} {body}")
 status, body = get("http://whoami:8080/me", sign_in("carol"))
 check(status == 403, f"carol, in no group, is refused: {status} {body}")
+
+# The restore drill's sign-in (ADR 0009), as drill.py does it on its copy:
+# drill, disabled in the realm file, is enabled, given a password, and signs
+# in with a password grant. Keycloak refuses a password grant to a user whose
+# profile is incomplete by the realm's user profile ("Account is not fully
+# set up"), so the realm file gives drill a whole one. Disabled again after.
+admin = admin_token()
+drill = user_id("drill")
+users = f"{KC}/admin/realms/namuroh/users"
+password = secrets.token_urlsafe(24)
+status = put(f"{users}/{drill}", admin, {"enabled": True})
+check(status == 204, f"drill is enabled: {status}")
+status = put(f"{users}/{drill}/reset-password", admin, {"type": "password", "value": password, "temporary": False})
+check(status == 204, f"drill gets a password: {status}")
+try:
+    t = post_form(f"{REALM}/protocol/openid-connect/token", {
+        "grant_type": "password", "client_id": "local-check", "client_secret": ENV["KC_LOCAL_CHECK_SECRET"],
+        "username": "drill", "password": password, "scope": "openid"})
+    status, got = 200, claims(t["access_token"]).get("namuroh_uid")
+except urllib.error.HTTPError as e:
+    status, got = e.code, e.read().decode(errors="replace")[:200]
+check(status == 200 and got == drill, f"drill signs in, as the restore drill does, as itself: {status} {got}")
+status = put(f"{users}/{drill}", admin, {"enabled": False})
+check(status == 204, f"drill is disabled again: {status}")
 
 # Sessions (ADR 0010) and rights (ADR 0004), as the admin user.
 with db(ENV["ADMIN_USER"], secret("ADMIN_PASSWORD")) as conn:
