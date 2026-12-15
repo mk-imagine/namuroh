@@ -39,12 +39,17 @@ die() { echo "drill: $*" >&2; exit 1; }
 setting() { sed -n "s/^$1=//p" "$SETTINGS_FILE" | tail -1; }
 # Oracle's CLI prints its own errors (a usage error, for one) on stdout, so
 # a call whose output is discarded keeps it and shows it when it fails.
-oci() { docker run --rm -i --network host "$OCI_CLI_IMAGE" "$@" --auth instance_principal --region "$OCI_REGION"; }
+# OCI_CLI replaces it, and DRILL_WORK_BASE the work folder's parent, for
+# tests (drill-test.sh).
+oci() {
+  if [ -n "${OCI_CLI:-}" ]; then "$OCI_CLI" "$@" --auth instance_principal --region "$OCI_REGION"
+  else docker run --rm -i --network host "$OCI_CLI_IMAGE" "$@" --auth instance_principal --region "$OCI_REGION"; fi
+}
 
 exec 8>"$STATE_DIR/drill.lock"
 flock -n 8 || die "another drill is running"
 
-work="$(mktemp -d /run/namuroh-drill.XXXXXX)"
+work="$(mktemp -d "${DRILL_WORK_BASE:-/run}/namuroh-drill.XXXXXX")"
 chmod 700 "$work"
 mkdir -m 700 "$work/secrets" "$work/out"
 result=0
@@ -78,6 +83,10 @@ delete_databases() {
     [ "$state" = SUCCEEDED ] || echo "drill: couldn't delete $id: $state" >&2
   done
 }
+# What's still in namuroh-drill after delete_databases. Anything there takes
+# the one Always Free slot its quota allows, so the next drill can't create
+# its database: a run that leaves one fails, and so alerts the same day.
+leftovers() { drill_databases || echo "unknown: the listing failed"; }
 
 finish() {
   local code=$?
@@ -85,6 +94,11 @@ finish() {
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   delete_databases
   rm -rf "$work"
+  left="$(leftovers)"
+  if [ -n "$left" ]; then
+    echo "drill: still in namuroh-drill after the cleanup, so the next drill can't create its database: $left" >&2
+    result=0
+  fi
   if [ "$code" -eq 0 ] && [ "$result" -eq 1 ]; then
     date -u +%s > "$STATE_DIR/drill-passed"
     post 1
@@ -97,6 +111,12 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
+
+# First, so a slot an earlier run left taken fails the run at once.
+say "deleting what an earlier run left"
+delete_databases
+left="$(leftovers)"
+[ -z "$left" ] || die "namuroh-drill still holds what an earlier run left, so there's no slot to create in: $left"
 
 say "the release's images"
 record="$(cat "$STATE_DIR/current" 2>/dev/null)" || die "no release deployed yet"
@@ -124,9 +144,6 @@ auth_host="$(setting AUTH_HOST)"
 curl -fsS --max-time 30 --resolve "$auth_host:443:127.0.0.1" \
   "https://$auth_host/realms/namuroh/protocol/openid-connect/certs" > "$work/production-certs.json" ||
   die "can't read production's signing keys"
-
-say "deleting what an earlier run left"
-delete_databases
 
 say "creating $DB_NAME ($DB_VERSION, Always Free) in namuroh-drill"
 python3 -I - "$DRILL_COMPARTMENT_ID" "$DB_NAME" "$DB_VERSION" "$PUBLIC_IP" "$work/secrets/drill-admin" <<'PY' |

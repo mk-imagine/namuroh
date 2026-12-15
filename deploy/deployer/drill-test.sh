@@ -1,0 +1,64 @@
+#!/bin/sh
+# shellcheck disable=SC2329,SC2016 # helpers run through check; $1 and $2 are the inner shell's
+# Tests drill.sh's cleanup with a stand-in for Oracle's CLI, offline: a
+# database left in namuroh-drill (a delete that fails) fails the run at its
+# start, and again at its end, posting drill_ok 0 either way; a delete that
+# works leaves nothing to report. The rest of a drill needs a database and
+# runs only on the VM (deploy/README.md, The restore drill). Needs python3
+# and flock.
+set -eu
+cd "$(dirname "$0")"
+HERE="$(pwd)"
+WORK="$(mktemp -d)"
+# shellcheck disable=SC2064 # expand now: the folder to remove is this one
+trap "rm -rf '${WORK:?}'" EXIT
+failures=0
+check() { label="$1"; shift; if "$@"; then echo "PASS: $label"; else echo "FAIL: $label"; failures=$((failures + 1)); fi; }
+
+# The stand-in: STUB/db holds a database's OCID while it exists; STUB/stuck
+# makes its delete fail; each drill_ok posted goes to STUB/posts.
+mkdir "$WORK/stub" "$WORK/state" "$WORK/run"
+cat > "$WORK/oci" <<'SH'
+#!/bin/sh
+case "$*" in
+  *"autonomous-database list"*)
+    if [ -f "$STUB/db" ]; then printf '{"data": [{"id": "%s", "lifecycle-state": "AVAILABLE"}]}\n' "$(cat "$STUB/db")"
+    else echo '{"data": []}'; fi ;;
+  *"autonomous-database delete"*)
+    if [ -f "$STUB/stuck" ]; then echo FAILED; else rm -f "$STUB/db"; echo SUCCEEDED; fi ;;
+  *"metric-data post"*)
+    echo "$*" | sed -n 's/.*"value": \([0-9]*\).*/\1/p' >> "$STUB/posts" ;;
+  *) echo "stand-in: unexpected $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$WORK/oci"
+printf 'STATE_DIR=%s\nSETTINGS_FILE=%s\nVAULT_ID=ocid1.vault.oc1..x\nOCI_REGION=us-sanjose-1\nCOMPARTMENT_ID=ocid1.compartment.oc1..x\nDRILL_COMPARTMENT_ID=ocid1.compartment.oc1..d\nPUBLIC_IP=192.0.2.1\n' \
+  "$WORK/state" "$WORK/settings.env" > "$WORK/deployer.env"
+: > "$WORK/settings.env"
+
+# No release is deployed in these runs, so each one stops right after its
+# first cleanup, and its end runs the second.
+run() { rm -f "$WORK/stub/posts"
+  DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" STUB="$WORK/stub" DRILL_WORK_BASE="$WORK/run" \
+    "$HERE/drill.sh" > "$WORK/out" 2>&1; }
+said() { grep -q "$1" "$WORK/out"; }
+posted() { [ "$(cat "$WORK/stub/posts" 2>/dev/null)" = "$1" ]; }
+
+run || true
+check "an empty namuroh-drill: nothing left reported" sh -c '! grep -q "still" "$1/out"' sh "$WORK"
+check "  ... and the run (with no release) fails, posting 0" posted 0
+
+echo ocid1.autonomousdatabase.oc1..old > "$WORK/stub/db"
+run || true
+check "an earlier run's database, deleted: nothing left reported" sh -c '! grep -q "still" "$1/out"' sh "$WORK"
+check "  ... and it's gone" test ! -e "$WORK/stub/db"
+
+echo ocid1.autonomousdatabase.oc1..stuck > "$WORK/stub/db"; touch "$WORK/stub/stuck"
+check "a database whose delete fails: the run fails" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" STUB="$1/stub" DRILL_WORK_BASE="$1/run" "$2/drill.sh" > "$1/out" 2>&1' sh "$WORK" "$HERE"
+check "  ... at its start, naming it" said "still holds what an earlier run left.*oc1..stuck"
+check "  ... and again at its end" said "still in namuroh-drill after the cleanup.*oc1..stuck"
+check "  ... posting drill_ok 0" sh -c 'grep -qx 0 "$1/stub/posts" && ! grep -qx 1 "$1/stub/posts"' sh "$WORK"
+check "no work folder left behind" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
+
+[ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
+exit "$failures"
