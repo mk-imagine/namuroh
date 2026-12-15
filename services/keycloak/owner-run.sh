@@ -13,11 +13,20 @@
 # (realm/*/master.json), would fail on every fresh Keycloak. Setting it here
 # makes keycloak-config's own setting a no-op. realm_drift.py checks the two
 # URLs match.
+#
+# Keycloak checks for missing indexes in the background once it starts, and
+# with migration-strategy=update it may create them too, online, on a
+# database that reports itself as Enterprise. Indexes change only through the
+# migrations or Keycloak's own Liquibase (ADR 0004, #142), so the run turns
+# that off. The run stops Keycloak under the check, which then logs "Unable
+# to check for missing database indexes": expected and harmless. The runtime
+# Keycloak's own check is the one that counts (deploy/README.md).
 set -euo pipefail
 timeout="${OWNER_RUN_TIMEOUT:-600}"
 
 /opt/keycloak/bin/kc.sh start --optimized \
   --spi-connections-jpa--quarkus--migration-strategy=update \
+  --spi-connections-jpa--quarkus--auto-create-missing-indexes=false \
   --http-enabled=true --hostname-strict=false &
 kc=$!
 trap 'kill "$kc" 2>/dev/null || true' EXIT

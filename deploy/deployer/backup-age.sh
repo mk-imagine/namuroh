@@ -1,7 +1,8 @@
 #!/bin/sh
 # The backups' outside check (ADR 0009, #50; ADR 0015): the newest dump's age,
 # in hours, posted as the metric backup_age_hours (source backup-check), for
-# the alarm "no recent backup" (infra/alerts.tf). systemd runs it hourly as
+# the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
+# drill's age and Keycloak's index check, below. systemd runs it hourly as
 # root (namuroh-backup-check.timer), beside the deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
@@ -71,9 +72,50 @@ if [ -n "${STATE_DIR:-}" ]; then
   esac
 fi
 
+# Keycloak's index check (ADR 0004, #142): once the runtime Keycloak starts,
+# it compares its schema's indexes with its changelogs, in the background,
+# and logs a warning for each one missing, or one that's invalid, or that it
+# couldn't check at all. A pass logs nothing, and nothing says when the check
+# ended, so this reads the running container's log since its start, every
+# hour: any of those warnings posts keycloak_indexes_ok 0, else 1. A check
+# still running reads as 1 until the next hour. A 0 sticks for that start
+# (STATE_DIR/keycloak-indexes), so the warning rotating out of Docker's log
+# never clears it; only a new start, which checks again, does. No running
+# Keycloak posts nothing: there's no check to report, and the runtime
+# Keycloak is stopped during each deploy's owner run on purpose.
+# DOCKER_CLI replaces Docker's CLI, for tests.
+dkr() { if [ -n "${DOCKER_CLI:-}" ]; then "$DOCKER_CLI" "$@"; else docker "$@"; fi; }
+indexes_ok=""
+kc="$(dkr ps -q --filter "label=com.docker.compose.project=${PROJECT:-namuroh}" \
+  --filter label=com.docker.compose.service=keycloak 2>/dev/null | head -1)" || kc=""
+start=""
+if [ -n "$kc" ]; then start="$(dkr inspect --format '{{.State.StartedAt}}' "$kc" 2>/dev/null)" || start=""; fi
+if [ -z "$start" ]; then
+  echo "backup-age: no running Keycloak, so no index check to report"
+else
+  sticky="${STATE_DIR:+$STATE_DIR/keycloak-indexes}"
+  if [ -n "$sticky" ] && [ "$(cat "$sticky" 2>/dev/null)" = "$kc $start 0" ]; then
+    indexes_ok=0
+  elif ! dkr logs --since "$start" "$kc" > "$work/keycloak.log" 2>&1; then
+    echo "backup-age: can't read Keycloak's log" >&2
+    indexes_ok=0
+  elif grep -qE 'Missing database index|Invalid database index|Unable to check for missing database indexes' "$work/keycloak.log"; then
+    indexes_ok=0
+    if [ -n "$sticky" ]; then echo "$kc $start 0" > "$sticky"; fi
+  else
+    indexes_ok=1
+  fi
+  if [ "$indexes_ok" = 1 ]; then
+    echo "backup-age: Keycloak, started $start, reports no index problem"
+  else
+    echo "backup-age: Keycloak, started $start, reports an index problem: sudo docker logs $kc 2>&1 | grep -E 'database index'" >&2
+  fi
+fi
+
 if [ -n "${HEARTBEAT_FILE:-}" ]; then
   echo "backup_age_hours $age" >> "$HEARTBEAT_FILE"
   if [ -n "$drill_age" ]; then echo "drill_age_days $drill_age" >> "$HEARTBEAT_FILE"; fi
+  if [ -n "$indexes_ok" ]; then echo "keycloak_indexes_ok $indexes_ok" >> "$HEARTBEAT_FILE"; fi
   exit 0
 fi
 : "${COMPARTMENT_ID:?set COMPARTMENT_ID}"
@@ -81,6 +123,7 @@ now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 metric() { printf '{"namespace": "namuroh", "compartmentId": "%s", "name": "%s", "dimensions": {"source": "backup-check"}, "datapoints": [{"timestamp": "%s", "value": %s}]}' "$COMPARTMENT_ID" "$1" "$now" "$2"; }
 data="$(metric backup_age_hours "$age")"
 if [ -n "$drill_age" ]; then data="$data, $(metric drill_age_days "$drill_age")"; fi
+if [ -n "$indexes_ok" ]; then data="$data, $(metric keycloak_indexes_ok "$indexes_ok")"; fi
 oci monitoring metric-data post --auth instance_principal \
   --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
   --metric-data "[$data]" >/dev/null
