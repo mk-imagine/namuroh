@@ -16,7 +16,7 @@ resource "oci_identity_policy" "vm" {
   name           = "namuroh-vm"
   description    = "The VM's deployer reads its named secrets (ADR 0013); its jobs post heartbeats (ADR 0015)"
   statements = [
-    "Allow ${local.vm_group} to read secret-bundles in ${local.compartment} where any {${join(", ", [for n in var.vm_secret_names : "target.secret.name = '${n}'"])}}",
+    "Allow ${local.vm_group} to read secret-bundles in ${local.compartment} where any {${join(", ", [for n in local.vm_secret_names : "target.secret.name = '${n}'"])}}",
     "Allow ${local.vm_group} to use metrics in ${local.compartment} where target.metrics.namespace = 'namuroh'",
     # The backups' outside check lists them, names and times only: inspect
     # can't read a dump (ADR 0009, #50).
