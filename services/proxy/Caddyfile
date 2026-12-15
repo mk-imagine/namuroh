@@ -67,7 +67,14 @@ www.{$SITE_HOST} {
 {$AUTH_HOST} {
 	import tls-{$TLS_MODE}
 	import headers
-	@keycloak path /realms/namuroh/* /resources/* /.well-known/* /robots.txt
+	# Keycloak serves no robots.txt (26.8 answers 404), so Caddy does: no
+	# crawler need index the sign-in pages.
+	handle /robots.txt {
+		respond "User-agent: *
+Disallow: /
+" 200
+	}
+	@keycloak path /realms/namuroh/* /resources/* /.well-known/*
 	handle @keycloak {
 		# The password form, per client address. The token endpoint isn't
 		# limited: every refresh and token exchange comes from the gateway,

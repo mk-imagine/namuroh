@@ -146,6 +146,8 @@ ssh -N -L 8081:127.0.0.1:8081 namuroh
 
 then open http://localhost:8081/admin/ and sign in. Port 8081 must be free on the Mac. The master realm locks an account for a while after repeated failed sign-ins (`bruteForceProtected`).
 
+**To close it,** press Ctrl-C in that terminal: it ends at once, open browser connections included. `-N` opens no shell, only the tunnel. Without it, `exit` closes the shell, but ssh then waits for every forwarded connection to close ("Waiting for forwarded connections to terminate..."), and the console's tab keeps some open, so it can hang for minutes. Close the tab first, or press Enter, then `~.` to disconnect at once.
+
 ## Production's compose file
 
 `release/compose.yaml` is the local stack's platform, in production's form:

@@ -138,13 +138,17 @@ def migrate(work: Path, dsn: str, *args: str) -> subprocess.CompletedProcess:
 
 
 def unexpected_errors(log: str, users: list[str]) -> list[str]:
-    """The import log's errors, but for the one kind a restore expects: the
-    admin folder made each service user first, so the import reports it as
-    existing (ORA-31684), once per user the dump carries."""
+    """The import log's errors, but for those a restore expects: the admin
+    folder made each service user first, so the import reports the user as
+    existing (ORA-31684), once per user the dump carries, and, on Autonomous
+    Database, skips its password history for the same reason (ORA-39111)."""
     existing = set(re.findall(r'^ORA-31684: Object type USER:"(\w+)" already exists', log, re.M))
-    errors = [line for line in log.splitlines() if line.startswith("ORA-")]
-    out = [e for e in errors if not (e.startswith("ORA-31684: Object type USER:")
-                                      and re.search(r'"(\w+)"', e).group(1) in users)]
+    expected = (r'ORA-31684: Object type USER:"(\w+)" already exists$',
+                r'ORA-39111: Dependent object type PASSWORD_HISTORY:"(\w+)" skipped,'
+                r' base object type USER:"\1" already exists$')
+    errors = [line.strip() for line in log.splitlines() if line.startswith("ORA-")]
+    out = [e for e in errors
+           if not any((m := re.match(p, e)) and m.group(1) in users for p in expected)]
     if missing := sorted(set(users) - existing):
         out.append(f"no ORA-31684 for {', '.join(missing)}: the admin folder didn't make them")
     return out

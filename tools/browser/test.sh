@@ -98,6 +98,14 @@ if ! printf '%s\n' "$exposure" | grep -q '^200 GET /realms/namuroh/.well-known';
   echo "FAIL: the namuroh realm's discovery document doesn't answer 200 through Caddy" >&2
   status=1
 fi
+# Caddy answers robots.txt itself, as Keycloak has none: no crawling.
+robots=$(docker run --rm --network "${RUN_ID}_default" --entrypoint curl "$RUN_ID" -sk \
+  -w '\n%{http_code}' https://auth.namuroh.test/robots.txt)
+printf 'robots.txt: %s\n' "$(printf '%s' "$robots" | tr '\n' ' ')"
+if [ "$(printf '%s\n' "$robots" | tail -n 1)" != 200 ] || ! printf '%s\n' "$robots" | grep -qx 'Disallow: /'; then
+  echo "FAIL: auth.namuroh.test/robots.txt doesn't disallow everything" >&2
+  status=1
+fi
 
 compose logs --no-color gateway > "$LOG"
 refreshes=$(grep -c '"refreshed a session"' "$LOG" || true)

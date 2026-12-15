@@ -8,7 +8,7 @@ The front door (ADR 0017): Caddy, the only thing on the VM the web reaches, on p
 |---|---|
 | `SITE_HOST` (`namuroh.com`; locally `namuroh.test`) | The gateway |
 | `www.` + `SITE_HOST` | A permanent redirect to `SITE_HOST` |
-| `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak: only `/realms/namuroh/*`, `/resources/*`, `/.well-known/*` and `/robots.txt` (#141). Everything else, the admin console, the admin API and the master realm among them, answers 404 |
+| `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak: only `/realms/namuroh/*`, `/resources/*`, `/.well-known/*` (#141); `/robots.txt` Caddy answers itself, disallowing every crawler. Everything else, the admin console, the admin API and the master realm among them, answers 404 |
 
 - **HTTPS only** (#35). Plain HTTP answers only Let's Encrypt's check and redirects everything else to HTTPS; every answer carries HSTS (`max-age` a year) and no `Server` header.
 - **Certificates** (`TLS_MODE`): `acme` gets and renews them from Let's Encrypt alone, matching the CAA record (ADR 0014), with no fallback CA; `local` uses Caddy's own CA, for the local stack. They live in `/data`, on the VM's data volume in production.
