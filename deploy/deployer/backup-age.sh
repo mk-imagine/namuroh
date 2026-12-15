@@ -2,7 +2,8 @@
 # The backups' outside check (ADR 0009, #50; ADR 0015): the newest dump's age,
 # in hours, posted as the metric backup_age_hours (source backup-check), for
 # the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
-# drill's age and Keycloak's index check, below. systemd runs it hourly as
+# drill's and the keep-alive's ages, and Keycloak's index check, below.
+# systemd runs it hourly as
 # root (namuroh-backup-check.timer), beside the deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
@@ -112,10 +113,25 @@ else
   fi
 fi
 
+# The keep-alive's age, in hours (ADR 0001, #90): since its last pass
+# (keepalive.sh writes STATE_DIR/keepalive-passed), or, before the first,
+# since it was installed (STATE_DIR/keepalive-installed). Posted hourly
+# here, so its alarm needs no absence alarm of its own for a daily job.
+keepalive_age=""
+if [ -n "${STATE_DIR:-}" ]; then
+  since="$(cat "$STATE_DIR/keepalive-passed" 2>/dev/null || cat "$STATE_DIR/keepalive-installed" 2>/dev/null || true)"
+  case "$since" in
+    ''|*[!0-9]*) ;;
+    *) keepalive_age="$(( ($(date -u +%s) - since) / 3600 ))"
+       echo "backup-age: the last passing keep-alive was $keepalive_age hours ago" ;;
+  esac
+fi
+
 if [ -n "${HEARTBEAT_FILE:-}" ]; then
   echo "backup_age_hours $age" >> "$HEARTBEAT_FILE"
   if [ -n "$drill_age" ]; then echo "drill_age_days $drill_age" >> "$HEARTBEAT_FILE"; fi
   if [ -n "$indexes_ok" ]; then echo "keycloak_indexes_ok $indexes_ok" >> "$HEARTBEAT_FILE"; fi
+  if [ -n "$keepalive_age" ]; then echo "keepalive_age_hours $keepalive_age" >> "$HEARTBEAT_FILE"; fi
   exit 0
 fi
 : "${COMPARTMENT_ID:?set COMPARTMENT_ID}"
@@ -124,6 +140,7 @@ metric() { printf '{"namespace": "namuroh", "compartmentId": "%s", "name": "%s",
 data="$(metric backup_age_hours "$age")"
 if [ -n "$drill_age" ]; then data="$data, $(metric drill_age_days "$drill_age")"; fi
 if [ -n "$indexes_ok" ]; then data="$data, $(metric keycloak_indexes_ok "$indexes_ok")"; fi
+if [ -n "$keepalive_age" ]; then data="$data, $(metric keepalive_age_hours "$keepalive_age")"; fi
 oci monitoring metric-data post --auth instance_principal \
   --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
   --metric-data "[$data]" >/dev/null

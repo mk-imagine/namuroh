@@ -45,8 +45,8 @@ SECRETS_DIR=/run/namuroh/secrets
 # What the deployer runs, by their paths in the repository. It finds the
 # release tools at ../../tools/release from itself (RELEASE_TOOLS), so the
 # layout stays the repository's.
-CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh deploy/deployer/drill.sh deploy/deployer/drill.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
-UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer namuroh-drill.service namuroh-drill.timer"
+CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh deploy/deployer/drill.sh deploy/deployer/drill.py deploy/deployer/keepalive.sh deploy/deployer/keepalive.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
+UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer namuroh-drill.service namuroh-drill.timer namuroh-keepalive.service namuroh-keepalive.timer"
 
 die() { echo "install-deployer.sh: $*" >&2; exit 1; }
 
@@ -201,5 +201,10 @@ systemctl start namuroh-backup-check.timer
 [ -s "$STATE_DIR/drill-installed" ] || date -u +%s > "$STATE_DIR/drill-installed"
 systemctl enable --quiet namuroh-drill.timer
 systemctl start namuroh-drill.timer
-systemctl list-timers --no-pager namuroh-deployer.timer namuroh-backup-check.timer namuroh-drill.timer
+# The database's keep-alive, daily (ADR 0001, #90). Its age counts from now
+# until its first pass, as the drill's does.
+[ -s "$STATE_DIR/keepalive-installed" ] || date -u +%s > "$STATE_DIR/keepalive-installed"
+systemctl enable --quiet namuroh-keepalive.timer
+systemctl start namuroh-keepalive.timer
+systemctl list-timers --no-pager namuroh-deployer.timer namuroh-backup-check.timer namuroh-drill.timer namuroh-keepalive.timer
 echo "== done: follow its runs with journalctl -u namuroh-deployer -f"

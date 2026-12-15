@@ -246,20 +246,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The allowlist and the record's images; the restore drill's offline parts (#51)
+      - name: The allowlist and the record's images; the restore drill's and the keep-alive's offline parts (#51, #90)
         run: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
 
-      - name: shellcheck the restore drill (#51)
+      - name: shellcheck the restore drill (#51), the backups' check and the keep-alive (#90)
         run: >-
           docker run --rm -v "$PWD":/mnt:ro -w /mnt
           koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
           deploy/deployer/drill.sh deploy/deployer/drill-test.sh deploy/deployer/backup-age.sh
+          deploy/deployer/backup-age-test.sh deploy/deployer/keepalive.sh deploy/deployer/keepalive-test.sh
 
       - name: The backups' outside check, with a stand-in CLI (#50)
         run: deploy/deployer/backup-age-test.sh
 
       - name: The restore drill's cleanup, with a stand-in CLI (#51)
         run: deploy/deployer/drill-test.sh
+
+      - name: The database keep-alive, with stand-ins for the CLI and Docker (#90)
+        run: deploy/deployer/keepalive-test.sh
 
       - name: Production's compose file passes the allowlist, and Vault's policy names its secrets
         run: deploy/deployer/check-release.sh

@@ -1,0 +1,14 @@
+# Production's keep-alive (ADR 0001, #90): signs in as keepalive and runs one
+# query, so Always Free never stops the database. Started daily by its
+# timer; start it by hand to run one now.
+[Unit]
+Description=namuroh's database keep-alive
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/namuroh/deploy/deployer/keepalive.sh
+# Its retries take about 7 minutes at most.
+TimeoutStartSec=20min

@@ -4,8 +4,9 @@
 # Everything is applied counting DDL (#14), then the runner runs once more and
 # must find nothing to apply. A schema's password reaches the runner only if
 # compose.yaml wires it, so this also checks that wiring. Last, the services'
-# session caps, as applied, must fit ADR 0010's budget (#61). Then the nightly
-# backup's checks, and a restore into a fresh database (ADR 0009).
+# session caps, as applied, must fit ADR 0010's budget (#61), and the
+# keep-alive's user must sign in (#90). Then the nightly backup's checks, and
+# a restore into a fresh database (ADR 0009).
 # MIGRATIONS (an absolute path) tries another tree. Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -29,6 +30,10 @@ again="$(compose run --rm -T migrate apply /migrations)"
 echo "$again"
 [ "$again" = "nothing to apply" ] || { echo "a second run applied something" >&2; exit 1; }
 compose run --rm -T --entrypoint python migrate /app/session_budget.py
+# The keep-alive (ADR 0001, #90): its user, as the admin folder made it,
+# signs in and runs its query, as production's VM does each day.
+compose run --rm -T -v "$ROOT/deploy/deployer/keepalive.py:/keepalive.py:ro" --entrypoint python migrate \
+  -I /keepalive.py < "$ENV_FILE.d/keepalive_password"
 # The nightly backup's job, its lock and its retries (ADR 0009, #94).
 compose run --rm -T -v "$PWD/backup_check.py:/backup_check.py:ro" --entrypoint python migrate /backup_check.py
 # Last, as it remakes the database: a restore into a fresh one, admin folder

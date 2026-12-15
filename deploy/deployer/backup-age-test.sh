@@ -3,9 +3,10 @@
 # Tests backup-age.sh with a stand-in for Oracle's CLI, offline: the newest
 # dump's age across nightly/ and monthly/, logs ignored; 9999 with no dump;
 # nothing posted, and a failure, when the listing fails; a refusal of a
-# BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, since
-# its last pass or, before one, its install; Keycloak's index check, from a
-# stand-in for Docker's CLI (#142). Needs python3.
+# BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, and the
+# keep-alive's, in hours, each since its last pass or, before one, its
+# install; Keycloak's index check, from a stand-in for Docker's CLI (#142).
+# Needs python3.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -101,6 +102,15 @@ rm "$WORK/d/logs.fail"
 run; check "  ... and 1 once it can, with no warning" indexes 1
 rm "$WORK/d/id"
 
+# The keep-alive's age, in hours, from STATE_DIR (#90).
+keepalive() { grep -qx "keepalive_age_hours $1" "$WORK/beats"; }
+check "no keep-alive state: no keep-alive age posted" sh -c '! grep -q keepalive_age_hours "$1/beats"' sh "$WORK"
+echo $(( $(date -u +%s) - 60 * 3600 - 60 )) > "$WORK/state/keepalive-installed"
+run; check "keep-alive installed 60 hours ago, never passed: 60 hours, so the alarm fires" keepalive 60
+echo $(( $(date -u +%s) - 3 * 3600 - 60 )) > "$WORK/state/keepalive-passed"
+run; check "keep-alive passed 3 hours ago: 3 hours" keepalive 3
+echo garbage > "$WORK/state/keepalive-passed"; rm "$WORK/state/keepalive-installed"
+run; check "an unreadable keep-alive time: no age posted" sh -c '! grep -q keepalive_age_hours "$1/beats"' sh "$WORK"
 settings "https://example.com/not-a-bucket"
 check "a BACKUP_BUCKET_URI that isn't a bucket's: refused" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" LISTINGS="$1/l" "$2/backup-age.sh" >/dev/null 2>&1' sh "$WORK" "$HERE"
 
