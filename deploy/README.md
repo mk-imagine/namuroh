@@ -87,7 +87,7 @@ CI's `deployer` job runs all three, and shellchecks the drill, on PRs that touch
 On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.sh` as root on the VM (ADR 0009, #51). It:
 1. deletes any database an earlier run left in `namuroh-drill`;
 2. creates one there: Always Free, production's version, TLS, admitting only the VM, with a random ADMIN password that's never stored;
-3. restores the newest nightly backup into it and compares the copy with the fingerprint the backup took (`drill.py restore`, in the release's `migrate` image), then signs in as whoami's runtime user and writes a row;
+3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off, then the import. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and last checks that a full migration run finds nothing to apply (`drill.py restore`, in the release's `migrate` image);
 4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
 5. deletes the database, pass or fail, and posts `drill_ok` (1 or 0). A database still in `namuroh-drill` after that fails the run, since it takes the one slot the next drill needs; so does one an earlier run left that won't delete.
 

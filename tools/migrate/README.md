@@ -20,6 +20,7 @@ docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuro
   - the variables each pending file needs, and each existing owner's password.
 - A run holds the Oracle user lock `NAMUROH_MIGRATE` from start to end (#17). A second run waits `--lock-timeout` seconds (30 by default), then stops, naming the session that holds the lock.
 - Each file goes to Oracle whole, as one statement (#14). A file of DML is committed together with its record.
+- `--admin-only` plans or applies the admin folder alone. It's the first step of a restore into a fresh database (ADR 0009, #52): it makes what a dump doesn't carry (the profiles, `db_backup`, ADMIN's record of the admin folder) before the import brings back the schemas, each with its own record.
 - `--count-ddl` is for CI's database only. It installs DDL triggers for the run, and fails a file that ran more than one top-level DDL statement. Production's database never gets them.
 
 **Exit codes:** 0 done; 1 a check or a file failed; 2 bad usage; 3 another run holds the lock.
@@ -56,7 +57,7 @@ tools/migrate/apply-check.sh     # the repository's migrations, as CI applies th
 
 `test.sh` builds the test image, starts the local stack's `db` (`compose.yaml`) as a Compose project of its own, runs pytest against it, and removes everything. It needs only Docker, and its project name is unique to each run, so runs in parallel don't collide.
 
-`apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each secret in `compose.yaml` a random value, as a file. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, as `MIG_<SCHEMA>_PASSWORD_FILE` with its secret in the service's `secrets` and the file's top-level `secrets`, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree.
+`apply-check.sh` runs the local stack's `db` and `migrate` from empty, the same way: everything applied with `--count-ddl`, then once more to show nothing is left. `tools/stack.sh` gives each secret in `compose.yaml` a random value, as a file. A schema's password reaches the runner only through `compose.yaml`'s `migrate` service, as `MIG_<SCHEMA>_PASSWORD_FILE` with its secret in the service's `secrets` and the file's top-level `secrets`, so a schema folder not wired there fails this check with `set MIG_<SCHEMA>_PASSWORD`. `MIGRATIONS`, an absolute path, tries another tree. Last, `restore_check.py` remakes the database as a fresh one and restores a backup into it as ADR 0009 says (the admin folder first, then the import), then checks the copy against the backup's fingerprint and that a full run finds nothing to apply.
 
 `session_budget.py` is ADR 0010's budget check (#61), run by `apply-check.sh` after the migrations are applied. It reads each user's profile from the database and fails when the services' caps (profiles `svc_app_N`) add up to more than 22, when a `svc_app_N` profile doesn't cap at N, or when a user has no capped profile from ADR 0010.
 

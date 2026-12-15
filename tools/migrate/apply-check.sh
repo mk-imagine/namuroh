@@ -4,7 +4,8 @@
 # Everything is applied counting DDL (#14), then the runner runs once more and
 # must find nothing to apply. A schema's password reaches the runner only if
 # compose.yaml wires it, so this also checks that wiring. Last, the services'
-# session caps, as applied, must fit ADR 0010's budget (#61).
+# session caps, as applied, must fit ADR 0010's budget (#61). Then the nightly
+# backup's checks, and a restore into a fresh database (ADR 0009).
 # MIGRATIONS (an absolute path) tries another tree. Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -30,3 +31,6 @@ echo "$again"
 compose run --rm -T --entrypoint python migrate /app/session_budget.py
 # The nightly backup's job, its lock and its retries (ADR 0009, #94).
 compose run --rm -T -v "$PWD/backup_check.py:/backup_check.py:ro" --entrypoint python migrate /backup_check.py
+# Last, as it remakes the database: a restore into a fresh one, admin folder
+# first, then a clean migration run (ADR 0009, #52).
+compose run --rm -T -v "$PWD/restore_check.py:/restore_check.py:ro" --entrypoint python migrate /restore_check.py
