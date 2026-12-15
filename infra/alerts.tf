@@ -148,3 +148,24 @@ resource "oci_monitoring_alarm" "backup_check_silent" {
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true
 }
+
+# Keycloak's index check (ADR 0004, #142): keycloak_indexes_ok, posted hourly
+# by the backups' check (deploy/deployer/backup-age.sh), 0 when the running
+# Keycloak's log since its start reports a missing or invalid index, or a
+# check that couldn't run. The backups' check's absence alarm covers it going
+# silent; no running Keycloak posts nothing, so none here.
+resource "oci_monitoring_alarm" "keycloak_indexes" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak's index check failed"
+  namespace             = "namuroh"
+  # A 0 sticks until Keycloak starts again, so it repeats hourly; one is
+  # enough. Two hours, so a late hourly check never leaves the interval empty.
+  query            = "keycloak_indexes_ok[2h]{source = \"backup-check\"}.min() < 1"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "Production's Keycloak reports a missing or invalid database index, or couldn't check for them (ADR 0004). Over WireGuard: sudo docker logs namuroh-keycloak-1 2>&1 | grep 'database index'. Add a missing index through a migration or Keycloak's own upgrade, never by hand. The check runs again each time Keycloak starts."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}

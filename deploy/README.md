@@ -9,7 +9,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/plan.py` | Its reading of a record: the images it lists, and the allowlist for its compose file |
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
-| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". Its test: `backup-age-test.sh` |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's age, and Keycloak's index check (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup; the rest, below |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
@@ -133,6 +133,19 @@ sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-
 Each Release run's summary names its record, and each record is tagged `sha-<commit>`. An ordinary deploy runs the migrations, so it can't go back past a migration; that's what `rollback` is for.
 
 **Running `rollback` twice** goes back to where it started: the record before is then the one rolled back from.
+
+## Keycloak's index check
+
+At each start, the runtime Keycloak compares its schema's indexes with its changelogs, in the background, and logs a warning for an index that's missing (`Missing database index`) or invalid (`Invalid database index`), or when it can't check (`Unable to check for missing database indexes`). It never creates one: with `migration-strategy=validate` it can't, and the owner run turns that off (ADR 0004, #142). A pass logs nothing, and nothing says when the check ended.
+
+So the hourly backup check (`backup-age.sh`) reads the running Keycloak's log since its start for those warnings, and posts `keycloak_indexes_ok`: 0 on any, 1 on none. A 0 stays for that start, in `STATE_DIR/keycloak-indexes`, even once the warning rotates out of Docker's log; the next start checks again. A check still running reads 1 until the next hour. With no running Keycloak, as during a deploy's owner run, it posts nothing. The alarm **Keycloak's index check failed** (`infra/alerts.tf`) fires on a 0; the backup check's own absence alarm covers it going silent. A deploy never fails on it.
+
+The owner run's own "Unable to check for missing database indexes" is expected and harmless: the run stops Keycloak under the check (`services/keycloak/README.md`). It isn't in the runtime Keycloak's log.
+
+To see the warnings, over WireGuard:
+```sh
+ssh namuroh 'sudo docker logs namuroh-keycloak-1 2>&1 | grep "database index"'
+```
 
 ## Keycloak's admin console
 
