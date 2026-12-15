@@ -1,6 +1,6 @@
 # ADR 0004: Sign-in provider, its configuration and its exit path
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built in the local stack (#86): both of Keycloak's users on one profile, how the owner run works, the schema named in capitals (#21), and the recycle-bin warnings documented as harmless (#25). **Revised 2026-12-14** (proposed 2026-12-13): the realm applied by keycloak-config-cli (#20), and the upgrade test built (#72).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built in the local stack (#86): both of Keycloak's users on one profile, how the owner run works, the schema named in capitals (#21), and the recycle-bin warnings documented as harmless (#25). **Revised 2026-12-14** (proposed 2026-12-13): the realm applied by keycloak-config-cli (#20), and the upgrade test built (#72). **Revised 2026-12-15** (proposed and accepted the same day): the master realm's console address set by the owner run (#141).
 **Spike:** S2. Results in `spikes/s2/README.md`.
 
 ## Context
@@ -49,6 +49,7 @@ Test-only clients, such as S2's direct-grant `s2-check`, never go in a real envi
 - **It changes the realm in place.** Clients keep their internal IDs, so sessions and refresh tokens survive a change.
 - **It deletes only what it created itself,** by its own record in realm attributes, and never users. Something added by hand in the console is left alone.
 - **Realm settings are authoritative only where the file names them;** a setting left out keeps its value. So the file names each setting it means to own.
+- **The owner run sets the master realm's `frontendUrl` before keycloak-config signs in** (decided 2026-12-15, #141): changing it moves the master realm's token issuer, so keycloak-config setting it itself would fail at its next call. The master realm's file (`realm/*/master.json`) names the same value, so keycloak-config's write changes nothing.
 - **Its release follows Keycloak's:** its tag names the Keycloak release it was tested against.
 - **It signs in to the admin API** as the bootstrap admin for now (see "Replacing the bootstrap admin", below).
 - **Alternatives tried on paper, not taken:** Keycloak's partial import can't delete, and changes an existing client only by deleting and recreating it, which drops its sessions; a script of our own would be ours to keep working through every Keycloak upgrade.
