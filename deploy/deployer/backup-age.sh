@@ -2,8 +2,8 @@
 # The backups' outside check (ADR 0009, #50; ADR 0015): the newest dump's age,
 # in hours, posted as the metric backup_age_hours (source backup-check), for
 # the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
-# drill's and the keep-alive's ages, and Keycloak's index check, below.
-# systemd runs it hourly as
+# drill's and the keep-alive's ages, Keycloak's index check, and Keycloak's
+# memory, below. systemd runs it hourly as
 # root (namuroh-backup-check.timer), beside the deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
@@ -89,8 +89,12 @@ dkr() { if [ -n "${DOCKER_CLI:-}" ]; then "$DOCKER_CLI" "$@"; else docker "$@"; 
 indexes_ok=""
 kc="$(dkr ps -q --filter "label=com.docker.compose.project=${PROJECT:-namuroh}" \
   --filter label=com.docker.compose.service=keycloak 2>/dev/null | head -1)" || kc=""
-start=""
-if [ -n "$kc" ]; then start="$(dkr inspect --format '{{.State.StartedAt}}' "$kc" 2>/dev/null)" || start=""; fi
+start=""; pid=""; restarts_now=""
+if [ -n "$kc" ]; then
+  read -r start pid restarts_now <<EOF || true
+$(dkr inspect --format '{{.State.StartedAt}} {{.State.Pid}} {{.RestartCount}}' "$kc" 2>/dev/null)
+EOF
+fi
 if [ -z "$start" ]; then
   echo "backup-age: no running Keycloak, so no index check to report"
 else
@@ -113,6 +117,88 @@ else
   fi
 fi
 
+# Keycloak's memory (ADR 0004, #24), from the same running container:
+# - keycloak_heap_live_ratio: the retained heap (Micrometer's
+#   jvm_gc_live_data_size_bytes, the old generation after a collection) over
+#   the heap's cap (jvm_gc_max_data_size_bytes, -Xmx);
+# - keycloak_anon_ratio: its cgroup's anonymous memory (memory.stat anon)
+#   over its limit (memory.max), read from the host;
+# - oom_kills: the kernel's OOM kills, in the hour, in the cgroup above
+#   Keycloak's: with Docker's systemd driver, system.slice, which holds every
+#   container and the host's services. Keycloak's own cgroup is no use: an OOM
+#   kill ends its one process, and Docker's restart makes a new cgroup, its
+#   count at 0; Docker's OOMKilled is reset by the restart too;
+# - keycloak_restarts: Docker's restarts of it, in the hour. The JVM runs
+#   with -XX:+ExitOnOutOfMemoryError, so a full heap exits and restarts
+#   rather than OOM-killing;
+# - keycloak_gc_pause_seconds: the time its JVM spent paused for GC, in the
+#   hour (jvm_gc_pause_seconds_sum's increase), and keycloak_full_gcs, its
+#   full collections in the hour (action "end of major GC"), apart from those
+#   an operator asks for. Micrometer's jvm_gc_pause_seconds_max covers only
+#   the last few minutes, so an hourly look would miss nearly every pause.
+# The metrics endpoint is on the management port, inside the container only;
+# the image has no curl, so bash's /dev/tcp, as the healthcheck does. The
+# four counts are increases since the last hour's, kept in STATE_DIR; the
+# first run sets them and posts none of them. Each value that can't be read
+# is left out, saying why; none, with no running Keycloak.
+# PROC_ROOT and CGROUP_ROOT replace /proc and /sys/fs/cgroup, for tests.
+heap_ratio=""; anon_ratio=""; oom_kills=""; restarts=""; gc_pause=""; full_gcs=""
+# increase NAME KEY NOW: how far the counter NOW has risen since the last
+# run's, which STATE_DIR/NAME keeps with its KEY. A new KEY (a new container,
+# or a new start) counts from zero, as does a counter that fell (a reboot).
+increase() {
+  [ -n "${STATE_DIR:-}" ] || return 0
+  prev="$(cat "$STATE_DIR/$1" 2>/dev/null || true)"
+  echo "$2 $3" > "$STATE_DIR/$1"
+  [ -n "$prev" ] || return 0
+  printf '%s\n' "$prev" | awk -v key="$2" -v now="$3" \
+    '{ if ($1 != key || now + 0 < $2 + 0) print now + 0; else print now - $2 }'
+}
+if [ -n "$start" ]; then
+  PROC_ROOT="${PROC_ROOT:-/proc}"; CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
+  cg=""
+  case "$pid" in ''|0|*[!0-9]*) ;; *) cg="$(sed -n 's/^0::\(\/.*\)$/\1/p' "$PROC_ROOT/$pid/cgroup" 2>/dev/null)" || cg="" ;; esac
+  limit="$(cat "$CGROUP_ROOT$cg/memory.max" 2>/dev/null)" || limit=""
+  anon="$(sed -n 's/^anon //p' "$CGROUP_ROOT$cg/memory.stat" 2>/dev/null)" || anon=""
+  oom_now="$(sed -n 's/^oom_kill //p' "$CGROUP_ROOT$(dirname "$cg")/memory.events" 2>/dev/null)" || oom_now=""
+  if [ -z "$cg" ]; then
+    echo "backup-age: can't find Keycloak's cgroup (process '$pid')" >&2
+  else
+    case "$limit:$anon" in
+      *[!0-9:]*|:*|*:) echo "backup-age: can't read Keycloak's memory limit and use ('$limit', '$anon'), in $CGROUP_ROOT$cg" >&2 ;;
+      *) anon_ratio="$(awk -v a="$anon" -v m="$limit" 'BEGIN { printf "%.3f", a / m }')" ;;
+    esac
+    case "$oom_now" in
+      ''|*[!0-9]*) echo "backup-age: can't read the OOM kills in $CGROUP_ROOT$(dirname "$cg")" >&2 ;;
+      *) oom_kills="$(increase oom-kills "$(dirname "$cg")" "$oom_now")" ;;
+    esac
+  fi
+  case "$restarts_now" in
+    ''|*[!0-9]*) echo "backup-age: can't read Keycloak's restart count" >&2 ;;
+    *) restarts="$(increase keycloak-restarts "$kc" "$restarts_now")" ;;
+  esac
+  # At most 30 s, so a Keycloak that hangs can't hold up the backup's age.
+  if timeout 30 "${DOCKER_CLI:-docker}" exec "$kc" bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /metrics HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && cat <&3' \
+      > "$work/metrics" 2>/dev/null &&
+    jvm="$(awk 'NR == 1 && $2 != 200 { exit 1 }
+      $1 == "jvm_gc_live_data_size_bytes" { live = $2 }
+      $1 == "jvm_gc_max_data_size_bytes" { cap = $2 }
+      /^jvm_gc_pause_seconds_sum\{/ { pause += $NF }
+      /^jvm_gc_pause_seconds_count\{/ && /action="end of major GC"/ &&
+        !/cause="(System\.gc\(\)|Diagnostic Command|Heap Inspection Initiated GC|Heap Dump Initiated GC)"/ { full += $NF }
+      END { if (cap == "" || live == "" || cap <= 0) exit 1
+            printf "%.3f %.3f %d\n", live / cap, pause, full }' "$work/metrics")"; then
+    read -r heap_ratio pause_now full_now <<EOF
+$jvm
+EOF
+    gc_pause="$(increase keycloak-gc-pause "$kc@$start" "$pause_now")"
+    full_gcs="$(increase keycloak-full-gcs "$kc@$start" "$full_now")"
+  else
+    echo "backup-age: can't read Keycloak's metrics on its management port" >&2
+  fi
+  echo "backup-age: Keycloak's memory: retained heap ${heap_ratio:-?} of its cap, anonymous ${anon_ratio:-?} of its limit; in the hour: ${oom_kills:-?} OOM kills (all containers), ${restarts:-?} restarts, ${gc_pause:-?} s paused for GC, ${full_gcs:-?} full GCs"
+fi
+
 # The keep-alive's age, in hours (ADR 0001, #90): since its last pass
 # (keepalive.sh writes STATE_DIR/keepalive-passed), or, before the first,
 # since it was installed (STATE_DIR/keepalive-installed). Posted hourly
@@ -127,20 +213,22 @@ if [ -n "${STATE_DIR:-}" ]; then
   esac
 fi
 
+# Each value to post, by name; one left empty above isn't posted.
+for m in "backup_age_hours $age" "drill_age_days $drill_age" "keycloak_indexes_ok $indexes_ok" \
+    "keepalive_age_hours $keepalive_age" "keycloak_heap_live_ratio $heap_ratio" \
+    "keycloak_anon_ratio $anon_ratio" "oom_kills $oom_kills" "keycloak_restarts $restarts" \
+    "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs"; do
+  case "$m" in *' ') ;; *) echo "$m" >> "$work/post" ;; esac
+done
 if [ -n "${HEARTBEAT_FILE:-}" ]; then
-  echo "backup_age_hours $age" >> "$HEARTBEAT_FILE"
-  if [ -n "$drill_age" ]; then echo "drill_age_days $drill_age" >> "$HEARTBEAT_FILE"; fi
-  if [ -n "$indexes_ok" ]; then echo "keycloak_indexes_ok $indexes_ok" >> "$HEARTBEAT_FILE"; fi
-  if [ -n "$keepalive_age" ]; then echo "keepalive_age_hours $keepalive_age" >> "$HEARTBEAT_FILE"; fi
+  cat "$work/post" >> "$HEARTBEAT_FILE"
   exit 0
 fi
 : "${COMPARTMENT_ID:?set COMPARTMENT_ID}"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-metric() { printf '{"namespace": "namuroh", "compartmentId": "%s", "name": "%s", "dimensions": {"source": "backup-check"}, "datapoints": [{"timestamp": "%s", "value": %s}]}' "$COMPARTMENT_ID" "$1" "$now" "$2"; }
-data="$(metric backup_age_hours "$age")"
-if [ -n "$drill_age" ]; then data="$data, $(metric drill_age_days "$drill_age")"; fi
-if [ -n "$indexes_ok" ]; then data="$data, $(metric keycloak_indexes_ok "$indexes_ok")"; fi
-if [ -n "$keepalive_age" ]; then data="$data, $(metric keepalive_age_hours "$keepalive_age")"; fi
+data="$(while read -r name value; do
+  printf '{"namespace": "namuroh", "compartmentId": "%s", "name": "%s", "dimensions": {"source": "backup-check"}, "datapoints": [{"timestamp": "%s", "value": %s}]}\n' "$COMPARTMENT_ID" "$name" "$now" "$value"
+done < "$work/post" | paste -sd, -)"
 oci monitoring metric-data post --auth instance_principal \
   --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
   --metric-data "[$data]" >/dev/null

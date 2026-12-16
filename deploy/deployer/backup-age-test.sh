@@ -5,8 +5,9 @@
 # nothing posted, and a failure, when the listing fails; a refusal of a
 # BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, and the
 # keep-alive's, in hours, each since its last pass or, before one, its
-# install; Keycloak's index check, from a stand-in for Docker's CLI (#142).
-# Needs python3.
+# install; Keycloak's index check, from a stand-in for Docker's CLI (#142);
+# Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
+# and stand-in /proc and cgroup folders. Needs python3.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -19,8 +20,13 @@ check() { label="$1"; shift; if "$@"; then echo "PASS: $label"; else echo "FAIL:
 ago() { python3 -I -c 'import sys; from datetime import datetime, timedelta, timezone
 print((datetime.now(timezone.utc) - timedelta(hours=float(sys.argv[1]))).isoformat())' "$1"; }
 # listing PREFIX: what the stand-in CLI prints for that prefix.
+# A post to Monitoring writes its --metric-data to $LISTINGS/posted.
 cat > "$WORK/oci" <<'SH'
 #!/bin/sh
+if [ "$1" = monitoring ]; then
+  while [ $# -gt 0 ]; do [ "$1" = --metric-data ] && printf '%s' "$2" > "$LISTINGS/posted"; shift; done
+  exit 0
+fi
 prefix=""; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix="$2"; shift; done
 f="$LISTINGS/$(echo "$prefix" | tr -d /)"
 [ -f "$f.fail" ] && exit 1
@@ -28,13 +34,16 @@ cat "$f.json" 2>/dev/null || echo '{"data": []}'
 SH
 chmod +x "$WORK/oci"
 # The stand-in Docker: a running Keycloak when $DOCKERS/id exists, started at
-# $DOCKERS/started, with $DOCKERS/log as its log since then.
+# $DOCKERS/started, as process $DOCKERS/pid, restarted $DOCKERS/restarts
+# times, with $DOCKERS/log as its log since then and $DOCKERS/metrics as its
+# management port's answer to GET /metrics.
 cat > "$WORK/docker" <<'SH'
 #!/bin/sh
 case "$1" in
   ps) cat "$DOCKERS/id" 2>/dev/null || true ;;
-  inspect) cat "$DOCKERS/started" ;;
+  inspect) echo "$(cat "$DOCKERS/started") $(cat "$DOCKERS/pid" 2>/dev/null) $(cat "$DOCKERS/restarts" 2>/dev/null)" ;;
   logs) [ -f "$DOCKERS/logs.fail" ] && exit 1; cat "$DOCKERS/log" ;;
+  exec) [ -f "$DOCKERS/metrics" ] || exit 1; cat "$DOCKERS/metrics" ;;
   *) exit 2 ;;
 esac
 SH
@@ -45,7 +54,8 @@ settings() {
 }
 URI=https://objectstorage.us-sanjose-1.oraclecloud.com/n/axabc123/b/namuroh-backups/o/
 run() { rm -f "$WORK/beats"; DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" \
-  DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" HEARTBEAT_FILE="$WORK/beats" "$HERE/backup-age.sh" > "$WORK/out" 2>&1; }
+  DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" PROC_ROOT="$WORK/proc" CGROUP_ROOT="$WORK/cg" \
+  HEARTBEAT_FILE="$WORK/beats" "$HERE/backup-age.sh" > "$WORK/out" 2>&1; }
 posted() { [ "$(cat "$WORK/beats" 2>/dev/null)" = "backup_age_hours $1" ]; }
 near() { python3 -I -c 'import sys; v = float(open(sys.argv[1]).read().split()[1]); sys.exit(0 if abs(v - float(sys.argv[2])) < 0.2 else 1)' "$WORK/beats" "$1"; }
 
@@ -101,6 +111,87 @@ run; check "Keycloak's log can't be read: 0" indexes 0
 rm "$WORK/d/logs.fail"
 run; check "  ... and 1 once it can, with no warning" indexes 1
 rm "$WORK/d/id"
+
+# Keycloak's memory (#24), with STATE_DIR still set.
+has() { grep -qx "$1 $2" "$WORK/beats"; }
+lacks() { ! grep -q "^$1 " "$WORK/beats"; }
+# endpoint STATUS LIVE PAUSE_SUM FULL FORCED: the management port's answer,
+# with LIVE bytes retained of a 512 MiB cap, PAUSE_SUM seconds paused in all,
+# FULL full collections for lack of room and FORCED asked for by jcmd.
+endpoint() { cat > "$WORK/d/metrics" <<EOF
+HTTP/1.0 $1 OK
+Content-Type: application/openmetrics-text; version=1.0.0; charset=utf-8
+
+# TYPE jvm_gc_pause_seconds summary
+jvm_gc_pause_seconds_count{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} 24.0
+jvm_gc_pause_seconds_sum{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} $3
+jvm_gc_pause_seconds_count{action="end of major GC",cause="G1 Compaction Pause",gc="G1 Old Generation"} $4
+jvm_gc_pause_seconds_sum{action="end of major GC",cause="G1 Compaction Pause",gc="G1 Old Generation"} 0.0
+jvm_gc_pause_seconds_count{action="end of major GC",cause="Diagnostic Command",gc="G1 Old Generation"} $5
+jvm_gc_pause_seconds_sum{action="end of major GC",cause="Diagnostic Command",gc="G1 Old Generation"} 0.0
+jvm_gc_pause_seconds_max{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} 0.0
+jvm_gc_max_data_size_bytes 5.36870912E8
+jvm_gc_live_data_size_bytes $2
+process_uptime_seconds 3600.0
+# EOF
+EOF
+}
+# cgroup ANON MAX OOM_KILLS: Keycloak's cgroup, under system.slice, as the host sees it.
+SCOPE=system.slice/docker-4f2a.scope
+cgroup() {
+  mkdir -p "$WORK/proc/1234" "$WORK/cg/$SCOPE"
+  echo "0::/$SCOPE" > "$WORK/proc/1234/cgroup"
+  printf 'anon %s\nfile 354746368\n' "$1" > "$WORK/cg/$SCOPE/memory.stat"
+  echo "$2" > "$WORK/cg/$SCOPE/memory.max"
+  printf 'low 0\nhigh 0\nmax 0\noom 0\noom_kill %s\n' "$3" > "$WORK/cg/system.slice/memory.events"
+}
+echo 4f2a > "$WORK/d/id"; echo 2026-12-15T14:00:00.5Z > "$WORK/d/started"; : > "$WORK/d/log"
+echo 1234 > "$WORK/d/pid"; echo 0 > "$WORK/d/restarts"
+endpoint 200 1.2E8 0.326 0 0; cgroup 734003200 1468006400 3
+run; check "the retained heap over its cap: 0.224" has keycloak_heap_live_ratio 0.224
+check "  ... anonymous memory over the limit: 0.500" has keycloak_anon_ratio 0.500
+check "  ... and no counts on a first run, only their baselines" sh -c '! grep -qE "^(oom_kills|keycloak_restarts|keycloak_gc_pause_seconds|keycloak_full_gcs) " "$1/beats"' sh "$WORK"
+run; check "an hour with nothing new: no OOM kill" has oom_kills 0
+check "  ... no restart" has keycloak_restarts 0
+check "  ... no pause" has keycloak_gc_pause_seconds 0
+check "  ... and no full GC" has keycloak_full_gcs 0
+endpoint 200 1.3E8 1.076 2 5
+run; check "0.75 s more paused for GC in the same start: 0.75" has keycloak_gc_pause_seconds 0.75
+check "  ... and 2 full GCs for lack of room, the 5 asked for by jcmd left out" has keycloak_full_gcs 2
+cgroup 1250000000 1468006400 4; echo 1 > "$WORK/d/restarts"; echo 2026-12-15T15:00:00.6Z > "$WORK/d/started"
+endpoint 200 4.5E8 0.05 1 0
+run; check "an OOM kill in the hour: 1" has oom_kills 1
+check "  ... a restart: 1" has keycloak_restarts 1
+check "  ... the new start's GC counted from zero: 0.05 s, and 1 full GC" sh -c 'grep -qx "keycloak_gc_pause_seconds 0.05" "$1/beats" && grep -qx "keycloak_full_gcs 1" "$1/beats"' sh "$WORK"
+check "  ... the retained heap over 80% of its cap: 0.838" has keycloak_heap_live_ratio 0.838
+check "  ... and anonymous memory over 85% of the limit: 0.851" has keycloak_anon_ratio 0.851
+cgroup 734003200 1468006400 1
+run; check "fewer OOM kills than last time (a reboot): those since the boot, 1" has oom_kills 1
+echo 9c3e > "$WORK/d/id"; echo 0 > "$WORK/d/restarts"
+run; check "a new container, never restarted: 0 restarts" has keycloak_restarts 0
+rm "$WORK/d/metrics"
+run; check "metrics that can't be read: no heap or GC values" sh -c '! grep -qE "^(keycloak_heap_live_ratio|keycloak_gc_pause_seconds|keycloak_full_gcs) " "$1/beats"' sh "$WORK"
+check "  ... the cgroup's still posted" has keycloak_anon_ratio 0.500
+check "  ... and the reason given" grep -q "can't read Keycloak's metrics" "$WORK/out"
+endpoint 503 1.2E8 0.05 1 0
+run; check "a management port that answers 503: no heap value" lacks keycloak_heap_live_ratio
+endpoint 200 1.2E8 0.05 1 0; echo max > "$WORK/cg/$SCOPE/memory.max"
+run; check "no memory limit: no anonymous ratio" lacks keycloak_anon_ratio
+check "  ... the heap's still posted" has keycloak_heap_live_ratio 0.224
+echo 1468006400 > "$WORK/cg/$SCOPE/memory.max"; rm "$WORK/d/pid"
+run; check "no process to find its cgroup by: no anonymous ratio or OOM kills" sh -c '! grep -qE "^(keycloak_anon_ratio|oom_kills) " "$1/beats"' sh "$WORK"
+DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" \
+  PROC_ROOT="$WORK/proc" CGROUP_ROOT="$WORK/cg" "$HERE/backup-age.sh" > "$WORK/out" 2>&1 || true
+check "posted to Monitoring: one datapoint per value, each in namuroh, source backup-check" python3 -I -c '
+import json, sys
+posted = json.load(open(sys.argv[1]))
+names = [m["name"] for m in posted]
+assert len(names) == len(set(names)) and "backup_age_hours" in names and "keycloak_heap_live_ratio" in names, names
+assert all(m["namespace"] == "namuroh" and m["dimensions"] == {"source": "backup-check"} and m["compartmentId"] and len(m["datapoints"]) == 1 for m in posted)
+assert [m["datapoints"][0]["value"] for m in posted if m["name"] == "keycloak_heap_live_ratio"] == [0.224]
+' "$WORK/l/posted"
+rm "$WORK/d/id"
+run; check "no running Keycloak: none of its memory values" sh -c '! grep -qE "^(keycloak_heap_live_ratio|keycloak_anon_ratio|oom_kills|keycloak_restarts|keycloak_gc_pause_seconds|keycloak_full_gcs) " "$1/beats"' sh "$WORK"
 
 # The keep-alive's age, in hours, from STATE_DIR (#90).
 keepalive() { grep -qx "keepalive_age_hours $1" "$WORK/beats"; }

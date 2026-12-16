@@ -9,7 +9,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/plan.py` | Its reading of a record: the images it lists, and the allowlist for its compose file |
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
-| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's age, and Keycloak's index check (below). Its test: `backup-age-test.sh` |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, Keycloak's index check and Keycloak's memory (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
@@ -210,6 +210,28 @@ The owner run's own "Unable to check for missing database indexes" is expected a
 To see the warnings, over WireGuard:
 ```sh
 ssh namuroh 'sudo docker logs namuroh-keycloak-1 2>&1 | grep "database index"'
+```
+
+## Keycloak's memory
+
+Keycloak's memory is bounded by its configuration: a 512 MiB heap cap, `MALLOC_ARENA_MAX=2` and a 1400 MiB container limit (ADR 0004). The hourly backup check (`backup-age.sh`) watches it in the running Keycloak (#24), from its metrics on the management port, read with `docker exec` and bash's `/dev/tcp` as the healthcheck does, and from its cgroup, read on the host:
+
+| Metric | What | Alarm (`infra/alerts.tf`) |
+|---|---|---|
+| `keycloak_heap_live_ratio` | The retained heap (`jvm_gc_live_data_size_bytes`) over the cap (`jvm_gc_max_data_size_bytes`) | **Keycloak's retained heap is near its cap:** above 0.8. ADR 0004 measured at most 165 MiB, 0.32 |
+| `keycloak_anon_ratio` | The cgroup's anonymous memory (`memory.stat`'s `anon`) over its limit (`memory.max`) | **Keycloak's memory is near its limit:** above 0.85, 1190 MiB. ADR 0004's worst case is about 920 MiB |
+| `oom_kills` | OOM kills in the hour, in the cgroup above Keycloak's (`system.slice`'s `memory.events`), which holds every container and the host's services | **The kernel killed a process for memory:** any |
+| `keycloak_restarts` | Docker's restarts of Keycloak in the hour (`RestartCount`): an OOM kill, an exit on `OutOfMemoryError`, or a crash | **Keycloak exited and restarted:** any |
+| `keycloak_full_gcs` | Full collections in the hour, apart from those `jcmd` or `System.gc()` ask for | **Keycloak ran a full GC:** any |
+| `keycloak_gc_pause_seconds` | Seconds paused for GC in the hour (`jvm_gc_pause_seconds_sum`'s increase) | **Keycloak spends long in GC pauses:** over 60. A whole hour of sign-ins at Keycloak's ceiling pauses it about 13 s |
+
+**Why counts, not samples.** An hourly sample misses a short spike, so the four counts are each hour's increase in a counter that never misses one. Keycloak's own cgroup can't count its OOM kills: the kill ends its one process, and Docker's restart starts a new cgroup at 0, and resets `OOMKilled` too. Micrometer's `jvm_gc_pause_seconds_max` covers only the last few minutes. Each count's last value is kept in `STATE_DIR` (`oom-kills`, `keycloak-restarts`, `keycloak-gc-pause`, `keycloak-full-gcs`). The first run only records them; a new container, or a new start for the GC counts, counts from 0. The two ratios are samples, of values that move slowly.
+
+A value that can't be read is left out, and the check's log says why. With no running Keycloak, none is posted. So **Keycloak's memory stopped reporting**, an absence alarm on `keycloak_heap_live_ratio`, fires about 3 hours after the last: Keycloak is down, or its metrics can't be read. The backup check's own absence alarm covers the check itself.
+
+To see the values now, over WireGuard:
+```sh
+ssh namuroh 'sudo systemctl start namuroh-backup-check; sudo journalctl -u namuroh-backup-check -n 5'
 ```
 
 ## Keycloak's admin console

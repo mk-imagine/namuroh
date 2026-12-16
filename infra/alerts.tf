@@ -170,6 +170,137 @@ resource "oci_monitoring_alarm" "keycloak_indexes" {
   is_enabled       = true
 }
 
+# Keycloak's memory (ADR 0004, #24), posted hourly by the backups' check
+# (deploy/deployer/backup-age.sh) while Keycloak runs. ADR 0004 measured,
+# with the heap capped at 512 MiB and a 1400 MiB limit: a container peak of
+# 687-757 MiB, a retained heap of 96-165 MiB, and about 920 MiB at worst.
+# The counts are each hour's increase, so their alarms clear an hour or two
+# after one, and the next one emails again.
+
+# Retained heap above 80% of the cap (410 MiB), about 2.5 times the most
+# measured: what's left for new objects is too little, so full GCs and then
+# an exit on OutOfMemoryError come next. It moves slowly, so an hourly value
+# is enough; one is enough to fire.
+resource "oci_monitoring_alarm" "keycloak_heap_high" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak's retained heap is near its cap"
+  namespace             = "namuroh"
+  # Two hours, so a late hourly check never leaves the interval empty.
+  query            = "keycloak_heap_live_ratio[2h]{source = \"backup-check\"}.max() > 0.8"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "Production's Keycloak keeps over 80% of its 512 MiB heap after collections; ADR 0004 measured at most 165 MiB. Sessions, the users cache or stored events may be growing. Over WireGuard: sudo docker exec namuroh-keycloak-1 jcmd 1 GC.class_histogram | head -30. A larger heap (JAVA_OPTS_KC_HEAP) needs the container limit raised by as much (ADR 0004)."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+# Anonymous memory above 85% of the limit (1190 of 1400 MiB): 270 MiB past
+# ADR 0004's worst case, so memory outside the heap is growing beyond what
+# was measured, with 210 MiB left before the OOM killer.
+resource "oci_monitoring_alarm" "keycloak_anon_high" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak's memory is near its limit"
+  namespace             = "namuroh"
+  query                 = "keycloak_anon_ratio[2h]{source = \"backup-check\"}.max() > 0.85"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Production's Keycloak uses over 85% of its 1400 MiB container limit in anonymous memory; ADR 0004's worst case is about 920 MiB. Past the limit, the kernel kills it. Over WireGuard: sudo docker stats --no-stream namuroh-keycloak-1. See ADR 0004, \"Memory is bounded by configuration\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Any OOM kill in the hour, in the cgroup above Keycloak's, which holds every
+# container and the host's services: none happened in any measured run.
+resource "oci_monitoring_alarm" "oom_kills" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the kernel killed a process for memory"
+  namespace             = "namuroh"
+  query                 = "oom_kills[2h]{source = \"backup-check\"}.max() > 0"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "The kernel's OOM killer ended a process on production's VM in the last hour: a container over its memory limit, most likely. See which over WireGuard: sudo journalctl -k --since -2h | grep -iE 'oom-kill|killed process' (task= names it, task_memcg= its container's ID). If it was Keycloak, see ADR 0004, \"Memory is bounded by configuration\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Any restart of Keycloak by Docker in the hour: it exited on its own, from
+# an OOM kill, an exit on OutOfMemoryError (-XX:+ExitOnOutOfMemoryError), or
+# a crash. A deploy's stop and start isn't one.
+resource "oci_monitoring_alarm" "keycloak_restarts" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak exited and restarted"
+  namespace             = "namuroh"
+  query                 = "keycloak_restarts[2h]{source = \"backup-check\"}.max() > 0"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Production's Keycloak exited on its own in the last hour, and Docker restarted it; sign-ins failed meanwhile. An OOM kill sends its own alarm too. Over WireGuard: sudo docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' namuroh-keycloak-1; sudo docker logs --since 2h namuroh-keycloak-1 2>&1 | grep -iE 'OutOfMemoryError|ERROR' | tail."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Any full GC in the hour: G1 runs one only when it can't make room
+# otherwise, and it stops everything for the whole heap: a forced one with
+# 110 MiB retained took 171 ms (#24's spike), and more retained takes longer.
+# None ran in any measured run, sign-ins at Keycloak's ceiling included.
+# Those an operator asks for (jcmd, System.gc()) aren't counted.
+# Micrometer's maximum pause covers only the last few minutes, gone by the
+# hourly check, so this stands in for it.
+resource "oci_monitoring_alarm" "keycloak_full_gcs" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak ran a full GC"
+  namespace             = "namuroh"
+  query                 = "keycloak_full_gcs[2h]{source = \"backup-check\"}.max() > 0"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Production's Keycloak stopped for a full garbage collection in the last hour: its heap ran out of room. Sign-ins stall for its length. Expect the retained-heap alarm next if it repeats. See ADR 0004, \"Memory is bounded by configuration\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Over 60 s paused for GC in an hour (1.7%). A minute of sign-ins at Keycloak's
+# ceiling, about 47 a second, paused it 0.22 s (#24's spike), so a whole hour
+# of them about 13 s: past 60, the collector, not the load, is the cause.
+resource "oci_monitoring_alarm" "keycloak_gc_pauses" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak spends long in GC pauses"
+  namespace             = "namuroh"
+  query                 = "keycloak_gc_pause_seconds[2h]{source = \"backup-check\"}.max() > 60"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Production's Keycloak was paused for GC over 60 s in the last hour; even an hour of sign-ins at its ceiling pauses it about 13 s. The heap is likely too full: see the retained-heap alarm, and ADR 0004, \"Memory is bounded by configuration\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Keycloak's memory values stop without the backups' check stopping when
+# Keycloak isn't running or its metrics can't be read, so an absence alarm of
+# their own, as backup_check_silent's: about 3 hours after the last.
+resource "oci_monitoring_alarm" "keycloak_memory_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak's memory stopped reporting"
+  namespace             = "namuroh"
+  query                 = "keycloak_heap_live_ratio[2h]{source = \"backup-check\"}.groupBy(source).absent(3d)"
+  pending_duration      = "PT1H"
+  severity              = "CRITICAL"
+  body                  = "No Keycloak memory value from production's VM for 3 hours: Keycloak isn't running, or its metrics can't be read. Over WireGuard: sudo docker ps -a --filter name=keycloak; sudo journalctl -u namuroh-backup-check -n 20 says which value it can't read."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
 # The database's keep-alive (ADR 0001, #90): daily, production's VM signs in
 # as keepalive and runs one query (deploy/deployer/keepalive.sh), posting
 # keepalive_ok, 1 or 0. Always Free stops a database after 7 days without
