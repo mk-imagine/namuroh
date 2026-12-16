@@ -1,6 +1,6 @@
 # ADR 0015: The alert channel
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped. **Revised 2026-12-15** (proposed and accepted the same day): a daily or monthly job's age is posted by the hourly check (#90). **Revised 2026-12-16** (proposed and accepted the same day): Oracle's own metrics for the database's sessions and storage (#64). **Revised again 2026-12-16** (proposed and accepted the same day): Keycloak's memory (#24); a count posted as each hour's increase fires once and clears, so it neither flaps nor stays firing; the database's metrics verified in production.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped. **Revised 2026-12-15** (proposed and accepted the same day): a daily or monthly job's age is posted by the hourly check (#90). **Revised 2026-12-16** (proposed and accepted the same day): Oracle's own metrics for the database's sessions and storage (#64). **Revised again 2026-12-16** (proposed and accepted the same day): Keycloak's memory (#24); a count posted as each hour's increase fires once and clears, so it neither flaps nor stays firing; the database's metrics verified in production. **Revised again 2026-12-16** (proposed and accepted the same day): Keycloak down, from the deployer's runs (#175).
 **Spike:** the alerts spike (#80). Results in `spikes/alerts/README.md`.
 
 ## Context
@@ -64,6 +64,7 @@ Oracle's docs (read 2026-12-12):
 
 - **Every alert is an email.** No paging; a phone's mail app is the pager.
 - **An alarm emails twice:** when it fires, and when it clears. A fixed problem is visible too.
+- **A value posted by a job that also changes what it measures is read under that job's lock.** The deployer stops Keycloak during a deploy, so `keycloak_up` is read only after the deploy, never during one; a reading taken mid-deploy would be a false alarm.
 - **A dead VM fires every absence alarm at once,** since every heartbeat comes from it. Several emails arrive together; their common cause is plain.
 - **Each check's absence window is a little over its interval,** at most 3 days. A daily or monthly job's age is posted by the hourly check instead (`drill_age_days`, `keepalive_age_hours`), since an absence alarm's interval must span two posts (revision 2026-12-15, #90).
 - **An alarm that flaps uses up the 1,000 free emails.** Pending durations and absence windows keep alarms from flapping.
@@ -89,6 +90,7 @@ Oracle's docs (read 2026-12-12):
 ## Open for Phase 1
 
 - **Each check's metric, threshold and window:** backup age (#50), the session count (*done, revision 2026-12-16:* Oracle's `Sessions`, more than 24 for 10 minutes, #64), Keycloak's memory (*done, revision 2026-12-16:* six values from the hourly check, `source = backup-check`; samples for the heap and anonymous ratios, hourly increases for OOM kills, restarts, full GCs and GC pause time, with an absence alarm of their own, since they stop when Keycloak does while the check keeps posting, #24), the certificate's days left (ADR 0014), and the subscription count.
+- **Keycloak down** (*done, revision 2026-12-16, #175:* every deployer run posts `keycloak_up` beside `deploy_ok`, in the same post: 1 when the runtime Keycloak runs and its latest healthcheck, from Docker's health log, passed, else 0. Read at the end of the run while holding the deploy lock, so a deploy's owner run, which stops Keycloak on purpose, is never seen, and a pass that finds the lock taken posts nothing. The alarm fires when every value in 10 minutes is 0, for 5 minutes: 9 to 16 minutes after Keycloak stops; a lone 0 never fires it. No absence alarm of its own: the deployer's covers it. Not covered yet: the sign-in path through the proxy, and the other services' health.)
 - **The VM's policy statements,** limited to the `namuroh` metric namespace and the topic.
 - **Severity, and repeats:** whether a firing alarm emails again until it clears.
 - **The Events rule** for production's database warnings, created with the database.

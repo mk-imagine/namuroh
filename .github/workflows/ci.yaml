@@ -256,6 +256,12 @@ jobs:
           deploy/deployer/drill.sh deploy/deployer/drill-test.sh deploy/deployer/backup-age.sh
           deploy/deployer/backup-age-test.sh deploy/deployer/keepalive.sh deploy/deployer/keepalive-test.sh
 
+      - name: shellcheck the deployer and its test (#175)
+        run: >-
+          docker run --rm -v "$PWD":/mnt:ro -w /mnt
+          koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+          -x deploy/deployer/deployer.sh deploy/deployer/test.sh
+
       - name: The backups' outside check, with a stand-in CLI (#50)
         run: deploy/deployer/backup-age-test.sh
 
