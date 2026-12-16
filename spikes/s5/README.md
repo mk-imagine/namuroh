@@ -194,3 +194,8 @@ Proposed, for review:
 2. The outside check that the newest backup is recent.
 3. Whether a backup that starts with only 1 or 2 sessions free fails or waits: the session check stopped before the delayed job retried with 2 free.
 4. Left in `qweezy` after the drill: the bucket with two encrypted backups (7.0 MB each, the second from `measure-sessions`) and their logs, both dynamic groups and both policies. `namuroh-drill` was terminated, so `namuroh-dev-drill` matches nothing now.
+   *Cleaned up 2026-12-16 (#102):*
+   - **Deleted:** the policy `namuroh-dev-drill-restore`, the dynamic group `namuroh-dev-drill`, and this spike's 4 objects (the two backups and their logs).
+   - **Kept, for Phase 1's tests on `namuroh-dev`:** the bucket `namuroh-dev-backups`, the group `namuroh-dev-db` and the policy `namuroh-dev-db-backups`. namurim's migration settings point `namuroh-dev`'s backup job at the bucket, with the job off, and Phase 1's job tests of 2026-12-14 and 12-15 left their dumps there.
+   - **Also kept:** Phase 1's own drill setup on dev, from 2026-12-15: the compartment `namuroh-drill` (empty), the group `namuroh-drill-db` and the root policy `namuroh-drill-db-backups`.
+   - **In the database,** this spike's users, jobs and admin history are gone, replaced by Phase 1's migrations. Only the spike's `KEEPALIVE` remains, until `namuroh-dev` next runs the admin folder (see #102).
