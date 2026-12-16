@@ -5,7 +5,8 @@
 # nothing posted, and a failure, when the listing fails; a refusal of a
 # BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, and the
 # keep-alive's, in hours, each since its last pass or, before one, its
-# install; Keycloak's index check, from a stand-in for Docker's CLI (#142);
+# install, the drill's from the data volume, surviving a wiped STATE_DIR,
+# and 9999 when that volume's folder is missing (#165); Keycloak's index check, from a stand-in for Docker's CLI (#142);
 # Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
 # and stand-in /proc and cgroup folders. Needs python3.
 set -eu
@@ -78,15 +79,26 @@ check "a listing that fails: the run fails" sh -c '! DEPLOYER_ENV="$1/deployer.e
 rm -f "$WORK/beats"
 run || true; check "  ... and posts nothing" test ! -e "$WORK/beats"
 rm "$WORK/l/nightly.fail"
-# The drill's age, from STATE_DIR.
+# The drill's age, from DATA_STATE_DIR, on the data volume (#165).
 mkdir -p "$WORK/state"; echo "STATE_DIR=$WORK/state" >> "$WORK/deployer.env"
 drill() { grep -qx "drill_age_days $1" "$WORK/beats"; }
-run; check "no drill state at all: no drill age posted" sh -c '! grep -q drill_age_days "$1/beats"' sh "$WORK"
-echo $(( $(date -u +%s) - 3 * 86400 - 60 )) > "$WORK/state/drill-installed"
-run; check "installed 3 days ago, never passed: 3 days" drill 3
+run; check "no DATA_STATE_DIR set: no drill age posted" sh -c '! grep -q drill_age_days "$1/beats"' sh "$WORK"
+echo "DATA_STATE_DIR=$WORK/data" >> "$WORK/deployer.env"
+run; check "no data-volume folder (the volume isn't mounted): 9999, so the alarm fires" drill 9999
+check "  ... saying why" grep -q "no $WORK/data: is the data volume mounted at /data" "$WORK/out"
+check "  ... and the backup's age still posted" grep -q '^backup_age_hours ' "$WORK/beats"
 echo $(( $(date -u +%s) - 86400 - 60 )) > "$WORK/state/drill-passed"
+run; check "  ... even with a pass left on the boot volume: 9999, never that" drill 9999
+rm "$WORK/state/drill-passed"; mkdir "$WORK/data"
+run; check "the folder, with no drill time in it: 9999" drill 9999
+echo $(( $(date -u +%s) - 3 * 86400 - 60 )) > "$WORK/data/drill-installed"
+run; check "installed 3 days ago, never passed: 3 days" drill 3
+echo $(( $(date -u +%s) - 86400 - 60 )) > "$WORK/data/drill-passed"
 run; check "passed a day ago: 1 day" drill 1
-echo $(( $(date -u +%s) - 40 * 86400 )) > "$WORK/state/drill-passed"
+echo $(( $(date -u +%s) - 20 * 86400 )) > "$WORK/data/drill-passed"
+rm -rf "$WORK/state"; mkdir "$WORK/state"
+run; check "passed 20 days ago, then STATE_DIR wiped (a rebuilt VM): still 20 days" drill 20
+echo $(( $(date -u +%s) - 40 * 86400 )) > "$WORK/data/drill-passed"
 run; check "passed 40 days ago, installed 3 days ago: 40 days, so the alarm fires" drill 40
 # Keycloak's index check (#142), with STATE_DIR still set.
 indexes() { grep -qx "keycloak_indexes_ok $1" "$WORK/beats"; }
