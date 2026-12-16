@@ -10,7 +10,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
 | `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, Keycloak's index check and Keycloak's memory (below). Its test: `backup-age-test.sh` |
-| `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup; the rest, below |
+| `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
@@ -22,7 +22,7 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 1. **Verifies** the record's signature, then every image it lists: signed by `cosign.pub`, from `main`.
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
-4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013).
+4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013). A service may also name `<name>.version`: the same read's version number (#169), so the two always agree.
 5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
 6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
 7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
@@ -68,7 +68,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
-deploy/deployer/test.sh                                          # 77 checks
+deploy/deployer/test.sh                                          # 86 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
@@ -77,6 +77,7 @@ deploy/deployer/test.sh                                          # 77 checks
 - **Rollback:** over a newer schema it stops, naming the migrations the older release lacks, unless told to accept them. It skips the migrations, which the older runner would refuse, and the timer holds after it. The same release deployed as an ordinary deploy is refused at the migrations, and a newer release ends the hold.
 - **A probe that can't run:** refused, like a reachable endpoint.
 - **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
+- **A secret's version** (#169): the migrations get a secret and its version number together. After a new version, a deploy of the running record hands both over, new, running only the migrations and the realm. A version that isn't a number is refused, the value left as it was.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 - **`keycloak_up`** (#175): 1 while Keycloak runs and passes its healthcheck; 0 when its healthcheck fails (its stand-in's readiness file removed), and when it's stopped and the run fails before it could start it; nothing from a pass that finds the lock taken while Keycloak is stopped, as during an owner run. The next run starts a stopped Keycloak again, and posts 1.
@@ -90,7 +91,7 @@ CI's `deployer` job runs all three, the backup check's, the drill's and the keep
 On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.sh` as root on the VM (ADR 0009, #51). It:
 1. deletes any database an earlier run left in `namuroh-drill`;
 2. creates one there: Always Free, production's version, TLS, admitting only the VM, with a random ADMIN password that's never stored;
-3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off, then the import. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and last checks that a full migration run finds nothing to apply (`drill.py restore`, in the release's `migrate` image);
+3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off (`drill.py fetch`, in the release's `migrate` image), then the import, with exactly the dump password's version the dump names in its `<name>.version` (#169), read from Vault by its number. A dump made before #169 names none: the drill tries the current version, and says so. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and last checks that a full migration run finds nothing to apply (`drill.py restore`);
 4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
 5. deletes the database, pass or fail, and posts `drill_ok` (1 or 0). A database still in `namuroh-drill` after that fails the run, since it takes the one slot the next drill needs; so does one an earlier run left that won't delete.
 
@@ -104,48 +105,36 @@ A drill takes the second Always Free slot for its run, about 10 to 20 minutes. A
 
 ## Rotating the dump password
 
-Every dump is encrypted with the dump password (ADR 0009, #57), and only the password it was made with opens it. So a rotation keeps each old password for as long as its dumps are kept.
+Every dump is encrypted with the dump password (ADR 0009, #57), and only the password it was made with opens it. So a rotation keeps each old password for as long as its dumps are kept, and each dump names the version that made it (#169).
 
 **Where the password lives:**
-- **Vault's `db-backup-dump`,** each version a password. The deployer and the drill read its current version.
-- **The table `db_backup.backup_secret`,** one row a password. The nightly job encrypts with the newest row (`migrations/_admin/025`), never with Vault.
-- **The password manager,** one entry a version, for restores.
+- **Vault's `db-backup-dump`,** each version a password, numbered.
+- **The table `db_backup.backup_secret`,** one row a password, with its Vault version number. The nightly job encrypts with the newest row (`migrations/_admin/031`), never with Vault.
+- **The password manager,** one entry a version, by its number, for restores without Vault.
 
-**A new Vault version alone changes nothing for the job.** `migrations/_admin/019` stored the first password, once: the runner never applies a file twice, and an applied file never changes (ADR 0003). The checksum covers the file's text before its `{{BACKUP_DUMP_PASSWORD}}` is filled, so a new value doesn't trip it either. Each rotation therefore adds an admin migration that stores Vault's current version again, as a new row. On a fresh database (a restore, the drill, CI, the local stack), 019 and every such file run at once and all store the same, current value. The job needs nothing more.
+**How a new version reaches the job.** At every deploy the deployer reads `db-backup-dump` and its version number in one read, and hands both to the migration runner (`db-backup-dump.version`). After the migrations, the runner adds them as a new row when the newest row's version differs (`tools/migrate/migrate.py`). So a rotation is a new Vault version, then a deploy, with no migration and no order to get wrong. A fresh database (a restore, the drill, CI, the local stack) gets the same: 019's first row, with no version, then the current version's row. A rollback runs no migrations, so it stores nothing.
 
-**A dump doesn't record which password made it.** The drill always opens the newest nightly dump with Vault's current version. So from the new Vault version until the first nightly after the deploy that stores it, the drill opens an old dump with the new password, and fails (`ORA-39176`, a wrong password). The steps below keep that window off the drill's run.
-
-**Before a rotation:**
-- **Not on the 1st, or on the 2nd before the drill** (5:00 am Pacific), and in one sitting: the Vault version, then the deploy that stores it.
-- **The last drill passed** (no "restore drill" alarm, and `/data/namuroh-deployer/drill-passed` under 35 days old). That run opened a dump with the version about to become the previous one.
+**How a dump names its version.** The job records the newest row's version in `backup_log.password_version`, and uploads it beside the dump as `<name>.version`, the number alone, before the dump itself. The drill reads it and fetches exactly that version from Vault (`--version-number`), so it opens any dump, across a rotation. A dump made before #169 has no `.version`: the drill tries the current version and says so. A dump the job made while the newest row had no version is unlabeled too, and its `backup_log` outcome says `unlabeled`.
 
 **To rotate:**
-1. **Make the new password** on the Mac, letters and digits only, up to 128 characters (019 puts it inside a SQL string; the table's column holds 128):
+1. **Make the new password** on the Mac, letters and digits only, up to 128 characters (019 puts the current one inside a SQL string on a fresh database; the column holds 128):
    ```sh
    openssl rand -hex 32
    ```
 2. **Keep it in the password manager first,** as a new entry beside the old: `db-backup-dump`, its Vault version number (one more than the current one), and the date.
 3. **Add it to Vault as a new current version.** In the console: the vault `namuroh-secrets`, the secret `db-backup-dump`, **Create Secret Version**, plain text, the new password. The previous version stays, as "previous" and then "deprecated", readable by its number. Always Free allows 40 versions of each secret (ADR 0013).
-4. **Store it for the job,** with the next admin migration, through a PR and a release as usual. Merge it only after step 3: the deploy fills `{{BACKUP_DUMP_PASSWORD}}` from Vault's current version, and a file applied before the new version exists stores the old one for good. For example, `migrations/_admin/029_insert_db_backup_secret_2.sql`:
-   ```sql
-   -- The dump password's second version (deploy/README.md, "Rotating the dump
-   -- password"): Vault's current db-backup-dump, stored again. The job
-   -- encrypts with the newest row. Letters and digits only.
-   insert into db_backup.backup_secret (password) values ('{{BACKUP_DUMP_PASSWORD}}')
-   ```
-   The deployer applies it with the release's other migrations. The next nightly job, and every one after, encrypts with the new password.
-5. **The morning after,** once that night's job has run, run the drill now, and follow it ([The restore drill](#the-restore-drill)):
+4. **Deploy.** The next release's deploy stores it. To store it now, redeploy the running record over WireGuard (`infra/README.md`, "Admin access"):
    ```sh
-   ssh namuroh 'sudo systemctl start --no-block namuroh-drill && sudo journalctl -u namuroh-drill -f'
+   sudo sh -c '/opt/namuroh/deploy/deployer/deployer.sh deploy "$(cat /var/lib/namuroh-deployer/current)"'
    ```
-   A pass shows that the new nightly dump opens with Vault's new current version, so the job stored it. An import that fails with `ORA-39176` means it didn't: the dump was made with the old password, so step 4 ran before step 3, or not at all. Then rotate again from step 3, with a new password and a new file.
-6. **Record the first dump it made** in the new password manager entry. The drill's log names it: `restoring nightly/namuroh-<UTC time>.dmp`.
+   It runs the migrations, which print `stored the dump password, version <n>, for the backup job`, and the realm; no service restarts. From the next nightly job on, each dump names version `<n>`.
+5. **Check, after the next nightly,** that its dump names the new version: in the console, bucket `namuroh-backups`, `nightly/`, the newest `<name>.version` holds `<n>`. The next drill opens it with that version; to run one now, see [The restore drill](#the-restore-drill).
 
-**No undo.** Promoting the previous version back in Vault doesn't change the table, so the job would go on with the new password and the drill would fail. To go back to an old password, rotate again with it.
+**To undo,** promote the previous version back in Vault (ADR 0013), then deploy as in step 4. Its version differs from the newest row's, so it's stored again, and the job follows it. Dumps made in between still name the version that made them.
 
-**How long to keep an old version.** Until its last dump has left the bucket. Its last dump is the night before the first new one: under `nightly/` for 30 days and, if it was that month's first, under `monthly/` for 365 (`infra/storage.tf`). So keep the old version in Vault and its password manager entry at least 366 days past the first new dump. Before deleting either, check in the console (bucket `namuroh-backups`, `monthly/`) that the oldest dump there is no older than that first new one. Nothing needs it sooner, and a version never deleted costs nothing while there are fewer than 40. The old rows in `db_backup.backup_secret` stay: the job reads only the newest, and a restore into a fresh database brings back only the current one.
+**How long to keep an old version.** Until its last dump has left the bucket. Its last dump is the night before the first new one: under `nightly/` for 30 days and, if it was that month's first, under `monthly/` for 365 (`infra/storage.tf`). So keep the old version in Vault and its password manager entry at least 366 days past the first new dump. Before deleting either, check in the console (bucket `namuroh-backups`, `monthly/`) that no `.version` there names it, and that no dump there older than #169 lacks a `.version`. Nothing needs it sooner, and a version never deleted costs nothing while there are fewer than 40. The old rows in `db_backup.backup_secret` stay: the job reads only the newest, and a restore into a fresh database brings back only the current one.
 
-**Restoring an older dump.** A dump's name is its time, in UTC. It was made with the newest version whose first dump (step 6) is at or before it. Take that version's password from the password manager, or Vault's by its number. A wrong one fails at once with `ORA-39176` and changes nothing, so a dump made the night of a rotation can be tried with the version on either side. The drill can't open an older dump: it takes the newest, with the current version.
+**Restoring an older dump.** Read its `<name>.version` beside it in the bucket, and take that version from Vault by its number, or from the password manager. A dump made before #169 has no `.version`: it was made with the newest version whose first dump is at or before it, by the dates in the password manager. A wrong password fails at once with `ORA-39176` and changes nothing.
 
 **After a leak** of the dump password, rotate at once. The dumps already made stay readable with the leaked one, for anyone who can also read the bucket, until they leave it: the database can't delete them, and neither can the VM.
 
@@ -184,7 +173,7 @@ It verifies the earlier record and its images like any deploy. Then it asks the 
   - An additive migration, such as a new table or a new column with a default, is fine.
   - A dropped or renamed column isn't: roll forward with a fix instead.
 - **Keycloak's schema.** Keycloak can't run an older version against a newer schema, so if the release rolled back from upgraded Keycloak, the deployer keeps the newer Keycloak and keycloak-config, and says so.
-- **Secrets.** They're read from Vault's current versions at every deploy. A rotation is undone in Vault (ADR 0013), not by a rollback. The dump password's can't be (see [Rotating the dump password](#rotating-the-dump-password)).
+- **Secrets.** They're read from Vault's current versions at every deploy. A rotation is undone in Vault (ADR 0013), not by a rollback. The dump password's is undone in Vault, then by an ordinary deploy, since a rollback runs no migrations (see [Rotating the dump password](#rotating-the-dump-password)).
 
 The realm does go back: keycloak-config applies the older release's realm file.
 
@@ -371,6 +360,6 @@ BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the
 | `keycloak-bootstrap-admin` | Keycloak's owner run, which creates that admin the first time; keycloak-config, which signs in with it |
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |
-| `db-backup-dump` | The migrations, which store it for the nightly backup to encrypt each dump with (ADR 0009). Keep a copy in the password manager: a restore needs it, for as long as its dumps are kept, a year. A new version alone doesn't reach the job: see [Rotating the dump password](#rotating-the-dump-password) |
+| `db-backup-dump` | The migrations, with its version number (`db-backup-dump.version`): the runner stores each new version for the nightly backup to encrypt each dump with (ADR 0009). Keep a copy of each version in the password manager: a restore needs it, for as long as its dumps are kept, a year. See [Rotating the dump password](#rotating-the-dump-password) |
 | `db-keepalive` | The migrations, which create the keep-alive's user with it; the daily keep-alive, which signs in with it (ADR 0001) |
 | `deployer-registry-token` | The deployer alone: a classic GitHub token with `read:packages` only (ADR 0011). No container gets it |

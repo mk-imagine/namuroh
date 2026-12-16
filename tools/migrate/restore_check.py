@@ -4,7 +4,8 @@ apply-check.sh after the real migrations, in the runner's image:
 2. the database is made fresh again: every SVC_ user, db_backup, the
    profiles and ADMIN's record of the admin folder dropped;
 3. the admin folder alone runs (migrate.py apply --admin-only), making what
-   a dump doesn't carry: the profiles, db_backup, and ADMIN's record;
+   a dump doesn't carry: the profiles, db_backup, and ADMIN's record; and
+   stores the dump password with its version (#169);
 4. the import brings back the schemas, each with its own record; its only
    errors are ORA-31684, one per service user the admin folder made;
 5. the copy matches the backup's fingerprint, and whoami's runtime user
@@ -127,6 +128,8 @@ ran = [line.split()[1] for line in applied.stdout.splitlines() if line.startswit
 check(applied.returncode == 0 and f"done: {admin_files} applied" in applied.stdout
       and len(ran) == admin_files and all(r.startswith(rules.ADMIN_FOLDER + "/") for r in ran),
       f"the admin folder alone runs: {applied.stdout.strip().splitlines()[-1:] or applied.stderr.strip()[-300:]}")
+check(f"stored the dump password, version {ENV['MIG_BACKUP_DUMP_VERSION']}, for the backup job" in applied.stdout,
+      "  ... and stores the dump password with its version, as the newest row")
 
 with admin() as conn:
     cur = conn.cursor()

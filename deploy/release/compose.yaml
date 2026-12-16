@@ -37,14 +37,16 @@ services:
       MIG_SVC_KEYCLOAK_PASSWORD_FILE: /run/secrets/db-svc-keycloak-owner
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/db-svc-keycloak-runtime
       # The nightly backup (ADR 0009): its bucket, its job on, and the dump
-      # password the migrations store for it.
+      # password with its Vault version number, read together, which the
+      # runner stores for it whenever the version is new (#169).
       MIG_BACKUP_BUCKET_URI: ${BACKUP_BUCKET_URI:?the backup bucket's URI, from the settings file}
       MIG_BACKUP_JOB_ENABLED: "TRUE"
       MIG_BACKUP_DUMP_PASSWORD_FILE: /run/secrets/db-backup-dump
+      MIG_BACKUP_DUMP_VERSION_FILE: /run/secrets/db-backup-dump.version
       # The keep-alive's user (ADR 0001), which signs in daily from the VM
       # (deploy/deployer/keepalive.sh).
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/db-keepalive
-    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-backup-dump, db-keepalive]
+    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-backup-dump, db-backup-dump.version, db-keepalive]
 
   # Keycloak's owner run (ADR 0004): while Keycloak is stopped, as the
   # schema's owner, when Keycloak's image changes (the deployer decides).
@@ -207,7 +209,8 @@ volumes:
 
 # Each read from Vault by the deployer, by this name, and written to
 # SECRETS_DIR (ADR 0013). The names are Vault's: infra/'s vm_secret_names
-# lists each one, and the VM's policy allows only those.
+# lists each one, and the VM's policy allows only those. NAME.version is
+# NAME's Vault version number, from the same read (#169).
 secrets:
   db-admin: { file: "${SECRETS_DIR:?}/db-admin" }
   db-svc-whoami-owner: { file: "${SECRETS_DIR:?}/db-svc-whoami-owner" }
@@ -218,4 +221,5 @@ secrets:
   keycloak-client-gateway: { file: "${SECRETS_DIR:?}/keycloak-client-gateway" }
   redis-gateway: { file: "${SECRETS_DIR:?}/redis-gateway" }
   db-backup-dump: { file: "${SECRETS_DIR:?}/db-backup-dump" }
+  db-backup-dump.version: { file: "${SECRETS_DIR:?}/db-backup-dump.version" }
   db-keepalive: { file: "${SECRETS_DIR:?}/db-keepalive" }

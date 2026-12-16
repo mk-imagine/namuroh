@@ -1,7 +1,7 @@
 """The restore drill's offline parts (ADR 0009, #51, #52): the fingerprint
 comparison, the import's expected errors, the runner's settings, the token
-and signing-key readers, and the drill's database
-version against production's. The rest needs a database and runs only on
+and signing-key readers, the dump's password version and Vault's secret
+bundle (#169), and the drill's database version against production's. The rest needs a database and runs only on
 the VM (deploy/README.md, The restore drill).
   python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
 """
@@ -9,6 +9,7 @@ the VM (deploy/README.md, The restore drill).
 import base64
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -106,6 +107,48 @@ class Restore(unittest.TestCase):
         self.assertEqual(env["MIG_BACKUP_BUCKET_URI"], "none")
         self.assertEqual(env["MIG_BACKUP_JOB_ENABLED"], "FALSE")
         self.assertTrue(all(v.startswith("/work/secrets/") for k, v in env.items() if k.endswith("_FILE")))
+
+
+class DumpVersion(unittest.TestCase):  # 169
+    def test_the_newest_dump_with_its_fingerprint(self):
+        objects = {"namuroh-2026-12-14T11-30-00Z.dmp": 1, "namuroh-2026-12-14T11-30-00Z.json": 1,
+                   "namuroh-2026-12-15T11-30-00Z.dmp": 2, "namuroh-2026-12-15T11-30-00Z.json": 2,
+                   "namuroh-2026-12-15T11-30-00Z.version": 2,
+                   "namuroh-2026-12-16T11-30-00Z.dmp": 3}  # no fingerprint yet
+        self.assertEqual(drill.newest_dump(objects), "namuroh-2026-12-15T11-30-00Z.dmp")
+        self.assertIsNone(drill.newest_dump({"namuroh-x.version": 1}))
+
+    def test_a_label_is_a_version_number_alone(self):
+        self.assertEqual(drill.version_of("3"), 3)
+        self.assertEqual(drill.version_of("12\n"), 12)
+        for bad in ("", "0", "v3", "3 4", "-1", "1.0"):
+            with self.assertRaises(ValueError, msg=bad):
+                drill.version_of(bad)
+
+    def test_label_prints_the_version_or_nothing_for_an_unlabeled_dump(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            (work / "out").mkdir()
+            (work / "out" / "dump.json").write_text(json.dumps({"name": "n.dmp", "version": 4}))
+            self.assertEqual(drill.label(work), "4")
+            (work / "out" / "dump.json").write_text(json.dumps({"name": "n.dmp", "version": None}))
+            self.assertEqual(drill.label(work), "")
+
+    def test_a_bundle_gives_the_value_and_its_version_from_one_read(self):
+        """Oracle's CLI's get-secret-bundle(-by-name) output, as it names its
+        fields (the SDK's SecretBundle, dashed)."""
+        bundle = {"data": {"secret-id": "ocid1.vaultsecret.oc1..x", "version-number": 7, "stages": ["CURRENT"],
+                           "secret-bundle-content": {"content-type": "BASE64",
+                                                     "content": base64.b64encode(b"Pw7abc").decode()}}}
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "dump-password"
+            drill.read_bundle(json.dumps(bundle), out)
+            self.assertEqual(out.read_bytes(), b"Pw7abc")
+            self.assertEqual((Path(d) / "dump-password.version").read_text(), "7\n")
+
+    def test_the_runner_gets_the_dump_passwords_version_too(self):
+        env = drill.runner_env(Path("/work"), "dsn")
+        self.assertEqual(env["MIG_BACKUP_DUMP_VERSION_FILE"], "/work/secrets/db-backup-dump.version")
 
 
 class Readers(unittest.TestCase):
