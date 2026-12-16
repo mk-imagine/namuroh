@@ -1,6 +1,6 @@
 # ADR 0007: The per-service auth checklist
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): the tests every service passes are the conformance suite, run in CI (#37); Go's helper package is built (#38).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): the tests every service passes are the conformance suite, run in CI (#37); Go's helper package is built (#38). **Revised 2026-12-16** (proposed and accepted the same day): passive keys confirmed, and the rotation's runbook (#40).
 **Spike:** S3. Results in `spikes/s3/README.md`; the services were `spikes/s3/svc-go/` and `spikes/s3/svc-py/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -59,9 +59,9 @@ Items 8, 10 and 11 are outside a black-box test.
 1. Add the new key as passive, so Keycloak publishes it without signing with it.
 2. Wait longer than the services' timer, 15 minutes.
 3. Make it active.
-4. Remove the old key once its tokens have expired.
+4. Disable the old key a day after the switch, and delete it a week later. Refresh tokens use the realm's HMAC key, so sessions survive.
 
-A junk key ID can use up a service's refresh allowance just before a rotation; S3 measured a 9.7 s delay with a 10 s limit. This order keeps that from mattering. That Keycloak publishes passive keys is not tested yet.
+A junk key ID can use up a service's refresh allowance just before a rotation; S3 measured a 9.7 s delay with a 10 s limit. This order keeps that from mattering. Keycloak publishes passive keys (tested 2026-12-16, #40): a provider with `active` off and `enabled` on appears in the published keys and signs nothing. The runbook is in `deploy/README.md`, "Rotating Keycloak's signing key".
 
 ## Evidence
 
@@ -71,6 +71,8 @@ S3, locally, from an empty database. A (Go) and B (Python) answered:
 - a user outside C's group: 403 at C;
 - A's per-service token at B: 401;
 - after a rotation, both accepted the new key with no restart.
+
+Key rotation (#40, 2026-12-16, local stack): a token signed before the switch passed at whoami while its key was passive; after the key was disabled, whoami refused it at its next 15-minute refresh.
 
 The other realm's token failed at the key lookup, before the issuer check, since that realm signs with other keys. The issuer check still matters if a service's key URL is set wrong.
 
@@ -88,4 +90,4 @@ The other realm's token failed at the key lookup, before the issuer check, since
 - A small helper package per language, shared by its services, holding the token check (items 1–10 and 12; item 11 is the network), so it's written once per language (ADR 0008). *Go's is built* (#38), inside whoami until a second Go service needs it (ADR 0012).
 - Paths with parameters (`/notes/{id}`) in the conformance suite: it needs example values for them, and stops with a message until it has them.
 - Choose and check the Rust and TypeScript token libraries.
-- Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook.
+- Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook. *Done (2026-12-16, #40):* confirmed locally on Keycloak 26.8.2, and the runbook is in `deploy/README.md`.
