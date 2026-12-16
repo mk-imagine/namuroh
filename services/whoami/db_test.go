@@ -283,6 +283,112 @@ func TestRefusedConnectionIsRetried(t *testing.T) {
 	held[1].Close()
 }
 
+// A full database refuses a new session without an Oracle error: the
+// database resets the connection, and the listener then answers ORA-12523
+// until a session is free. Both are retried, then answered as unavailable;
+// a session freed during the retries lets the request through (ADR 0010,
+// #62). The PDB's sessions parameter stands in for the cloud's 30: it is set
+// 8 above the sessions open now (earlier tests' may still be closing), and
+// the admin user fills the rest.
+func TestFullDatabaseIsRetried(t *testing.T) {
+	cfg := testConfig(t)
+	ctx := context.Background()
+	admin := adminDB(t)
+	var limit string
+	if err := admin.QueryRow(`select value from v$parameter where name = 'sessions'`).Scan(&limit); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := admin.QueryRow(`select count(*) from v$session where con_id = sys_context('userenv', 'con_id')`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(fmt.Sprintf(`alter system set sessions = %d container = current`, open+8)); err != nil {
+		t.Fatal(err)
+	}
+	filler := adminDB(t)
+	filler.SetMaxIdleConns(0) // so returning a connection closes its session
+	var held []*sql.Conn
+	t.Cleanup(func() {
+		for _, c := range held {
+			c.Close()
+		}
+		if _, err := admin.Exec(`alter system set sessions = ` + limit + ` container = current`); err != nil {
+			t.Errorf("restoring sessions to %s: %v", limit, err)
+		}
+	})
+	// Take sessions until the database refuses one. Sessions earlier tests
+	// closed can take a moment to go, so fill again until a second passes
+	// with none freed.
+	var firstErr, fillErr error
+	fill := func() (added int) {
+		for range 20 {
+			c, err := filler.Conn(ctx)
+			if err == nil {
+				err = c.PingContext(ctx)
+			}
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				fillErr = err
+				return added
+			}
+			held = append(held, c)
+			added++
+		}
+		t.Fatalf("the database took 20 more sessions past a limit of %d", open+8)
+		return added
+	}
+	fill()
+	for round := 0; ; round++ {
+		time.Sleep(time.Second)
+		if fill() == 0 {
+			break
+		}
+		if round == 10 {
+			t.Fatal("sessions kept being freed for 10 s")
+		}
+	}
+	if len(held) < 2 {
+		t.Fatalf("filling the database: %d sessions, then %v", len(held), fillErr)
+	}
+	t.Logf("the database full after %d more sessions: refused first with %v, last with %v", len(held), firstErr, fillErr)
+
+	st, _ := testStore(t, cfg)
+	start := time.Now()
+	_, err := st.ListNotes(ctx, uid(t))
+	if !errors.Is(err, errUnavailable) {
+		t.Fatalf("with the database full: %v, want errUnavailable", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "connection reset by peer") && !strings.Contains(msg, "ORA-12523") {
+		t.Errorf("go-ora's error for a full database: %v, want a reset connection or ORA-12523", err)
+	}
+	t.Logf("refused after %v: %v", time.Since(start).Round(time.Millisecond), err)
+	if took := time.Since(start); took < cfg.RetryFor/2 || took > cfg.RetryFor+2*time.Second {
+		t.Errorf("gave up after %v, want about %v", took, cfg.RetryFor)
+	}
+
+	// Free two sessions while the request is retrying (two, in case one of
+	// Oracle's own jobs takes one): it gets through.
+	slow := cfg
+	slow.RetryFor = 5 * time.Second
+	st2, _ := testStore(t, slow)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(700 * time.Millisecond)
+		for _, c := range held[:2] {
+			c.Close()
+		}
+	}()
+	if _, err := st2.ListNotes(ctx, uid(t)); err != nil {
+		t.Fatalf("sessions freed during the retries: %v", err)
+	}
+	wg.Wait()
+	held = held[2:]
+}
+
 // A wrong password isn't retried: waiting won't fix it, and each retry is
 // another failed sign-in.
 func TestWrongPasswordIsNotRetried(t *testing.T) {
