@@ -226,6 +226,83 @@ then open http://localhost:8081/admin/ and sign in. Port 8081 must be free on th
 
 **To close it,** press Ctrl-C in that terminal: it ends at once, open browser connections included. `-N` opens no shell, only the tunnel. Without it, `exit` closes the shell, but ssh then waits for every forwarded connection to close ("Waiting for forwarded connections to terminate..."), and the console's tab keeps some open, so it can hang for minutes. Close the tab first, or press Enter, then `~.` to disconnect at once.
 
+## Rotating Keycloak's signing key
+
+The namuroh realm signs access and ID tokens with one RSA key (RS256), from the key provider `rsa-generated` that Keycloak made with the realm. Services check those tokens against the keys Keycloak publishes at `/realms/namuroh/protocol/openid-connect/certs` (ADR 0007). Keycloak publishes a **passive** key there too (active off, enabled on): it signs nothing, but its tokens still verify. So a rotation has no gap: publish the new key first, sign with it next, and stop publishing the old one only after its tokens have expired (#40, measured below).
+
+**When:** if the private key may have leaked (it's in Keycloak's schema, so a leaked database or backup counts: see "If the key leaked"), and otherwise at will. No schedule is set.
+
+**What has to wait for what:**
+
+| Lifetime | Value | Set by |
+|---|---|---|
+| Access and ID tokens | 5 minutes | the realm's `accessTokenLifespan`, and the gateway client's `access.token.lifespan` (`KC_GATEWAY_TOKEN_LIFESPAN`, `release/compose.yaml`) |
+| Per-service tokens the gateway caches | up to 4.5 minutes | the gateway: until 30 s before they expire |
+| Services' copy of the published keys | up to 15 minutes | ADR 0007, item 9: the refresh timer. An unknown key ID refreshes sooner |
+| Gateway and Keycloak sessions, refresh tokens | 30 minutes idle, 10 hours at most | the gateway's Redis TTL; Keycloak's defaults, which the realm file doesn't set |
+
+Refresh tokens are signed with the realm's HMAC key (`hmac-generated-hs512`), not the RSA key, so a rotation ends no session. Only tokens signed with the old RSA key need it published: 5 minutes is the floor, and the steps below keep it for a day.
+
+**The steps,** over WireGuard (`infra/README.md`, "Admin access"), with `kcadm.sh` inside the running Keycloak. The console (above) shows the same under Realm settings, Keys, but commands leave a record. On the VM:
+
+```sh
+ssh namuroh
+kc() { sudo docker exec -it namuroh-keycloak-1 /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
+kc config credentials --server http://localhost:8080 --realm master --user bootstrap-admin   # asks for its password
+# The RSA providers, and the keys with their status:
+kc get components -r namuroh -q type=org.keycloak.keys.KeyProvider --fields 'id,name,providerId,config(priority,active,enabled)'
+kc get keys -r namuroh --fields 'active(RS256),keys(kid,providerId,status,algorithm)'
+```
+
+Name each new key by its month, and give it that month as its priority, so the newest always outranks the others: `rsa-2027-01`, priority `202701`. `rsa-generated` has priority 100. Below, `NEW` and `OLD` are the providers' `id`s.
+
+1. **Publish the new key, passive.** The realm's `id`, then the provider:
+   ```sh
+   kc get realms/namuroh --fields id
+   kc create components -r namuroh -s name=rsa-2027-01 -s providerId=rsa-generated \
+     -s providerType=org.keycloak.keys.KeyProvider -s parentId=<realm id> \
+     -s 'config.priority=["202701"]' -s 'config.algorithm=["RS256"]' -s 'config.keySize=["2048"]' \
+     -s 'config.active=["false"]' -s 'config.enabled=["true"]'
+   ```
+   Check: `kc get keys` shows it `PASSIVE`, the old one still `ACTIVE`, and the public list has both RS256 key IDs:
+   ```sh
+   curl -s https://auth.namuroh.com/realms/namuroh/protocol/openid-connect/certs | grep -o '"kid":"[^"]*","kty":"RSA","alg":"RS256"'
+   ```
+2. **Wait 15 minutes,** so every service's timer has fetched the new key (ADR 0007).
+3. **Sign with the new key, and make the old one passive:**
+   ```sh
+   kc update components/NEW -r namuroh -s 'config.active=["true"]'
+   kc update components/OLD -r namuroh -s 'config.active=["false"]'
+   ```
+   Check: `kc get keys` names the new key ID under `active.RS256`, both are still in the public list, and https://namuroh.com/whoami/me still answers after a fresh sign-in, in a private window. The gateway logs one "ID token signature; fetching the issuer's keys again" at that sign-in: it keeps the keys from discovery, and fetches them again only for a key ID it doesn't know (ADR 0006). Services refuse no token for its key (whoami's reason would be "token is unverifiable"):
+   ```sh
+   sudo docker logs --since 30m namuroh-gateway-1 2>&1 | grep "fetching the issuer's keys"
+   sudo docker logs --since 30m namuroh-whoami-1 2>&1 | grep unverifiable
+   ```
+4. **A day later, disable the old key:** `kc update components/OLD -r namuroh -s 'config.enabled=["false"]'`. Keycloak stops publishing it and refuses its tokens at once; services refuse them after their next refresh, within 15 minutes. By then none are left unexpired. Check: one RS256 key ID in the public list, and sign-in still works.
+5. **A week later, delete it:** `kc delete components/OLD -r namuroh`. That removes its private key from the database. Then `sudo docker exec namuroh-keycloak-1 rm /tmp/kcadm.config` and log out.
+
+kcadm's sign-in lapses with the master realm's session, after 30 minutes idle: across the waits, sign in again (the `config credentials` line).
+
+**keycloak-config leaves the keys alone.** The realm files name no `components`, so a deploy neither changes nor deletes a key added here, and `realm_drift.py` compares the two realm files only, never the running realm. Measured: a full keycloak-config run, with a passive key and a deleted one, kept every key as it was. Don't add the keys to the realm files: a provider in the file would put its private key in the repository.
+
+**Rolling back:**
+- After step 1: `kc delete components/NEW -r namuroh`. Nothing was signed with it.
+- After step 3: swap the two `active` values back. Both keys are still published, so tokens signed with either still verify.
+- After step 4: `kc update components/OLD -r namuroh -s 'config.enabled=["true"]'`. It's published again; services that refreshed in between fetch it on its first unknown key ID.
+- After step 5: there's no going back to the deleted key. Rotate forward instead.
+
+**If the key leaked,** speed matters more than a smooth switch: do step 1 with `active` on, skip step 2, and do steps 4 and 5 at once. Keycloak refuses the old key's tokens at once, and services within 15 minutes; restart them to drop the old key now: `sudo docker restart namuroh-whoami-1 namuroh-gateway-1` (the gateway's sessions are in Redis, so they survive). The gateway also keeps the keys it has until a key ID it doesn't know makes it fetch them again, so without the restart it would still trust the old key for logout tokens. For up to 5 minutes, sessions signed in before then get errors, until their tokens refresh: whoami's 401 for a per-service token the gateway cached, and the gateway's 503 ("sign-in is unavailable") where it must exchange a token Keycloak now refuses. Sessions themselves survive: their refresh tokens don't use the RSA key. If the whole database or a backup leaked, the HMAC key that signs refresh tokens leaked too: rotate `hmac-generated-hs512` the same way. That ends every session, and everyone signs in again (not tried).
+
+**Measured** (#40, 2026-12-16, the local stack, Keycloak 26.8.2):
+- **Passive keys are published.** A new provider with `active` off: the admin API listed it `PASSIVE`, the old one still `ACTIVE`, and the public key list held both RS256 key IDs; new tokens were still signed with the old key.
+- **The switch.** With the new key active and the old one passive, new tokens carried the new key ID, and both lists still held both keys. A token signed before the switch, and one signed after, both passed at whoami (the new one fetched at once, on its unknown key ID). Through the gateway, a session from before the switch still answered, forwarding its cached token under the old key; a new sign-in worked, with one "fetching the issuer's keys again" in the gateway's log.
+- **keycloak-config** ran three times during the rotations, and kept every key as it was: none deleted, none changed. An unchanged realm file makes it skip the import (its cache, on by default), so the last run turned the cache off (`IMPORT_CACHE_ENABLED=false`) to apply the whole file; it did, resetting the realm's token lifetime the spike had raised, and left the keys alone.
+- **Disabling the old key.** It left the public list at once, and Keycloak's userinfo refused its token with 401. whoami still accepted that token from its copy for 13 minutes, until its 15-minute timer refreshed, then refused it with 401 ("token is unverifiable: ... key not found"); so did the gateway, which forwarded its cached token. A gateway session from before the rotation then refreshed with its old refresh token, and answered again under the new key.
+- **The kcadm steps above,** as written, for a second rotation: `update -s` changed only the named setting, and the key itself, its key ID, stayed. Each rollback worked: swapping `active` back signed with the previous key again while tokens under either passed at whoami; re-enabling a disabled key put it back in the public list. Deleting the original provider removed it; a new sign-in through the gateway then worked.
+
+The spike's tokens lasted an hour (the realm's and the gateway client's lifetimes raised for it), so they could outlive whoami's 15-minute timer.
+
 ## Production's compose file
 
 `release/compose.yaml` is the local stack's platform, in production's form:

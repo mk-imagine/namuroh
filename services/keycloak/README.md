@@ -35,6 +35,8 @@ Caddy passes only the namuroh realm (#141): the admin console, the admin API and
   ```
   then open http://localhost:8081/admin/ and sign in as `bootstrap-admin`, its password `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. On namurim, tunnel the port first: `ssh -L 8081:127.0.0.1:8081 namurim`.
 
+**Rotating the realm's signing key** is a runbook in `deploy/README.md` ("Rotating Keycloak's signing key", #40). Keycloak publishes a passive key, so services accept tokens under the old key until it's disabled. The keys aren't in the realm files, and keycloak-config leaves them alone.
+
 Admin tokens carry the issuer `http://localhost:8081/realms/master` wherever they're asked for, and Keycloak accepts them under any address it answers on, so `check.py`, `realm_check.py`, keycloak-config and the restore drill keep calling `http://keycloak:8080` (or the drill's own container) unchanged.
 
 **Settings that matter:**
