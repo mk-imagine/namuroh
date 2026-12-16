@@ -54,7 +54,7 @@ Terraform builds the VM; these scripts set it up over SSH, once and again after 
 | `host/data-volume.sh` | the VM, as root | Formats the data volume only when it's the one blank disk, and refuses otherwise. Mounts it at `/data` by UUID, `nofail` |
 | `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, it writes `DOCKER-USER` whole, three rules that keep every container off `169.254.0.0/16`, DNS aside (ADR 0013). Docker requires it, so if it fails, Docker doesn't start. A re-run repairs the chain without restarting Docker. Checks the chain, and from a container when Docker runs |
 | `host/docker.sh` | the VM, as root | Rootful Docker 29 from Docker's apt repository, with Compose. Its data and containerd's on `/data`, the iptables firewall backend, rotated logs |
-| `host/install-deployer.sh` | the VM, as root | The deployer and its release tools in `/opt/namuroh`, `cosign.pub` and its two settings files in `/etc/namuroh`, and its timer, started |
+| `host/install-deployer.sh` | the VM, as root | The deployer and its release tools in `/opt/namuroh`, `cosign.pub` and its two settings files in `/etc/namuroh`, the drill's times in `/data/namuroh-deployer` (refusing without `/data` mounted), and its timer, started |
 | `client/send-deployer.sh` | an admin's Mac | Sends the deployer's files from a clean checkout and runs `host/install-deployer.sh` with the settings given |
 
 CI runs shellcheck on them.
@@ -112,8 +112,9 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 
 **Where things live:**
 - **`/data`,** the data volume: Docker's data-root `/data/docker` (volumes, containers, their logs), and containerd's root `/data/containerd`. Docker 29's containerd image store keeps images and layers there, which data-root doesn't move. Its fstab entry is `nofail`, so a missing volume doesn't stop the VM from booting; Docker and containerd then don't start, rather than start empty on the boot volume.
+- **`/data/namuroh-deployer`,** the deployer's facts about the database, which outlive the VM (#165): the restore drill's last pass (`drill-passed`) and its first install (`drill-installed`). Only `install-deployer.sh` makes it, once `/data` is mounted. With the volume missing, the drill fails at its start and the hourly check posts a drill age of 9999, so an alarm fires either way.
 - **`/opt/namuroh`:** the deployer and the release tools, in the repository's layout. **`/etc/namuroh`:** `cosign.pub`, and the root-only `deployer.env` and `settings.env`.
-- **`/var/lib/namuroh-deployer`,** the deployer's state, on the boot volume: it records what this VM deployed. A rebuilt VM starts without it, so its first run deploys the newest release whole, secrets included.
+- **`/var/lib/namuroh-deployer`,** the deployer's state, on the boot volume: it records what this VM deployed. A rebuilt VM starts without it, so its first run deploys the newest release whole, secrets included. An install from before #165 kept the drill's times here too; the next `install-deployer.sh` moves them to `/data/namuroh-deployer`.
 
 **Docker's version:** 29, pinned by apt to its major. `base.sh`'s upgrades bring its patch releases. A new major waits for its release notes, then `ssh namuroh 'sudo env DOCKER_MAJOR=30 bash -s' < infra/host/docker.sh`. Logs rotate at 10 MB, five files a container.
 
@@ -121,7 +122,7 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 
 When the VM is lost or broken past repair. Tried in production on 2026-12-16 (#163): down 1 h 31 min, about 24 min of it hands-on, in the older order of steps 4 and 5. All data lives in Oracle, and what the VM keeps that matters survives it:
 - **The reserved IP** (ADR 0014): DNS and the database's allow list stay as they are.
-- **The data volume:** Docker's data, including Redis's sessions, so users stay signed in, and Caddy's certificates, so Let's Encrypt isn't asked again.
+- **The data volume:** Docker's data, including Redis's sessions, so users stay signed in, and Caddy's certificates, so Let's Encrypt isn't asked again. Also the restore drill's last pass, so its age carries on (#165).
 - **Vault's secrets:** the VM's dynamic group matches the instance, and the rebuild's apply updates it, so the new VM reads secrets and posts metrics at once.
 
 Lost with the boot volume:
@@ -129,8 +130,7 @@ Lost with the boot volume:
 - WireGuard's server key (the Mac re-pairs);
 - the deployer's state:
   - the first run deploys `main`'s release whole;
-  - until the next release, there's nothing to roll back to;
-  - the drill's age counts from the reinstall, unless step 1 saved it (#165).
+  - until the next release, there's nothing to roll back to.
 
 Always Free's Arm allowance is used up by the one VM, so a new VM can't be built beside the old one: the site is down until the rebuild's deploy. "The deployer stopped reporting" fires after about an hour, and clears after the deploy.
 
@@ -138,7 +138,6 @@ Always Free's Arm allowance is used up by the one VM, so a new VM can't be built
 
 1. **Before, if the VM still runs:**
    - Copy the deployer's settings to a root-only file on the Mac: `/etc/namuroh/settings.env` and `deployer.env`, none of them secret ("The deployer's settings", above).
-   - Copy `/var/lib/namuroh-deployer/drill-passed`, the last passing drill's time.
    - Check the stack plans "No changes".
    - Check there's room for the VM's shape. In OCI Cloud Shell (the Mac has no OCI CLI, and the VM's policy has no compute permission):
      ```sh
@@ -168,7 +167,6 @@ Always Free's Arm allowance is used up by the one VM, so a new VM can't be built
        NAMUROH_SSH_HOSTNAME=<public_ip> infra/client/send-deployer.sh )
      ```
    - **Containers left on the volume** start with Docker. The old proxy may answer with errors, and the rest fail for want of secrets, until the deployer's first run, a minute or two after the install, deploys `main`.
-   - If step 1 saved `drill-passed`, put it back: `ssh -o HostName=<public_ip> namuroh 'sudo install -m 644 /dev/stdin /var/lib/namuroh-deployer/drill-passed' < <copy>`.
 6. **Admin access again:**
    - **`wireguard-server.sh`** over public SSH. It prints only the server's public key: check `systemctl is-active wg-quick@wg0`.
    - **Re-pair the Mac** ("Setting up a new VM", step 4): remove the old `namuroh` tunnel from the app first.
@@ -178,7 +176,7 @@ Always Free's Arm allowance is used up by the one VM, so a new VM can't be built
    - the deployer's journal: `running <record>`, migrations "nothing to apply";
    - `/login` answers 303, Keycloak's discovery 200, the admin console 404, `/whoami/me` 303;
    - a session from before the loss still works, if there was one;
-   - one run each of `namuroh-keepalive` and `namuroh-backup-check` passes;
+   - one run each of `namuroh-keepalive` and `namuroh-backup-check` passes, the check's drill age counting from the last pass before the loss, not from the rebuild;
    - every alarm is OK again.
 
    Write down how long the site was down.
