@@ -12,9 +12,9 @@ Terraform for the `namuroh` tenancy, production (#89). Layout: ADR 0012. It's ap
 | `database.tf` | Production's database: Always Free, 26ai, TLS without a wallet, the reserved IP alone on its allow list. ADMIN's password comes from a Vault secret by OCID; Terraform never holds the value (ADR 0013). Protected from deletion |
 | `vault.tf` | A default vault and a software-protected key. Secrets are made in the console |
 | `iam.tf` | Dynamic groups for the VM and the database. The VM reads only the secrets named in `vm_secret_names` and posts metrics in the `namuroh` namespace; the database may inspect, read and create objects in the backup bucket, never delete them (ADR 0009); Object Storage applies the lifecycle rule |
-| `alerts.tf` | The topic `namuroh-alerts` with one email subscription per address (ADR 0015), the Events rule for Oracle's four Always Free warnings (ADR 0001), and a $1 budget |
+| `alerts.tf` | The topic `namuroh-alerts` with one email subscription per address (ADR 0015), the Events rule for Oracle's four Always Free warnings (ADR 0001), a $1 budget, the alarms on the VM's heartbeats, and three on Oracle's own database metrics: more than 24 of the 30 sessions (ADR 0010, #64), that count gone silent, and over 16 GB of the 20 used |
 
-Not here yet: the heartbeat alarms (with the jobs that post them, #90, #94) and VM backups (#69). The VM itself is set up by the scripts in `host/` and `client/` ("The VM's setup", below).
+Not here yet: VM backups (#69). The VM itself is set up by the scripts in `host/` and `client/` ("The VM's setup", below).
 
 ## The first build
 
@@ -38,6 +38,8 @@ The database needs ADMIN's password from a Vault secret that doesn't exist until
 - **The database's sizing fields.** The API accepted `compute_model = "ECPU"`, a count of 2 and 1 TB, and created the database with 1 ECPU and 20 GB. The count of 2 then showed as a change on every plan, so the count is now 1. The storage reads back empty and shows no change.
 - **The dynamic groups' policies** with identity domains: IAM accepted both, naming `'Default'/'<group>'`.
 - **The Events rule** was accepted with its four event types, taken from Oracle's Autonomous Database events page on 2026-12-14. Whether they match Oracle's events shows only when one fires.
+
+Not yet checked: **the database's metrics** (#64). The alarms on sessions and storage read Oracle's `Sessions` and `StorageUsed` (namespace `oci_autonomous_database`), filtered by `resourceId`. Oracle's metrics page doesn't say whether an Always Free database emits them. After the apply, in Metrics Explorer: both have points for production's database, under that dimension's name; `Sessions` matches ADMIN's `select type, count(*) from v$session group by type` closely enough to tell whether it counts Oracle's own sessions, as the 30 does; and `StorageUsed` is in GB. If `Sessions` never arrives, its absence alarm fires an hour after the apply.
 
 ## The VM's setup
 

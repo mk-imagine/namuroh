@@ -207,3 +207,67 @@ resource "oci_monitoring_alarm" "keepalive_stale" {
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true
 }
+
+# Sessions running out (ADR 0010, #64): Always Free allows 30 at once, and at
+# 30 a new connection is dropped without an Oracle error. Oracle's own metric
+# Sessions (namespace oci_autonomous_database, every minute) counts them from
+# the database's side, so it still reports when no new sign-in can get in;
+# nothing on the VM posts it. Its absence alarm, below, also shows whether
+# Oracle emits it for an Always Free database at all: the docs don't say.
+resource "oci_monitoring_alarm" "sessions_high" {
+  count                 = length(oci_database_autonomous_database.namuroh)
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the database is running out of sessions"
+  namespace             = "oci_autonomous_database"
+  # More than 24 of the 30 leaves fewer than the 6 free the nightly backup
+  # waits for, and little for a surge. Oracle's alarms on this namespace take
+  # intervals of 5 minutes or more; 10 minutes of it, so the backup's 3
+  # sessions for 85 s, or a short burst, never fire it alone.
+  query            = "Sessions[5m]{resourceId = \"${oci_database_autonomous_database.namuroh[0].id}\"}.max() > 24"
+  pending_duration = "PT10M"
+  severity         = "CRITICAL"
+  body             = "Production's database has held more than 24 of its 30 sessions for 10 minutes (ADR 0010). At 30 it drops new connections, services answer 503, and the nightly backup waits for 6 free. As ADMIN, see who holds them: select username, count(*) from v$session group by username order by 2 desc. A service over its cap or a pool that doesn't close its idle connections is the usual cause."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+resource "oci_monitoring_alarm" "sessions_silent" {
+  count                 = length(oci_database_autonomous_database.namuroh)
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the database's session count stopped reporting"
+  namespace             = "oci_autonomous_database"
+  # As deployer_silent (ADR 0015): the interval spans more than two of the
+  # metric's points, and the silence must last an hour before it fires. A
+  # stopped database is silent too; Oracle's own warnings say so first.
+  query            = "Sessions[10m]{resourceId = \"${oci_database_autonomous_database.namuroh[0].id}\"}.groupBy(resourceId).absent(3d)"
+  pending_duration = "PT1H"
+  severity         = "CRITICAL"
+  body             = "Oracle hasn't reported production's database's session count for over an hour, so the alarm for running out of sessions can't fire. Check that the database is Available in the console. If it is, see whether the metric Sessions in oci_autonomous_database has any points for it (Monitoring, Metrics Explorer)."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+# The database filling (20 GB on Always Free): Oracle's StorageUsed, in GB,
+# hourly. Bytes, not StorageUtilization's percent, whose 100% is the reserved
+# maximum: the API took 1 TB at creation and reads it back empty (README,
+# "Checked at the first build"), so that percent's base is uncertain.
+resource "oci_monitoring_alarm" "storage_high" {
+  count                 = length(oci_database_autonomous_database.namuroh)
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the database is over 80% full"
+  namespace             = "oci_autonomous_database"
+  # 16 GB is 80% of 20. Two hours, so a late hourly point never leaves the
+  # interval empty.
+  query            = "StorageUsed[2h]{resourceId = \"${oci_database_autonomous_database.namuroh[0].id}\"}.max() > 16"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "Production's database uses over 16 GB of Always Free's 20 GB. When it's full, writes fail. As ADMIN, see what takes the space: select owner, segment_name, round(sum(bytes)/1e9, 2) gb from dba_segments group by owner, segment_name order by 3 desc fetch first 20 rows only. Dropped tables in the recycle bin count too: select owner, count(*) from dba_recyclebin group by owner."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
