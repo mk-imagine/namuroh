@@ -33,7 +33,7 @@ v2 targets each of these. Phase 0 checks that the replacement pieces actually wo
 | namuroh runs in its own OCI tenancy, `namuroh`, apart from namurim's `qweezy` | 2026-12-10 |
 | The `namuroh` tenancy holds production only. Development databases, Phase 0's included, go in the `qweezy` tenancy beside namurim (compartment `namuroh-dev`). Production data never leaves `namuroh` (see ADR 0001) | 2026-12-10 |
 | A $1 monthly budget on the whole tenancy (`namuroh-any-spend`) emails the tenancy's sign-in address on any actual spend (1%, about a cent) and on a forecast of $1. Created in the console; Phase 1's Terraform takes it over | 2026-12-10 |
-| VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6) | 2026-12-10 |
+| VMs get backups eventually: rotating volume backups within Always Free's 5, always leaving at least 1 slot free (Phase 1; see open question 6). *Superseded 2026-12-16 (#69):* no scheduled VM backups; the VM is rebuilt instead (#163) | 2026-12-10 |
 | Every Always Free database gets a daily keep-alive query, as a user that can only sign in, plus Oracle's stop and deletion warnings by email. Always Free stops a database after 7 days without activity, and may delete one that stays stopped for 90 days. `namuroh-dev`'s runs on namurim (namurim decision 59). Production's runs on production's own server (Phase 1) | 2026-12-10 |
 | All development in Docker; nothing installed on the host | Standing rule |
 | The gateway handles browser sign-in; services only check tokens against the provider's published keys (ADRs 0006, 0007) | 2026-12-11 (proposed 2026-12-07) |
