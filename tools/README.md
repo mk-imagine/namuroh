@@ -7,5 +7,6 @@ Tools that run in CI or the deploy, not as services. Layout: ADR 0012.
 - `conformance/`: the conformance suite every service passes in CI (#37): ADR 0007's token checks and ADR 0008's body checks, black box.
 - `browser/`: the browser test (#34): Playwright signs in through Caddy and the gateway over HTTPS, uses whoami, survives a restart, and signs out; it also checks Caddy's redirects, HSTS and rate limits (#35, #36).
 - `keycloak-driver/`: keeps Keycloak's Oracle driver at the version Keycloak names (ADR 0016): a CI check, and the update Dependabot's Keycloak PRs get.
+- `dependabot/`: the check that `.github/dependabot.yml` lists every manifest's folder (ADR 0016), so a new service's pins get their PRs.
 - `release/`: releasing images after a merge to `main` (#91, ADR 0011): which images changed, signing their digests with cosign, and verifying them.
 - `stack.sh`: starts and stops the local stack (`compose.yaml`).

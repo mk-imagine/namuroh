@@ -12,7 +12,9 @@
 #      shell only through environment variables, never through ${{ }}.
 # The PR's Dockerfile is read through the API as data, and the new one written
 # back through the API. A commit pushed with this token doesn't start CI, so
-# the PR's checks then need one click to run again.
+# the PR's checks then need one click to run again. The commit says
+# [dependabot skip], so Dependabot still rebases the PR, over this commit,
+# and this workflow then pushes it again.
 name: Keycloak driver
 
 on:
@@ -66,7 +68,7 @@ jobs:
             *) exit "$status" ;;
           esac
           gh api --method PUT "repos/$REPO/contents/$FILE" \
-            -f message="deps: Oracle's driver files at the version Keycloak names (ADR 0016)" \
+            -f message="deps: Oracle's driver files at the version Keycloak names (ADR 0016) [dependabot skip]" \
             -f content="$(base64 -w0 "$work")" \
             -f sha="$blob" \
             -f branch="$HEAD_REF" >/dev/null

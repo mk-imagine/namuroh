@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named. **Revised 2026-12-16** (proposed and accepted the same day): CI checks that `dependabot.yml` lists every manifest's folder; the driver commit says `[dependabot skip]` (#72).
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -15,7 +15,7 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
 ## Decision
 
 **Dependabot updates everything it supports,** from `.github/dependabot.yml`:
-- `docker` for every Dockerfile's `FROM` (tag and digest, quay.io included), `gomod`, `pip` (`requirements.in` compiled with hashes by pip-compile) and `github-actions`; `cargo` and `npm` as those services arrive. Each service or tool adds its folders to the file when it arrives.
+- `docker` for every Dockerfile's `FROM` (tag and digest, quay.io included), `gomod`, `pip` (`requirements.in` compiled with hashes by pip-compile) and `github-actions`; `cargo` and `npm` as those services arrive. Each service or tool adds its folders to the file when it arrives; CI's `dependabot` job fails a PR whose `Dockerfile`, `go.mod`, `Cargo.toml`, `requirements.in` or `package.json` folder isn't listed, or whose listed folder has no such manifest (revision 2026-12-16).
 - One PR per dependency, so a break is reverted alone. **GitHub Actions updates come as one PR,** since they're low-risk.
 - **Weekly,** on Monday mornings, Pacific time. Dependabot holds each new release back by its default 3 days.
 - **Oracle Free isn't updated by Dependabot.** The local image follows the release production runs (ADR 0001), by hand. `compose.yaml` gets the `docker-compose` ecosystem, with Oracle Free ignored, once it holds an image Dependabot should update, such as Redis's.
@@ -29,7 +29,7 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
     1. **It runs for Dependabot's PRs only:** the PR's author must be `dependabot[bot]`, so a PR that edits the Dockerfile by hand never triggers it.
     2. **The tag is untrusted text until checked:** it must match a strict version pattern (such as `26.8.2`) before it goes into a URL or a command.
     3. **It never checks out or runs the PR's code,** and never puts a PR's fields into a shell command through `${{ … }}`; values go through environment variables.
-  - A commit pushed with the workflow's token doesn't start CI on its own, so the PR's CI then waits for one click to run again. Keycloak's releases are about monthly; a GitHub App's token can remove the click later.
+  - A commit pushed with the workflow's token doesn't start CI on its own, so the PR's CI then waits for one click to run again. Keycloak's releases are about monthly; a GitHub App's token can remove the click later. The commit says `[dependabot skip]`, since Dependabot otherwise stops rebasing a PR once another commit is pushed to it; Dependabot then rebases over the commit, and the workflow pushes it again (revision 2026-12-16).
   - If the new release names the same driver version, the workflow does nothing.
 
 **Renovate isn't used.**
@@ -52,6 +52,8 @@ Also found:
 - With the workflow's own token, GitHub creates a PR's runs in an approval-required state; an App's or a personal token lets them run automatically.
 
 Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependabot schema (0.40.0), which fails a copy with a wrong interval. GitHub's docs don't say how Dependabot keeps pip-compile's hashes, which Python it compiles with, or which compose files its `docker-compose` ecosystem reads; the first `pip` PRs show the first two.
+- Dependabot stops rebasing a PR once extra commits are pushed to it, unless their messages say `[dependabot skip]` (GitHub's docs, "Managing pull requests for dependency updates", read 2026-12-16).
+- First runs: a cargo update in the gateway (#116); Dependabot's Keycloak digest PR (#132) ran the driver workflow, which found the driver matching, and CI's `keycloak` job, with the driver check and the upgrade test passing. No Keycloak release has yet changed the driver.
 
 ## Consequences
 
@@ -59,7 +61,7 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 - **Bot PRs never see secrets.** If a test on a bot PR ever needs one, it goes in Dependabot's own store, decided then.
 - **A Keycloak PR whose driver changes waits for a click** before its CI runs again.
 - **Driver fixes released between Keycloak releases wait for Keycloak's next release,** about a month at most. A driver release that fixes a security problem can still be taken by hand, as a PR that changes the driver alone; the CI check then fails, so that PR states why it differs from Keycloak's version.
-- **#72 closes in Stage 1,** once each mechanism has opened a PR and CI ran the matching test on it.
+- **#72 closes in Stage 1,** once each mechanism has opened a PR and CI ran the matching test on it. No service pins `oracledb` yet (the gateway uses no database), so its first PR waits for the first Rust database service; that part moves to that service's issue.
 
 ## Alternatives considered
 
@@ -73,5 +75,6 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 
 - **The driver workflow and its CI check** (#72). *Built (revision 2026-12-13):* `tools/keycloak-driver/driver.py` (`check` and `update`), the check in CI's `keycloak` job, and `.github/workflows/keycloak-driver.yml`. Central publishes a SHA-256 beside each driver jar from 23.26.2 on; `update` refuses a jar without one. Not yet seen on a real Dependabot PR: #72 stays open until one arrives.
 - **keycloak-config-cli follows Keycloak too** (ADR 0004, #20): its tag names the Keycloak release it was tested against (`6.6.0-26.8.1`). Dependabot updates it, but nothing yet checks that its release matches Keycloak's.
+- **The `oracledb` pin's first PR** (#72): the first Rust service that pins it lists its folder in `dependabot.yml` (CI checks) and runs its database tests against Oracle Free in its own CI job, whose paths include its `Cargo.toml` and `Cargo.lock`.
 - **Which driver version to follow.** *Decided (revision 2026-12-13):* the one Keycloak's `pom.xml` names.
 - **A driver differing from Keycloak's on purpose,** as in a security fix taken by hand: how the CI check lets such a PR through. Not designed yet.

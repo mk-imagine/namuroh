@@ -277,10 +277,26 @@ jobs:
       - name: Deploys from signed records, with a throwaway registry (#92)
         run: deploy/deployer/test.sh
 
+  # Every PR: a new service's manifests must be in dependabot.yml, so its pins,
+  # such as the Rust oracledb crate's, get a PR for each release (ADR 0016, #72).
+  dependabot:
+    name: dependabot
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: dependabot.yml lists every manifest's folder
+        run: |
+          python3 -m unittest discover -s tools/dependabot -p 'test_*.py'
+          python3 tools/dependabot/check_coverage.py
+
   ci:
     name: ci
     if: always()
-    needs: [changes, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra, release, deployer]
+    needs: [changes, dependabot, migrate, contracts, whoami, conformance, keycloak, gateway, browser, infra, release, deployer]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
