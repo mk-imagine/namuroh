@@ -41,6 +41,10 @@ What it taught, each now fixed and checked:
 | `whoami` exists to prove the platform, and can be deleted later | 2026-12-11 (Phase 1) |
 | No standing staging environment | 2026-12-12 (Phase 1, #66) |
 | No scheduled VM backups; the VM is rebuilt instead | 2026-12-16 (#69) |
+| The public site is a single-page app, served as a service of its own | 2026-12-16 |
+| `whoami` stays, as the platform's canary: the drill's sign-in check and the conformance suite's reference service. It holds no sessions while idle | 2026-12-16 |
+| The session budget for four or more services is settled in Stage 0, by measurement, before the first Python or TypeScript service | 2026-12-16 |
+| v1's discussion-session assignment is not an early feature; it will be redesigned from scratch | 2026-12-16 |
 
 ---
 
@@ -52,7 +56,7 @@ Each stage ends in production, with the platform's checks covering it: backups, 
 
 - **The features, and the order to build them** (open question 1). For each, its data model as a migration, and its contract, before any handler.
 - **Which language serves which feature** (open question 2).
-- **The session budget, again.** Every service takes its cap from the 30 (ADR 0010). Python's and Node's pools keep idle sessions, where Rust's and Go's hand them back. So the budget, not the VM, likely limits how many services run at once. Plan each new cap before its service.
+- **The session budget, again** (decided 2026-12-16: settled here, by measurement). Every service takes its cap from the 30 (ADR 0010). Python's and Node's pools keep idle sessions, where Rust's and Go's hand them back. So the budget, not the VM, likely limits how many services run at once. A spike measures what one Python and one Node pool hold against Oracle Free, idle and busy. Then the budget is planned for every Phase 2 service, with Keycloak, the runner and the backup. If it doesn't fit, choose between pooled sessions (ADR 0010's DRCP option) and a second database, before Stage 1.
 - **Rust and TypeScript token libraries** (#39), and whether TypeScript at a trust boundary needs a runtime validator (#48).
 - **Contract servers in Rust and TypeScript** (#44).
 - **CI's images off Docker Hub,** or through a mirror, if pulls keep failing.
@@ -71,7 +75,7 @@ The same list, in Python. Its pool also keeps idle sessions.
 
 ### Stage 4 — The public site
 
-What users see at `namuroh.com`: how it's built and served (open question 3), and how it reaches the services through the gateway.
+What users see at `namuroh.com`: a single-page app, served as a service of its own (decided 2026-12-16), calling the services' contracts through the gateway with types generated from them (ADR 0008). To settle: the framework, how the gateway serves it beside the API, and its browser tests.
 
 Stages 1–3 can run in any order, and two can run at once if their features don't share a data model.
 
@@ -104,6 +108,6 @@ These stay in the `Later` milestone unless a stage needs them:
 
 1. **Which features come first?** What v1 did that v2 should do first, and what's new. The plan's stages wait on this.
 2. **Which language for which feature?** Or is it one stage per language whatever the feature, as above?
-3. **The public site:** a TypeScript front end served through the gateway, server-rendered pages from a service, or something else?
-4. **`whoami`:** keep it as the platform's canary, or delete it once a real Go service exists?
-5. **The budget's headroom:** whether four or five services with Keycloak fit in the 30 sessions, with Python's and Node's pools holding theirs. It decides whether a second Always Free database, or ADR 0010's pooled sessions, is needed before Stage 3.
+3. **The public site.** *Decided 2026-12-16:* a single-page app, served as a service.
+4. **`whoami`.** *Decided 2026-12-16:* kept.
+5. **The budget's headroom.** *Decided 2026-12-16:* settled in Stage 0, by measurement.
