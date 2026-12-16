@@ -151,11 +151,13 @@ func retryable(err error) bool {
 // conn takes a connection from the pool. When the database refuses a new
 // one, it retries with backoff for up to retryFor, then gives up with
 // errUnavailable (#62). The database refuses one when the runtime user is at
-// its profile cap (ORA-02391) or all 30 sessions are taken (the connection is
-// dropped). Only taking a connection is retried, never a statement, so
-// nothing runs twice, and sign-in errors waiting won't fix aren't retried.
-// When the pool is full, conn waits for a free
-// connection until ctx ends, then also returns errUnavailable.
+// its profile cap (ORA-02391) or all 30 sessions are taken. A full database
+// gives no Oracle error: it resets the connection (go-ora: "read: connection
+// reset by peer", a *net.OpError), and the listener then answers ORA-12523
+// until a session is free. Only taking a connection is retried, never a
+// statement, so nothing runs twice, and sign-in errors waiting won't fix
+// aren't retried. When the pool is full, conn waits for a free connection
+// until ctx ends, then also returns errUnavailable.
 func conn(ctx context.Context, db *sql.DB, retry time.Duration, log *slog.Logger) (*sql.Conn, error) {
 	deadline := time.Now().Add(retry)
 	wait := 100 * time.Millisecond
