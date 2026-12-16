@@ -240,7 +240,7 @@ resource "oci_monitoring_alarm" "keycloak_restarts" {
   query                 = "keycloak_restarts[2h]{source = \"backup-check\"}.max() > 0"
   pending_duration      = "PT5M"
   severity              = "CRITICAL"
-  body                  = "Production's Keycloak exited on its own in the last hour, and Docker restarted it; sign-ins failed meanwhile. An OOM kill sends its own alarm too. Over WireGuard: sudo docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' namuroh-keycloak-1; sudo docker logs --since 2h namuroh-keycloak-1 2>&1 | grep -iE 'OutOfMemoryError|ERROR' | tail."
+  body                  = "Production's Keycloak exited on its own in the last hour, and Docker restarted it; sign-ins failed meanwhile. An OOM kill sends its own alarm too. Over WireGuard: sudo docker inspect namuroh-keycloak-1 | grep -E '\"(RestartCount|StartedAt)\"'; sudo docker logs --since 2h namuroh-keycloak-1 2>&1 | grep -iE 'OutOfMemoryError|ERROR' | tail."
   message_format        = "ONS_OPTIMIZED"
   destinations          = [oci_ons_notification_topic.alerts.id]
   is_enabled            = true
