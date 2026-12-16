@@ -19,7 +19,11 @@
 #   can't run each stop the deploy with nothing changed;
 #   after a "reboot" (every container stopped, every secret file gone), the
 #   next run repairs the running release, without its migrations;
-#   every run posts its heartbeat: 1 when it ended well, 0 when it failed.
+#   every run posts its heartbeat: 1 when it ended well, 0 when it failed;
+#   and keycloak_up (#175): 1 while Keycloak runs and its latest healthcheck
+#   passed, 0 when its healthcheck fails or it's stopped and the run can't
+#   start it, and nothing at all from a pass that finds a deploy holding the
+#   lock, as while an owner run has Keycloak stopped.
 # Its own registry, keys, Compose project and volumes, removed afterward.
 # Needs only Docker (and python3, flock, which a VM has).
 set -eu
@@ -142,7 +146,17 @@ ok() { deployer "$@"; }
 refused() { ! deployer "$@"; }
 is() { [ "$1" = "$2" ]; }
 # The last heartbeat posted (ADR 0015): 1 for a run that ended well, 0 not.
-beat() { [ "$(tail -1 "$WORK/heartbeats" 2>/dev/null)" = "$1" ]; }
+posted() { grep "^$1 " "$WORK/heartbeats" 2>/dev/null | tail -1; }
+beat() { [ "$(posted deploy_ok)" = "deploy_ok $1" ]; }
+# The last keycloak_up posted (#175).
+up() { [ "$(posted keycloak_up)" = "keycloak_up $1" ]; }
+beats() { wc -l < "$WORK/heartbeats"; }
+# The runtime Keycloak's container, and its latest healthcheck's exit code.
+keycloak() { docker ps -q --filter "label=com.docker.compose.project=$RUN_ID" --filter label=com.docker.compose.service=keycloak | head -1; }
+last_check() {
+  docker inspect --format '{{with .State.Health}}{{range .Log}}{{.ExitCode}} {{end}}{{end}}' "$(keycloak)" | awk '{ print $NF }'
+}
+check_is() { for _ in $(seq 30); do [ "$(last_check)" = "$1" ] && return 0; sleep 1; done; return 1; }
 
 C1=1111111111111111111111111111111111111111 C2=2222222222222222222222222222222222222222
 C3=3333333333333333333333333333333333333333 C4=4444444444444444444444444444444444444444
@@ -155,11 +169,41 @@ check "first deploy: migrations, owner run, Keycloak, realm, whoami with its sec
   added_is "migrate v1" "keycloak-owner v1" "keycloak v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
 check "first deploy: R1 is current" is "$(current)" "$R1"
 check "first deploy: its heartbeat says it ended well" beat 1
+check "first deploy: keycloak_up 1" up 1
 check "the secret's file: readable by the container, in a folder only the deployer opens" \
   is "$(stat -c '%a' "$WORK/secrets" "$WORK/secrets/whoami_secret" | tr '\n' ' ')" "700 444 "
 mark
 check "a second run: up to date" ok
 check "a second run: nothing ran" added_is ""
+
+# Keycloak running, but failing its healthcheck (#175): its stand-in's
+# readiness file gone. Docker's own status stays healthy for 30 retries.
+docker exec "$(keycloak)" rm /tmp/ready
+check "Keycloak failing its healthcheck: Docker's log shows it" check_is 1
+check "Keycloak failing its healthcheck: the run is up to date" ok
+check "  ... posting deploy_ok 1" beat 1
+check "  ... and keycloak_up 0" up 0
+check "  ... saying why" said "Keycloak isn't ready"
+docker exec "$(keycloak)" touch /tmp/ready
+check "Keycloak passing again: Docker's log shows it" check_is 0
+check "Keycloak passing again: the run is up to date" ok
+check "  ... and posts keycloak_up 1" up 1
+
+# A deploy holding the lock, with Keycloak stopped as its owner run stops it:
+# the timer's pass skips, and posts nothing, so no false 0.
+docker stop "$(keycloak)" >/dev/null
+exec 8>"$WORK/state/lock"
+flock -n 8
+before="$(beats)"
+check "a deploy holding the lock, Keycloak stopped: the pass skips" refused
+check "  ... saying why" said "another deploy is running"
+check "  ... and posts nothing, so no keycloak_up 0" is "$(beats)" "$before"
+exec 8>&-
+mark
+check "the lock released: the run repairs the stopped Keycloak" ok
+check "  ... saying so" said "which lacks: service keycloak"
+check "  ... starting Keycloak, then its realm" added_is "keycloak v1" "keycloak-config v1"
+check "  ... and posts keycloak_up 1" up 1
 
 R2="$(release A "$C2" release migrate=v2-1 whoami=v2-1)"
 mark
@@ -207,11 +251,15 @@ check "Keycloak rebuilt at v1: R4 is current" is "$(current)" "$R4"
 # Another key's record can't build on ours, nor ours on it: all four images.
 release B "$C5" release keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
 mark
+# Keycloak stopped, and a run that fails before it could start it again.
+docker stop "$(keycloak)" >/dev/null
 check "a record signed with another key: refused" refused
 check "a record signed with another key: said why" said "the record doesn't verify"
 check "a record signed with another key: nothing ran" added_is ""
 check "a record signed with another key: R4 still current" is "$(current)" "$R4"
 check "a record signed with another key: its heartbeat says it failed" beat 0
+check "a record signed with another key, Keycloak stopped: keycloak_up 0" up 0
+check "  ... saying why" said "Keycloak isn't running"
 
 release A "$C5" privileged keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
 check "privileged mode: refused by the allowlist" refused
@@ -232,7 +280,9 @@ check "a probe that can't run: said why" said "couldn't check whether a containe
 check "a probe that can't run: nothing ran" added_is ""
 settings 192.0.2.1 80
 check "the endpoint out of reach again: R6 deploys" ok
-check "the endpoint out of reach again: whoami v3" added_is "migrate v2" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+check "the endpoint out of reach again: Keycloak started again, then whoami v3" \
+  added_is "migrate v2" "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+check "the endpoint out of reach again: keycloak_up 1" up 1
 
 # A reboot: /run is emptied, so the secrets are gone, and every container
 # has stopped.
@@ -249,6 +299,7 @@ check "after the repair: up to date" ok
 check "after the repair: said so" said "up to date"
 check "after the repair: nothing ran" added_is ""
 check "after the repair: its heartbeat says it ended well" beat 1
+check "after the repair: keycloak_up 1" up 1
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

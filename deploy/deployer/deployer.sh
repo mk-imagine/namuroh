@@ -65,23 +65,52 @@ flock -n 9 || die "another deploy is running"
 # every run fails for a while, one when it stops arriving at all, as when
 # the VM is gone. Posted with Oracle's CLI on the host's network, through the
 # VM's instance principal. No COMPARTMENT_ID: no heartbeat (HEARTBEAT_FILE
-# collects them instead, for tests).
-heartbeat() {
-  if [ -n "${HEARTBEAT_FILE:-}" ]; then echo "$1" >> "$HEARTBEAT_FILE"; return 0; fi
+# collects them instead, "NAME VALUE" lines, for tests).
+heartbeat() { # NAME VALUE...
+  if [ -n "${HEARTBEAT_FILE:-}" ]; then
+    while [ $# -ge 2 ]; do echo "$1 $2" >> "$HEARTBEAT_FILE"; shift 2; done
+    return 0
+  fi
   [ -n "${COMPARTMENT_ID:-}" ] || return 0
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)" data=""
+  while [ $# -ge 2 ]; do
+    data="$data${data:+, }{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"$1\", \"dimensions\": {\"source\": \"deployer\"}, \"datapoints\": [{\"timestamp\": \"$now\", \"value\": $2}]}"
+    shift 2
+  done
   docker run --rm --network host "$OCI_CLI_IMAGE" monitoring metric-data post --auth instance_principal \
     --endpoint "https://telemetry-ingestion.${OCI_REGION:?set OCI_REGION}.oraclecloud.com" \
-    --metric-data "[{\"namespace\": \"namuroh\", \"compartmentId\": \"$COMPARTMENT_ID\", \"name\": \"deploy_ok\", \"dimensions\": {\"source\": \"deployer\"}, \"datapoints\": [{\"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"value\": $1}]}]" \
-    >/dev/null 2>&1 || echo "deployer: couldn't post its heartbeat" >&2
+    --metric-data "[$data]" >/dev/null 2>&1 || echo "deployer: couldn't post its heartbeat" >&2
+}
+
+# keycloak_up (#175), posted with every heartbeat: 1 when the runtime
+# Keycloak's container is running and its latest healthcheck passed (HTTP
+# 200 from /health/ready, every 5 s: production's compose file), else 0.
+# The latest result, from Docker's health log, not Docker's health status:
+# with the 60 retries its start needs, the status turns unhealthy only after
+# 5 to 10 minutes of failures. It runs here, holding the lock, so it never
+# sees a deploy's owner run stop Keycloak on purpose; a pass that finds the
+# lock taken exits above, posting nothing.
+keycloak_up() {
+  kc="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" \
+    --filter label=com.docker.compose.service=keycloak 2>/dev/null | head -1)" || kc=""
+  state=""
+  [ -z "$kc" ] || state="$(docker inspect --format \
+    '{{.State.Status}}{{with .State.Health}}{{range .Log}} {{.ExitCode}}{{end}}{{end}}' "$kc" 2>/dev/null)" || state=""
+  case "$state" in
+    running*' 0') echo 1 ;;
+    '') echo "deployer: Keycloak isn't running" >&2; echo 0 ;;
+    *) echo "deployer: Keycloak isn't ready (state, then its last healthchecks' exit codes: $state)" >&2; echo 0 ;;
+  esac
 }
 
 # This run's scratch space, in memory where /run is: the registry sign-in
-# lives here, never on disk. On the way out, the heartbeat, then the scratch
-# space goes.
+# lives here, never on disk. On the way out, the heartbeat and keycloak_up,
+# then the scratch space goes.
 WORK="$(mktemp -d "${RUN_DIR:-/run}/namuroh-deployer.XXXXXX")"
 finish() {
   rc=$?
-  if [ "$rc" -eq 0 ]; then heartbeat 1; else heartbeat 0; fi
+  if [ "$rc" -eq 0 ]; then ok=1; else ok=0; fi
+  heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)"
   rm -rf "${WORK:?}"
   exit "$rc"
 }
