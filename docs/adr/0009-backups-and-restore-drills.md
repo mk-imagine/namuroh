@@ -1,6 +1,6 @@
 # ADR 0009: Backups and restore drills
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested. **Revised again 2026-12-15** (proposed): a restore into a fresh database runs the admin folder first, with the release's runner, then imports; the drill does the same and checks that a migration run then finds nothing to apply (#52). **Revised 2026-12-15** (proposed and accepted the same day): the keep-alive user comes from the admin folder, so a restore recreates nothing by hand (#90). **Revised 2026-12-16** (proposed and accepted the same day): rotating the dump password (#57). **Revised again 2026-12-16** (proposed and accepted the same day): the drill's times live on the data volume, so a rebuilt VM keeps the drill's age (#165).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-14** (proposed and accepted the same day): production's job, its hour, lock and retries, retention in two tiers, and the outside check (#94, #49, #50, #56, #59, #60). **Revised again 2026-12-14** (proposed and accepted the same day): as built, and the outside check hourly. **Revised again 2026-12-15** (proposed and accepted the same day): the restore drill, scripted, on the VM, monthly, against a fingerprint taken at backup (#51). **Revised again 2026-12-15** (proposed and accepted the same day): a restore creates the users' profiles first; the drill's quota and slot, tested. **Revised again 2026-12-15** (proposed): a restore into a fresh database runs the admin folder first, with the release's runner, then imports; the drill does the same and checks that a migration run then finds nothing to apply (#52). **Revised 2026-12-15** (proposed and accepted the same day): the keep-alive user comes from the admin folder, so a restore recreates nothing by hand (#90). **Revised 2026-12-16** (proposed and accepted the same day): rotating the dump password (#57). **Revised again 2026-12-16** (proposed and accepted the same day): the drill's times live on the data volume, so a rebuilt VM keeps the drill's age (#165). **Revised a third time 2026-12-16** (proposed and accepted the same day): the in-place restore tested on Always Free (#54).
 **Spike:** S5. Results in `spikes/s5/README.md`.
 
 ## Context
@@ -83,8 +83,11 @@ The plan's pass criterion: the restore produces identical data and a working sig
   | **The database itself** (terminated, unusable, or its tenancy in trouble) | **A fresh Autonomous Database,** which becomes the live one | Kept until the new one is checked, then deleted |
 
 - **In place, one service:** import only its schema, with `TABLE_EXISTS_ACTION=REPLACE`. The other schemas and Keycloak keep running.
-  - Data Pump reports `ORA-31684` (the user already exists) and "completed with 1 error(s)". That error is expected; any other is a failure.
-  - Tested on Oracle Free only.
+  - Expected errors: `ORA-31684` (the user already exists), and on Autonomous Database also `ORA-39111` (its password history skipped). So "completed with 2 error(s)" on Autonomous Database, 1 on Oracle Free. Any other error is a failure.
+  - The runtime user's grants are schema privileges held by that user. They aren't in the schema's export, and `REPLACE` leaves them in place. Check them in `dba_schema_privs`.
+  - System-generated names change: constraints, their indexes, and the identity sequence. The identity restarts at the highest ID plus 1. Compare objects by table and type, not by name.
+  - A dump taken by hand for it sets an `ENCRYPTION_PASSWORD`, as the nightly job does. Without one, Data Pump warns `ORA-39173` and writes the data unencrypted.
+  - Tested on Oracle Free (S5) and on Always Free (#54, 2026-12-16). Production's step-by-step runbook is #184.
 - **Into a fresh database:**
   1. Create it, in the second Always Free slot. Give it read-only access to the bucket through a dynamic group of its own, and the VM's address on its access list.
   2. Run the admin folder alone with the release's runner (`migrate apply --admin-only`, with the deployer's settings), then, as ADMIN, import the latest backup, with the dump password from the password manager. Run the drill's checks (below), and a full migration run, which must find nothing to apply.
@@ -184,6 +187,7 @@ S5, 2026-12-10. Locally on a Mac (arm64, Docker, Oracle Free 23.26.4); in the cl
 | Object Storage | The nightly job, end to end, in 71 s, leaving nothing in `DATA_PUMP_DIR`. The database's delete was refused, and the object stayed. A downloaded copy matched the bucket's MD5 |
 | Restoring onto Oracle Free | Refused: `ORA-39405` (time zone file 47 into 46) |
 | One service in place, locally | `svc_go` identical to the source again after half its rows were deleted; its runtime user kept its grants; Keycloak kept serving sign-ins |
+| One service in place, Always Free (#54, 2026-12-16) | namuroh-dev: whoami's schema identical again after half of its 302 notes were deleted. Users, grants and quota unchanged. A second session read Keycloak's schema every 0.5 s through the import: 37 reads, no errors. Export 72 s, import 12 s |
 
 **Times and sizes:**
 
@@ -193,7 +197,7 @@ S5, 2026-12-10. Locally on a Mac (arm64, Docker, Oracle Free 23.26.4); in the cl
 | Export | 36–40 s | About 73 s; 123 s the first time |
 | Dump | 6.3–7.4 MB, uncompressed | 34.6 MB plain; 7.0 MB compressed, with or without encryption |
 | Nightly job, with the upload | | 71 s |
-| Import | 26 s; one schema in place, 18 s | 69 s |
+| Import | 26 s; one schema in place, 18 s | 69 s; one schema in place, 12 s (#54) |
 | Drill, from the download to the sign-in | | 94 s, plus about 3 minutes to create the database |
 
 The times are mostly Data Pump's fixed cost of starting a job.
