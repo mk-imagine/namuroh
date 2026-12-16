@@ -1,6 +1,6 @@
 # ADR 0015: The alert channel
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped. **Revised 2026-12-15** (proposed and accepted the same day): a daily or monthly job's age is posted by the hourly check (#90). **Revised 2026-12-16** (proposed and accepted the same day): Oracle's own metrics for the database's sessions and storage (#64).
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-15** (proposed and accepted the same day): what `absent()` means, after the absence alarms flapped. **Revised 2026-12-15** (proposed and accepted the same day): a daily or monthly job's age is posted by the hourly check (#90). **Revised 2026-12-16** (proposed and accepted the same day): Oracle's own metrics for the database's sessions and storage (#64). **Revised again 2026-12-16** (proposed and accepted the same day): Keycloak's memory (#24); a count posted as each hour's increase fires once and clears, so it neither flaps nor stays firing; the database's metrics verified in production.
 **Spike:** the alerts spike (#80). Results in `spikes/alerts/README.md`.
 
 ## Context
@@ -83,12 +83,12 @@ Oracle's docs (read 2026-12-12):
 ## Not yet verified
 
 - That Oracle's Always Free database warnings arrive through an Events rule (ADR 0001). The events haven't fired yet.
-- That Oracle emits `oci_autonomous_database` metrics for an Always Free database, and what `Sessions` counts.
+- That Oracle emits `oci_autonomous_database` metrics for an Always Free database, and what `Sessions` counts. *Verified 2026-12-16 (#64):* it does, every minute for `Sessions` and hourly for storage; `Sessions` counts every user session toward the 30, Oracle's scheduler and Data Pump sessions included, and no background processes.
 - Whether Oracle's budget event (`com.oraclecloud.budgets.createtriggeredalert`) could also bring budget alerts to the topic.
 
 ## Open for Phase 1
 
-- **Each check's metric, threshold and window:** backup age (#50), the session count (*done, revision 2026-12-16:* Oracle's `Sessions`, more than 24 for 10 minutes, #64), Keycloak's memory (#24), the certificate's days left (ADR 0014), and the subscription count.
+- **Each check's metric, threshold and window:** backup age (#50), the session count (*done, revision 2026-12-16:* Oracle's `Sessions`, more than 24 for 10 minutes, #64), Keycloak's memory (*done, revision 2026-12-16:* six values from the hourly check, `source = backup-check`; samples for the heap and anonymous ratios, hourly increases for OOM kills, restarts, full GCs and GC pause time, with an absence alarm of their own, since they stop when Keycloak does while the check keeps posting, #24), the certificate's days left (ADR 0014), and the subscription count.
 - **The VM's policy statements,** limited to the `namuroh` metric namespace and the topic.
 - **Severity, and repeats:** whether a firing alarm emails again until it clears.
 - **The Events rule** for production's database warnings, created with the database.
