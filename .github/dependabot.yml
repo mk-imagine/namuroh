@@ -2,7 +2,9 @@
 # CI, so a break is reverted alone. GitHub Actions updates come grouped, as
 # they're low-risk. Dependabot holds each new release back 3 days by default.
 #
-# Each service or tool adds its folders here when it arrives. Oracle Free in
+# Each service or tool adds its folders here when it arrives; CI's dependabot
+# job fails a PR whose Dockerfile, go.mod, Cargo.toml, requirements.in or
+# package.json folder isn't listed (tools/dependabot). Oracle Free in
 # compose.yaml isn't updated here: it follows the release production runs,
 # by hand (ADR 0001).
 version: 2
@@ -38,6 +40,8 @@ updates:
     commit-message:
       prefix: deps
 
+  # An exact pin (`=`), such as the Rust oracledb crate's beta (ADR 0002),
+  # stays exact; a prerelease pin is offered newer prereleases too.
   - package-ecosystem: cargo
     directories:
       - /services/gateway
