@@ -1,6 +1,6 @@
 # ADR 0010: The connection budget
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62). **Revised 2026-12-15** (proposed and accepted the same day): `one_session` for `keepalive`, and the keep-alive's retries (#90).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62). **Revised 2026-12-15** (proposed and accepted the same day): `one_session` for `keepalive`, and the keep-alive's retries (#90). **Revised 2026-12-16** (proposed and accepted the same day): the alert before the sessions run out (#64).
 **Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
 
 ## Context
@@ -122,5 +122,5 @@ It could be revisited for Rust services alone.
 - **The Rust crate's idle timeout,** and each language's pool tested against its profile cap. *Go's is done (revision 2026-12-13):* #12.
 - **The retry on a refused connection** in each language: which error each driver raises, and for how long to retry. *Go's is done (revision 2026-12-13):* `ORA-02391` at the cap, retried for 3 s (#62). Its error when all 30 sessions are taken isn't seen yet; any error taking a connection is retried the same way.
 - **Database Actions and other console tools:** whether they take sessions from the 30. Untested.
-- **An alert before the database fills,** for example the keep-alive reporting the session count.
+- **An alert before the database fills.** *Done (revision 2026-12-16):* Oracle's `Sessions` metric, alarmed above 24 of 30 for 10 minutes, fewer than the backup's 6 free, with an absence alarm (#64). Whether it counts Oracle's own sessions is checked in production.
 - **Overlapping deploys:** an idle old version holds nothing, so old and new might share the cap with retries. Untested.

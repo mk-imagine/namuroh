@@ -113,6 +113,10 @@ To run one now, and follow it:
 ssh namuroh 'sudo systemctl start namuroh-keepalive; sudo journalctl -u namuroh-keepalive -n 20'
 ```
 
+## The database's sessions and storage
+
+Nothing on the VM reports them: Oracle posts its own metrics for the database, and three alarms read them (`infra/alerts.tf`, #64). **The database is running out of sessions** fires after 10 minutes above 24 of Always Free's 30 (ADR 0010): fewer than the 6 free the nightly backup waits for. **The database's session count stopped reporting** fires after an hour without that metric. **The database is over 80% full** fires above 16 GB of the 20. Each email says what to query as ADMIN.
+
 ## Rolling back
 
 A rollback redeploys the release that ran before the current one (#93). It's for a release that broke something a fix can't reach soon. It's not for bad data: a rollback changes only which images run.
