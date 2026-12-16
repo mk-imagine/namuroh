@@ -15,7 +15,8 @@
 #      user in through it (drill.py keycloak);
 #   5. deletes the database, whether the checks passed or not;
 #   6. posts drill_ok, 1 or 0, and on a pass records its time for the
-#      hourly check's drill_age_days (backup-age.sh).
+#      hourly check's drill_age_days (backup-age.sh), in DATA_STATE_DIR, on
+#      the data volume, so it outlives the VM (#165).
 # The VM may manage Autonomous Databases in namuroh-drill only, whose quota
 # allows one Always Free database and nothing paid (infra/drill.tf).
 set -euo pipefail
@@ -29,6 +30,7 @@ set +a
 : "${STATE_DIR:?}" "${SETTINGS_FILE:?}" "${VAULT_ID:?}" "${OCI_REGION:?}" "${COMPARTMENT_ID:?}"
 : "${DRILL_COMPARTMENT_ID:?set DRILL_COMPARTMENT_ID with install-deployer.sh, from the stack output drill_compartment_id}"
 : "${PUBLIC_IP:?set PUBLIC_IP with install-deployer.sh, from the stack output public_ip}"
+: "${DATA_STATE_DIR:?set DATA_STATE_DIR with install-deployer.sh}"
 OCI_CLI_IMAGE="$(sed -n 's/^OCI_CLI_IMAGE="\(.*\)"$/\1/p' "$HERE/deployer.sh")"
 # Production's version (infra/database.tf; test.sh checks they agree).
 DB_VERSION="26ai"
@@ -102,9 +104,14 @@ finish() {
     result=0
   fi
   if [ "$code" -eq 0 ] && [ "$result" -eq 1 ]; then
-    date -u +%s > "$STATE_DIR/drill-passed"
     post 1
-    say "passed"
+    # By rename, so the hourly check never reads half a time.
+    if date -u +%s > "$DATA_STATE_DIR/drill-passed.new" && mv -f "$DATA_STATE_DIR/drill-passed.new" "$DATA_STATE_DIR/drill-passed"; then
+      say "passed"
+    else
+      echo "drill: passed, but couldn't record it in $DATA_STATE_DIR/drill-passed, so its age will alarm" >&2
+      code=1
+    fi
   else
     post 0
     say "FAILED"
@@ -113,6 +120,13 @@ finish() {
   exit "$code"
 }
 trap finish EXIT
+
+# Where a pass is recorded: on the data volume, which install-deployer.sh
+# checks is mounted before it makes the folder. The folder missing means
+# the volume isn't mounted (its fstab entry is nofail), so the run fails
+# now, rather than pass with nowhere to record it, or record it on the boot
+# volume, where the next rebuild loses it.
+[ -d "$DATA_STATE_DIR" ] || die "no $DATA_STATE_DIR, where a pass is recorded: is the data volume mounted at /data?"
 
 # First, so a slot an earlier run left taken fails the run at once.
 say "deleting what an earlier run left"

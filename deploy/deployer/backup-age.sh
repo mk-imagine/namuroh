@@ -60,14 +60,23 @@ PY
 echo "backup-age: the newest backup is $age hours old"
 
 # The restore drill's age, in days (ADR 0009, #51): since the last passing
-# drill (drill.sh writes STATE_DIR/drill-passed), or, before the first, since
-# the drill was installed (STATE_DIR/drill-installed), so a drill that never
-# passes alerts too.
+# drill (drill.sh writes DATA_STATE_DIR/drill-passed), or, before the first,
+# since the drill was installed (DATA_STATE_DIR/drill-installed), so a drill
+# that never passes alerts too. Both are on the data volume, so they outlive
+# the VM (#165). Neither there, or the folder itself missing (the volume
+# isn't mounted: its fstab entry is nofail), posts 9999, so the alarm fires,
+# never an age counted from something else.
 drill_age=""
-if [ -n "${STATE_DIR:-}" ]; then
-  since="$(cat "$STATE_DIR/drill-passed" 2>/dev/null || cat "$STATE_DIR/drill-installed" 2>/dev/null || true)"
+if [ -n "${DATA_STATE_DIR:-}" ]; then
+  since="$(cat "$DATA_STATE_DIR/drill-passed" 2>/dev/null || cat "$DATA_STATE_DIR/drill-installed" 2>/dev/null || true)"
   case "$since" in
-    ''|*[!0-9]*) ;;
+    ''|*[!0-9]*)
+      drill_age=9999
+      if [ -d "$DATA_STATE_DIR" ]; then
+        echo "backup-age: no drill time in $DATA_STATE_DIR (drill-passed, drill-installed): posting 9999" >&2
+      else
+        echo "backup-age: no $DATA_STATE_DIR: is the data volume mounted at /data? Posting 9999 for the drill's age" >&2
+      fi ;;
     *) drill_age="$(( ($(date -u +%s) - since) / 86400 ))"
        echo "backup-age: the last passing drill was $drill_age days ago" ;;
   esac

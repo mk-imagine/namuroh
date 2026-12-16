@@ -3,9 +3,10 @@
 # Tests drill.sh's cleanup with a stand-in for Oracle's CLI, offline: a
 # database left in namuroh-drill (a delete that fails) fails the run at its
 # start, and again at its end, posting drill_ok 0 either way; a delete that
-# works leaves nothing to report. The rest of a drill needs a database and
-# runs only on the VM (deploy/README.md, The restore drill). Needs python3
-# and flock.
+# works leaves nothing to report; a missing data-volume folder, where a pass
+# is recorded (#165), fails the run before its first cleanup. The rest of a
+# drill needs a database and runs only on the VM (deploy/README.md, The
+# restore drill). Needs python3 and flock.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -17,7 +18,7 @@ check() { label="$1"; shift; if "$@"; then echo "PASS: $label"; else echo "FAIL:
 
 # The stand-in: STUB/db holds a database's OCID while it exists; STUB/stuck
 # makes its delete fail; each drill_ok posted goes to STUB/posts.
-mkdir "$WORK/stub" "$WORK/state" "$WORK/run"
+mkdir "$WORK/stub" "$WORK/state" "$WORK/data" "$WORK/run"
 cat > "$WORK/oci" <<'SH'
 #!/bin/sh
 case "$*" in
@@ -32,8 +33,8 @@ case "$*" in
 esac
 SH
 chmod +x "$WORK/oci"
-printf 'STATE_DIR=%s\nSETTINGS_FILE=%s\nVAULT_ID=ocid1.vault.oc1..x\nOCI_REGION=us-sanjose-1\nCOMPARTMENT_ID=ocid1.compartment.oc1..x\nDRILL_COMPARTMENT_ID=ocid1.compartment.oc1..d\nPUBLIC_IP=192.0.2.1\n' \
-  "$WORK/state" "$WORK/settings.env" > "$WORK/deployer.env"
+printf 'STATE_DIR=%s\nDATA_STATE_DIR=%s\nSETTINGS_FILE=%s\nVAULT_ID=ocid1.vault.oc1..x\nOCI_REGION=us-sanjose-1\nCOMPARTMENT_ID=ocid1.compartment.oc1..x\nDRILL_COMPARTMENT_ID=ocid1.compartment.oc1..d\nPUBLIC_IP=192.0.2.1\n' \
+  "$WORK/state" "$WORK/data" "$WORK/settings.env" > "$WORK/deployer.env"
 : > "$WORK/settings.env"
 
 # No release is deployed in these runs, so each one stops right after its
@@ -58,6 +59,12 @@ check "a database whose delete fails: the run fails" sh -c '! DEPLOYER_ENV="$1/d
 check "  ... at its start, naming it" said "still holds what an earlier run left.*oc1..stuck"
 check "  ... and again at its end" said "still in namuroh-drill after the cleanup.*oc1..stuck"
 check "  ... posting drill_ok 0" sh -c 'grep -qx 0 "$1/stub/posts" && ! grep -qx 1 "$1/stub/posts"' sh "$WORK"
+rm -rf "$WORK/stub/stuck" "$WORK/stub/db" "$WORK/data"
+run || true
+check "no data-volume folder (the volume isn't mounted): the run says so" said "no $WORK/data, where a pass is recorded: is the data volume mounted"
+check "  ... before its first cleanup" sh -c '! grep -q "deleting what an earlier run left" "$1/out"' sh "$WORK"
+check "  ... posting drill_ok 0" posted 0
+check "  ... and recording nothing, on the boot volume or elsewhere" sh -c 'test ! -e "$1/data" && test ! -e "$1/state/drill-passed"' sh "$WORK"
 check "no work folder left behind" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"

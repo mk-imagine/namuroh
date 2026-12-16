@@ -79,7 +79,7 @@ resource "oci_monitoring_alarm" "drill_stale" {
   query            = "drill_age_days[2h]{source = \"backup-check\"}.max() > 35"
   pending_duration = "PT5M"
   severity         = "CRITICAL"
-  body             = "No restore drill has passed in 35 days: the monthly drill failed or didn't run (ADR 0009). Over WireGuard: systemctl list-timers namuroh-drill.timer; sudo journalctl -u namuroh-drill -n 200."
+  body             = "No restore drill has passed in 35 days: the monthly drill failed or didn't run, or the data volume isn't mounted at /data, where the drill's times are kept (ADR 0009). Over WireGuard: systemctl list-timers namuroh-drill.timer; sudo journalctl -u namuroh-drill -n 200; sudo journalctl -u namuroh-backup-check -n 20; mountpoint /data."
   message_format   = "ONS_OPTIMIZED"
   destinations     = [oci_ons_notification_topic.alerts.id]
   is_enabled       = true

@@ -40,6 +40,12 @@ PUBLIC_KEY=$ETC/cosign.pub
 # A rebuilt VM starts without it, so its first run deploys the newest release
 # whole, secrets included, as the timer means it to (ADR 0011).
 STATE_DIR=/var/lib/namuroh-deployer
+# On the data volume: what it records about the database and its backups,
+# which outlives the VM, so a rebuild doesn't restart the drill's age (#165).
+# Only install-deployer.sh makes it, once the volume is mounted, so a run
+# that finds it missing knows the volume isn't (its fstab entry is nofail).
+DATA_MOUNT=/data
+DATA_STATE_DIR=$DATA_MOUNT/namuroh-deployer
 # In memory (ADR 0013).
 SECRETS_DIR=/run/namuroh/secrets
 # What the deployer runs, by their paths in the repository. It finds the
@@ -59,6 +65,7 @@ for c in docker python3 flock base64 tar; do command -v "$c" >/dev/null || die "
 systemctl is-active --quiet docker.service || die "Docker isn't running: run docker.sh first"
 systemctl is-active --quiet namuroh-metadata-block.service ||
   die "namuroh-metadata-block.service isn't active: run metadata-block.sh first"
+mountpoint -q "$DATA_MOUNT" || die "nothing is mounted at $DATA_MOUNT: run data-volume.sh first"
 echo "ok"
 
 echo "== settings"
@@ -98,7 +105,7 @@ tcps_re='\(protocol *= *tcps\)'
 
 umask 022
 install -d -m 755 "$ETC"
-install -d -m 700 "$STATE_DIR"
+install -d -m 700 "$STATE_DIR" "$DATA_STATE_DIR"
 
 # put PATH MODE: writes stdin to PATH if it differs, by rename, so a reader
 # never sees half a file.
@@ -157,6 +164,7 @@ put "$DEPLOYER_ENV" 600 <<EOF
 REGISTRY=$REGISTRY
 PUBLIC_KEY=$PUBLIC_KEY
 STATE_DIR=$STATE_DIR
+DATA_STATE_DIR=$DATA_STATE_DIR
 SECRETS_DIR=$SECRETS_DIR
 SETTINGS_FILE=$SETTINGS_FILE
 SECRET_SOURCE=vault
@@ -197,8 +205,26 @@ systemctl enable --quiet namuroh-backup-check.timer
 systemctl start namuroh-backup-check.timer
 # The restore drill, monthly (ADR 0009, #51). Its age counts from now until
 # its first pass, so a drill that never passes alerts in 35 days; a later
-# run of this script keeps the first install's time.
-[ -s "$STATE_DIR/drill-installed" ] || date -u +%s > "$STATE_DIR/drill-installed"
+# run of this script, or a rebuilt VM's install, keeps the first install's
+# time. Both times are on the data volume (#165). An install from before
+# kept them in STATE_DIR: they move, under the drill's lock, so a drill
+# running the old code finishes and records first. Where both places hold
+# one, the later pass and the earlier install win.
+exec 7>"$STATE_DIR/drill.lock"
+flock 7
+for f in drill-passed drill-installed; do
+  [ -f "$STATE_DIR/$f" ] || continue
+  old=$(cat "$STATE_DIR/$f") new=$(cat "$DATA_STATE_DIR/$f" 2>/dev/null || true)
+  if [[ $old =~ ^[0-9]+$ ]] && { ! [[ $new =~ ^[0-9]+$ ]] ||
+      { [ "$f" = drill-passed ] && [ "$old" -gt "$new" ]; } ||
+      { [ "$f" = drill-installed ] && [ "$old" -lt "$new" ]; }; }; then
+    echo "$old" | put "$DATA_STATE_DIR/$f" 644
+  fi
+  rm -f "$STATE_DIR/$f"
+  echo "moved $STATE_DIR/$f to $DATA_STATE_DIR"
+done
+[ -s "$DATA_STATE_DIR/drill-installed" ] || date -u +%s > "$DATA_STATE_DIR/drill-installed"
+exec 7>&-
 systemctl enable --quiet namuroh-drill.timer
 systemctl start namuroh-drill.timer
 # The database's keep-alive, daily (ADR 0001, #90). Its age counts from now

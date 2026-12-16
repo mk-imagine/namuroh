@@ -50,7 +50,8 @@ deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahea
 |---|---|
 | `REGISTRY` | `ghcr.io/mk-imagine` |
 | `PUBLIC_KEY` | `cosign.pub`'s path on the VM |
-| `STATE_DIR` | Where it keeps what it runs, such as `/var/lib/namuroh-deployer` |
+| `STATE_DIR` | Where it keeps what it runs, such as `/var/lib/namuroh-deployer`, on the boot volume |
+| `DATA_STATE_DIR` | Where the restore drill's times go, on the data volume so they outlive the VM: `/data/namuroh-deployer` (#165) |
 | `SECRETS_DIR` | The in-memory folder for secrets, such as `/run/namuroh/secrets` |
 | `SETTINGS_FILE` | Production's settings for its compose file, `NAME=value` lines (Docker's `--env-file` format), such as the database's connection string and the site's names. No secrets: they go in Vault |
 | `SECRET_SOURCE` | `vault`; or `dir:PATH`, a folder of files (tests) |
@@ -92,7 +93,7 @@ On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.s
 4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
 5. deletes the database, pass or fail, and posts `drill_ok` (1 or 0). A database still in `namuroh-drill` after that fails the run, since it takes the one slot the next drill needs; so does one an earlier run left that won't delete.
 
-On a pass it records the time in `/var/lib/namuroh-deployer/drill-passed`. The hourly backup check posts its age as `drill_age_days`, or the age since the install before the first pass. Alarms: "the restore drill failed", and "no passing restore drill in 35 days" (`infra/drill.tf`).
+On a pass it records the time in `/data/namuroh-deployer/drill-passed`, on the data volume, so a rebuilt VM keeps it (#165). The hourly backup check posts its age as `drill_age_days`, or the age since the first install (`drill-installed`, beside it) before the first pass. That folder missing means the data volume isn't mounted: the drill then fails at its start, and the check posts 9999 rather than an age counted from anything else. Alarms: "the restore drill failed", and "no passing restore drill in 35 days" (`infra/drill.tf`).
 
 To run one now, and follow it:
 ```sh
@@ -115,7 +116,7 @@ Every dump is encrypted with the dump password (ADR 0009, #57), and only the pas
 
 **Before a rotation:**
 - **Not on the 1st, or on the 2nd before the drill** (5:00 am Pacific), and in one sitting: the Vault version, then the deploy that stores it.
-- **The last drill passed** (no "restore drill" alarm, and `/var/lib/namuroh-deployer/drill-passed` under 35 days old). That run opened a dump with the version about to become the previous one.
+- **The last drill passed** (no "restore drill" alarm, and `/data/namuroh-deployer/drill-passed` under 35 days old). That run opened a dump with the version about to become the previous one.
 
 **To rotate:**
 1. **Make the new password** on the Mac, letters and digits only, up to 128 characters (019 puts it inside a SQL string; the table's column holds 128):
