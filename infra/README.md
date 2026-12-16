@@ -28,7 +28,7 @@ The database needs ADMIN's password from a Vault secret that doesn't exist until
 6. In the vault the apply made (output `vault_id`), create the secret `db-admin` with ADMIN's password, encrypted with `namuroh-secrets-key`. Autonomous Database's rules: 12 to 30 characters, with upper and lower case and a digit, no double quote.
 7. Set `admin_password_secret_id` to that secret's OCID, then plan and apply again: the database, its dynamic group and its backup policy.
 8. Confirm both subscriptions from their inboxes.
-9. Set up the VM ("Setting up a new VM", below). It ends with `allow_public_ssh = false` applied again.
+9. Set up the VM ("Setting up a new VM", below). It ends with `allow_public_ssh = false` applied again, and `ssh_source_cidr` deleted from the stack's variables.
 
 **Later changes:** edit the `.tf` files, run `infra/package.sh`, upload the zip to the stack (**Edit**), then plan, read, and apply that plan job. CI runs `infra/package.sh --check` on every PR that touches `infra/`. The secrets the VM may read are `local.vm_secret_names` in `vault.tf`, not a stack variable, so a change there reaches the policy with the upload alone (#161).
 
@@ -217,7 +217,7 @@ Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Pub
    NAMUROH_SSH_HOSTNAME=<public_ip> NAMUROH_ENDPOINT=<public_ip>:51820 infra/client/wg-new-peer.sh mac 10.89.0.2
    ```
    Import the file it names in the WireGuard app (**+**, **Import Tunnel(s) from File…**, and ⌘⇧G to paste the path), activate it, then delete the folder. After a rebuild, remove the old `namuroh` tunnel from the app first: the new VM has a new server key. Check `ssh namuroh`.
-5. Close public SSH: set `allow_public_ssh = false`, then plan, read and apply. Check `ssh namuroh` again.
+5. Close public SSH: set `allow_public_ssh = false`, and delete `ssh_source_cidr` from the stack's variables (Variables tab, Actions, Delete), then plan, read and apply. Check `ssh namuroh` again.
 6. If `base.sh` printed "reboot required": `ssh namuroh 'sudo systemctl reboot'`.
 7. Docker and the deployer ("Docker and the deployer", above).
 
@@ -228,7 +228,9 @@ Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Pub
 **Break-glass, when the tunnel is broken:**
 1. Sign in to the console. In Resource Manager, stack `namuroh`, **Edit**: set `allow_public_ssh = true` and `ssh_source_cidr` to the Mac's public address `/32`. Plan, read and apply.
 2. Run `ssh -o HostName=<public_ip> namuroh`. The VM's own firewall still accepts port 22; only the security list closes it.
-3. Fix WireGuard, then set `allow_public_ssh` back to false. Plan, read and apply.
+3. Fix WireGuard, then set `allow_public_ssh` back to false, and delete `ssh_source_cidr` from the stack's variables. Plan, read and apply.
+
+`ssh_source_cidr` is set only while public SSH is open (#143). A stored address outlives the reason for it, and a later opening would use it without anyone noticing; a value stored in the stack also overrides the code's default, which once hid a change (#162). The code's default, `255.255.255.255/32`, matches no one.
 
 The last resort is the serial console, which needs a local password; none is set.
 
