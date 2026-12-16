@@ -1,6 +1,6 @@
 # ADR 0013: Production's secrets
 
-**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92). **Revised again 2026-12-14** (proposed and accepted the same day): production's Docker is rootful (#92, #126). **Revised once more 2026-12-14** (proposed and accepted the same day): the metadata rule, tested, and its unit, failing closed (#126).
+**Status:** Accepted (2026-12-12), on condition that the spike's cost check finds no charge; it found none (2026-12-14). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): database passwords rotate by runbook, without downtime (#88). **Revised 2026-12-14** (proposed and accepted the same day): how the deployer hands secrets over (#92). **Revised again 2026-12-14** (proposed and accepted the same day): production's Docker is rootful (#92, #126). **Revised once more 2026-12-14** (proposed and accepted the same day): the metadata rule, tested, and its unit, failing closed (#126). **Revised 2026-12-16** (proposed and accepted the same day): the dump password's place and rotation (#57).
 **Spike:** the secrets spike (#78), results in `spikes/secrets/README.md`; the metadata rule under rootful Docker (#126), results in `spikes/docker-metadata/README.md`.
 
 ## Context
@@ -9,9 +9,8 @@ Production's VM needs secrets:
 - each service's runtime password (ADR 0002);
 - for the deploy step only, each schema owner's password and ADMIN's (ADR 0003);
 - Keycloak's database password, and the gateway's client secret for Keycloak (ADRs 0004, 0006);
-- Redis's password (ADR 0006).
-
-The dump password is not among them. ADR 0009 keeps it in a table the backup job reads, and in the password manager for restores.
+- Redis's password (ADR 0006);
+- the nightly backup's dump password, which the migrations store in the table the backup job reads (ADR 0009), with a copy in the password manager for restores.
 
 Constraints:
 - No production secret ever goes on namurim (ADR 0001).
@@ -57,7 +56,7 @@ The plan offered two options: a root-only file on the VM, written by hand over S
     - **Not yet run on the VM:** both differ slightly from the spike's tested form. #126's setup script checks the result there.
 - **A container on the host's network bypasses the rule,** so the allowlist refuses `network_mode: host` for every service (ADR 0011). Only the deployer's Vault reader uses it.
 
-**Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation.
+**Rotation is a new secret version.** The deployer reads the current version at each deploy, and a restart picks up a new one. The previous version stays available, and can be promoted back to undo a rotation. The dump password is the exception: the backup job reads its own table, not Vault, so a new version reaches it only through an admin migration that stores it again, and promoting the previous version back undoes nothing (ADR 0009; `deploy/README.md`, "Rotating the dump password").
 
 **Database passwords rotate by runbook, not by expiry** (revision 2026-12-13). Service users' passwords never expire (ADR 0002), so nothing forces a rotation; the runbook is what does. Each service user's password rotates on a schedule and at once whenever it may have leaked. Their profiles keep the old password working for a day after a change (ADR 0002), so a rotation has no downtime:
 1. Add the new value as a pending version of the secret.
