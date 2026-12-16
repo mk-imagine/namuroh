@@ -104,7 +104,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 - **Production's keep-alive** (#90), run on the VM (ADR 0001).
 - **TLS** (#35), from Stage 0's domain decision.
 - **Redis** (#30): persistence, a password and memory limits.
-- **VM backups** (#69): rotating volume backups within the 5 free, with at least 1 slot left.
+- **VM backups** (#69): rotating volume backups within the 5 free, with at least 1 slot left. *Decided 2026-12-16:* no scheduled VM backups, and no data-volume backups for now. The VM is rebuilt from Terraform and the setup scripts with nothing lost (#163), the data volume outlives the instance, and what's on it can all be regenerated. All data lives in Oracle (ADR 0009). Data-volume backups stay a possible future feature (#180).
 
 *Done when:* `terraform apply` from empty builds all of it, the VM serves a placeholder page over HTTPS, and namurim appears on no production allow list.
 

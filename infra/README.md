@@ -14,7 +14,7 @@ Terraform for the `namuroh` tenancy, production (#89). Layout: ADR 0012. It's ap
 | `iam.tf` | Dynamic groups for the VM and the database. The VM reads only the secrets named in `vm_secret_names` and posts metrics in the `namuroh` namespace; the database may inspect, read and create objects in the backup bucket, never delete them (ADR 0009); Object Storage applies the lifecycle rule |
 | `alerts.tf` | The topic `namuroh-alerts` with one email subscription per address (ADR 0015), the Events rule for Oracle's four Always Free warnings (ADR 0001), a $1 budget, the alarms on the VM's heartbeats (Keycloak's memory among them: `deploy/README.md`, "Keycloak's memory", #24), and three on Oracle's own database metrics: more than 24 of the 30 sessions (ADR 0010, #64), that count gone silent, and over 16 GB of the 20 used |
 
-Not here yet: VM backups (#69). The VM itself is set up by the scripts in `host/` and `client/` ("The VM's setup", below).
+No VM backups (decided 2026-12-16, #69): a lost VM is rebuilt ("Rebuilding the VM", below), and data-volume backups are a possible future feature (#180). The VM itself is set up by the scripts in `host/` and `client/` ("The VM's setup", below).
 
 ## The first build
 
