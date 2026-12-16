@@ -27,7 +27,7 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
 7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
-A failure stops the run where it is, and the next run tries again. **Every run ends with a heartbeat** (ADR 0015): the metric `deploy_ok` in the namespace `namuroh`, 1 when the run ended well (deployed, repaired or up to date), 0 when it failed. Two alarms email the alert topic (`infra/alerts.tf`): **deploys are failing** (no run ended well for 15 minutes), and **the deployer stopped reporting** (no heartbeat for an hour: the VM, Docker or the timer is down). Migrations aren't undone (ADR 0003).
+A failure stops the run where it is, and the next run tries again. **Every run ends with a heartbeat** (ADR 0015): the metric `deploy_ok` in the namespace `namuroh`, 1 when the run ended well (deployed, repaired or up to date), 0 when it failed. Two alarms email the alert topic (`infra/alerts.tf`): **deploys are failing** (no run ended well for 15 minutes), and **the deployer stopped reporting** (no heartbeat for an hour: the VM, Docker or the timer is down). The same post carries `keycloak_up`, whether Keycloak is up (see [Keycloak down](#keycloak-down)). Migrations aren't undone (ADR 0003).
 
 **When nothing new is released,** each run still checks the running release is whole: every secret file there, every service running. A reboot empties `/run`, and so `SECRETS_DIR`, and Docker can't restart a service whose secret is gone. So the first run after a reboot (the timer runs two minutes after boot) redeploys the running release: it writes the secrets again and starts each service, without the migrations, which are already applied.
 
@@ -55,7 +55,7 @@ deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahea
 | `SETTINGS_FILE` | Production's settings for its compose file, `NAME=value` lines (Docker's `--env-file` format), such as the database's connection string and the site's names. No secrets: they go in Vault |
 | `SECRET_SOURCE` | `vault`; or `dir:PATH`, a folder of files (tests) |
 | `VAULT_ID`, `OCI_REGION` | The vault's OCID, and its region |
-| `COMPARTMENT_ID` | Where the heartbeat goes (below); unset, no heartbeat. `HEARTBEAT_FILE` collects them in a file instead (tests) |
+| `COMPARTMENT_ID` | Where the heartbeat goes (below); unset, no heartbeat. `HEARTBEAT_FILE` collects them in a file instead, `NAME VALUE` lines (tests) |
 | `REGISTRY_USER` | The account for the registry's sign-in; its token is the Vault secret `deployer-registry-token`, which no container ever gets. Unset: no sign-in (tests) |
 | `PROJECT` | The Compose project, `namuroh` by default |
 | `METADATA_HOST`, `METADATA_PORT` | The endpoint no container may reach: `169.254.169.254`, `80` |
@@ -67,7 +67,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
-deploy/deployer/test.sh                                          # 54 checks
+deploy/deployer/test.sh                                          # 77 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
@@ -78,6 +78,7 @@ deploy/deployer/test.sh                                          # 54 checks
 - **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
 - **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
+- **`keycloak_up`** (#175): 1 while Keycloak runs and passes its healthcheck; 0 when its healthcheck fails (its stand-in's readiness file removed), and when it's stopped and the run fails before it could start it; nothing from a pass that finds the lock taken while Keycloak is stopped, as during an owner run. The next run starts a stopped Keycloak again, and posts 1.
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
@@ -232,6 +233,23 @@ A value that can't be read is left out, and the check's log says why. With no ru
 To see the values now, over WireGuard:
 ```sh
 ssh namuroh 'sudo systemctl start namuroh-backup-check; sudo journalctl -u namuroh-backup-check -n 5'
+```
+
+## Keycloak down
+
+Nobody can sign in while Keycloak is down, so every run of the deployer, every 5 minutes or so, posts `keycloak_up` with its heartbeat (#175): 1 when the runtime Keycloak's container is running and its latest healthcheck passed, else 0. The healthcheck is production's compose file's: HTTP 200 from `/health/ready` on the management port, every 5 seconds. The deployer reads its latest result from Docker's health log, not Docker's health status: with the 60 retries Keycloak's start needs, the status turns `unhealthy` only after 5 to 10 minutes of failures.
+
+**Deploys don't raise it.** A deploy's owner run stops Keycloak on purpose, and the deployer holds its lock meanwhile. The value is read at the end of a run, holding that lock, after the deploy or rollback has started Keycloak again; a pass that finds the lock taken posts nothing at all. A deploy that fails with Keycloak stopped posts 0: Keycloak is down.
+
+**A stopped Keycloak is started again** by the next run, which repairs the running release (see [The deployer](#the-deployer)), and then posts 1. So a 0 that lasts means that repair failed, or Keycloak runs but isn't ready.
+
+The alarm **Keycloak is down** (`infra/alerts.tf`) fires when every value in 10 minutes is 0, for 5 minutes: 9 to 16 minutes after Keycloak stops. A lone 0, as from Docker's restart of a Keycloak that crashed, never fires it. It needs no absence alarm of its own: it arrives in the same post as `deploy_ok`, so **the deployer stopped reporting** covers it.
+
+Not covered: the sign-in path through Caddy (the realm's discovery document at `https://AUTH_HOST`), and the other services' health. A stopped gateway, whoami, proxy or Redis is started again by the same repair, and a repair that fails raises **deploys are failing**; one that runs but fails its healthcheck raises nothing yet.
+
+To see it now, over WireGuard:
+```sh
+ssh namuroh 'sudo docker ps -a --filter name=keycloak; sudo journalctl -u namuroh-deployer -n 20 | grep -i keycloak'
 ```
 
 ## Keycloak's admin console
