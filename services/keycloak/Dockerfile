@@ -6,12 +6,12 @@
 FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
 
 ADD --chown=keycloak:keycloak --chmod=644 \
-    --checksum=sha256:96010f27fce64c285f9d1aab8f96357b8e00c49c9ad041ecf140c9d7d27eb3fb \
-    https://repo1.maven.org/maven2/com/oracle/database/jdbc/ojdbc17/23.26.2.0.0/ojdbc17-23.26.2.0.0.jar \
+    --checksum=sha256:17ad1c2d5242432cc4db9e2a7f67762bc8a4086cbcb3cd81f6ffaa2a510c41d8 \
+    https://repo1.maven.org/maven2/com/oracle/database/jdbc/ojdbc17/23.26.3.0.0/ojdbc17-23.26.3.0.0.jar \
     /opt/keycloak/providers/ojdbc17.jar
 ADD --chown=keycloak:keycloak --chmod=644 \
-    --checksum=sha256:d0ed0aadf7e319ee8f313a85436919eb75f1012cc20f97d384e72adfbecfe3bd \
-    https://repo1.maven.org/maven2/com/oracle/database/nls/orai18n/23.26.2.0.0/orai18n-23.26.2.0.0.jar \
+    --checksum=sha256:f1583639ab751194b36c36a385ebf3c61655786c059f759066ec91b2e8924ae5 \
+    https://repo1.maven.org/maven2/com/oracle/database/nls/orai18n/23.26.3.0.0/orai18n-23.26.3.0.0.jar \
     /opt/keycloak/providers/orai18n.jar
 
 # Build-time options: Oracle; one instance, so no clustering (and no
