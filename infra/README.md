@@ -115,6 +115,72 @@ Never restart or stop the unit while Docker runs: Docker restarts or stops with 
 
 **Docker's version:** 29, pinned by apt to its major. `base.sh`'s upgrades bring its patch releases. A new major waits for its release notes, then `ssh namuroh 'sudo env DOCKER_MAJOR=30 bash -s' < infra/host/docker.sh`. Logs rotate at 10 MB, five files a container.
 
+## Rebuilding the VM
+
+When the VM is lost or broken past repair. Tried in production on 2026-12-16 (#163): down 1 h 31 min, about 24 min of it hands-on, in the older order of steps 4 and 5. All data lives in Oracle, and what the VM keeps that matters survives it:
+- **The reserved IP** (ADR 0014): DNS and the database's allow list stay as they are.
+- **The data volume:** Docker's data, including Redis's sessions, so users stay signed in, and Caddy's certificates, so Let's Encrypt isn't asked again.
+- **Vault's secrets:** the VM's dynamic group matches the instance, and the rebuild's apply updates it, so the new VM reads secrets and posts metrics at once.
+
+Lost with the boot volume:
+- the SSH host keys;
+- WireGuard's server key (the Mac re-pairs);
+- the deployer's state:
+  - the first run deploys `main`'s release whole;
+  - until the next release, there's nothing to roll back to;
+  - the drill's age counts from the reinstall, unless step 1 saved it (#165).
+
+Always Free's Arm allowance is used up by the one VM, so a new VM can't be built beside the old one: the site is down until the rebuild's deploy. "The deployer stopped reporting" fires after about an hour, and clears after the deploy.
+
+**The owner must be at hand** for step 6's tunnel import in the WireGuard app. The site is back before it, at the end of step 5.
+
+1. **Before, if the VM still runs:**
+   - Copy the deployer's settings to a root-only file on the Mac: `/etc/namuroh/settings.env` and `deployer.env`, none of them secret ("The deployer's settings", above).
+   - Copy `/var/lib/namuroh-deployer/drill-passed`, the last passing drill's time.
+   - Check the stack plans "No changes".
+   - Check there's room for the VM's shape. In OCI Cloud Shell (the Mac has no OCI CLI, and the VM's policy has no compute permission):
+     ```sh
+     oci compute compute-capacity-report create --compartment-id "$OCI_TENANCY" --availability-domain <AD> \
+       --shape-availabilities '[{"instanceShape":"VM.Standard.A1.Flex","instanceShapeConfig":{"ocpus":4,"memoryInGBs":24}}]'
+     ```
+     with the stack's `ocpus` and `memory_gbs`. **Don't go on unless it reports `AVAILABLE`.** Out of capacity, the VM can't be recreated, and the site stays down until there's room.
+2. **Lose it,** when it isn't already gone: in the console, **Terminate** the instance, with **Permanently delete the attached boot volume** checked. Termination detaches the data volume and unassigns the reserved IP, but deletes neither.
+3. **Rebuild:** in Resource Manager, plan from `main`, and read it:
+   - **2 to add:** the instance, and the data volume's attachment;
+   - **2 to change, in place:** the reserved IP's `private_ip_id`, and the dynamic group's `matching_rule`;
+   - **nothing destroyed.** `prevent_destroy` stops the apply if the reserved IP, the data volume, the bucket or the database would be.
+
+   Apply that plan job. If the create fails for capacity, plan and apply again later; nothing else needs undoing.
+4. **Reach it over public SSH:**
+   1. **The host key:**
+      - wait about 2 minutes, for cloud-init to print the keys;
+      - read the new host key from the console ("Admin access", "Setting up a new VM", step 1), or in Cloud Shell with `oci compute console-history capture` then `get-content`;
+      - `ssh-keygen -R namuroh` removes every old line, then add the new one.
+   2. **Open public SSH** ("Setting up a new VM", step 2).
+   3. **`base.sh`** over public SSH ("Setting up a new VM", step 3). It may ask for a reboot: that comes in step 6.
+5. **Bring the site back,** over public SSH: the "Docker and the deployer" steps 1–4, each `ssh` with `-o HostName=<public_ip>`, and `send-deployer.sh` with `NAMUROH_SSH_HOSTNAME=<public_ip>`.
+   - **`data-volume.sh`** must say `found /dev/…, label namuroh-data`. If it would format anything, stop.
+   - **`send-deployer.sh` needs every setting,** since the new VM has none. Step 1's copy can't be sourced by a shell, since `DB_DSN` is unquoted. Export it line by line, in a subshell:
+     ```sh
+     ( while IFS= read -r l; do [ -n "$l" ] && export "${l%%=*}=${l#*=}"; done < <settings-copy>
+       NAMUROH_SSH_HOSTNAME=<public_ip> infra/client/send-deployer.sh )
+     ```
+   - **Containers left on the volume** start with Docker. The old proxy may answer with errors, and the rest fail for want of secrets, until the deployer's first run, a minute or two after the install, deploys `main`.
+   - If step 1 saved `drill-passed`, put it back: `ssh -o HostName=<public_ip> namuroh 'sudo install -m 644 /dev/stdin /var/lib/namuroh-deployer/drill-passed' < <copy>`.
+6. **Admin access again:**
+   - **`wireguard-server.sh`** over public SSH. It prints only the server's public key: check `systemctl is-active wg-quick@wg0`.
+   - **Re-pair the Mac** ("Setting up a new VM", step 4): remove the old `namuroh` tunnel from the app first.
+   - **Close public SSH** (step 5), and check `ssh namuroh` over the tunnel.
+   - **Reboot** if `base.sh` asked. The deployer's next run repairs what the reboot empties: the secrets in `/run`, and the services.
+7. **Check:**
+   - the deployer's journal: `running <record>`, migrations "nothing to apply";
+   - `/login` answers 303, Keycloak's discovery 200, the admin console 404, `/whoami/me` 303;
+   - a session from before the loss still works, if there was one;
+   - one run each of `namuroh-keepalive` and `namuroh-backup-check` passes;
+   - every alarm is OK again.
+
+   Write down how long the site was down.
+
 ## Admin access
 
 Admins reach the VM over WireGuard only, then SSH to `10.89.0.1` (ADR 0017). Public SSH stays closed. Below, `<public_ip>` is the stack's output `public_ip`.
