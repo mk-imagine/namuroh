@@ -19,6 +19,9 @@
 #   can't run each stop the deploy with nothing changed;
 #   after a "reboot" (every container stopped, every secret file gone), the
 #   next run repairs the running release, without its migrations;
+#   a secret's version (#169): the migrations get a secret and its Vault
+#   version number, NAME.version, together; after a new version, a deploy
+#   of the running record hands both over, new, with nothing else run;
 #   every run posts its heartbeat: 1 when it ended well, 0 when it failed;
 #   and keycloak_up (#175): 1 while Keycloak runs and its latest healthcheck
 #   passed, 0 when its healthcheck fails or it's stopped and the run can't
@@ -101,6 +104,10 @@ release() {
 mkdir -p "$WORK/vault"
 SECRET="s3cret-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 printf '%s' "$SECRET" > "$WORK/vault/whoami_secret"
+# A secret handed over with its version (#169), as the dump password is.
+printf 'dump-v1' > "$WORK/vault/dump_secret"
+echo 1 > "$WORK/vault/dump_secret.version"
+DUMP="dump=dump-v1@1"
 echo "TEST_SETTING=from-settings" > "$WORK/settings.env"
 settings() {
   cat > "$WORK/deployer.env" <<EOF
@@ -166,7 +173,7 @@ R1="$(release A "$C1" release keycloak=v1-1 keycloak-config=v1-1 migrate=v1-1 wh
 mark
 check "first deploy: runs and records R1" ok
 check "first deploy: migrations, owner run, Keycloak, realm, whoami with its secret and setting" \
-  added_is "migrate v1" "keycloak-owner v1" "keycloak v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
+  added_is "migrate v1 $DUMP" "keycloak-owner v1" "keycloak v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
 check "first deploy: R1 is current" is "$(current)" "$R1"
 check "first deploy: its heartbeat says it ended well" beat 1
 check "first deploy: keycloak_up 1" up 1
@@ -209,7 +216,7 @@ R2="$(release A "$C2" release migrate=v2-1 whoami=v2-1)"
 mark
 check "a migration and whoami changed: deploys R2" ok
 check "a migration and whoami changed: migrations and realm, then whoami alone" \
-  added_is "migrate v2" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+  added_is "migrate v2 $DUMP" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
 check "a migration and whoami changed: R2 is current" is "$(current)" "$R2"
 
 mark
@@ -237,7 +244,7 @@ mark
 check "Keycloak v2 over a v1 schema: the rest deploys" ok
 check "Keycloak v2 over a v1 schema: held, naming #94" said "doesn't match its schema, at v1: keeping Keycloak"
 check "Keycloak v2 over a v1 schema: no owner run; the realm stays v1; whoami moves to R3's v2" \
-  added_is "migrate v2" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+  added_is "migrate v2 $DUMP" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
 check "a new release ends the hold after a rollback" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
 check "Keycloak v2 over a v1 schema: R3 is current, as deployed" is "$(current)" "$R3"
 
@@ -245,7 +252,7 @@ R4="$(release A "$C4" release keycloak=v1-2 keycloak-config=v1-2)"
 mark
 check "Keycloak rebuilt at v1: deployed" ok
 check "Keycloak rebuilt at v1: owner run, Keycloak, then its realm" \
-  added_is "migrate v2" "keycloak-owner v1" "keycloak v1" "keycloak-config v1"
+  added_is "migrate v2 $DUMP" "keycloak-owner v1" "keycloak v1" "keycloak-config v1"
 check "Keycloak rebuilt at v1: R4 is current" is "$(current)" "$R4"
 
 # Another key's record can't build on ours, nor ours on it: all four images.
@@ -281,7 +288,7 @@ check "a probe that can't run: nothing ran" added_is ""
 settings 192.0.2.1 80
 check "the endpoint out of reach again: R6 deploys" ok
 check "the endpoint out of reach again: Keycloak started again, then whoami v3" \
-  added_is "migrate v2" "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+  added_is "migrate v2 $DUMP" "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
 check "the endpoint out of reach again: keycloak_up 1" up 1
 
 # A reboot: /run is emptied, so the secrets are gone, and every container
@@ -290,7 +297,8 @@ docker ps -q --filter "label=com.docker.compose.project=$RUN_ID" | xargs -r dock
 find "$WORK/secrets" -type f -delete
 mark
 check "after a reboot: the deployer repairs the running release" ok
-check "after a reboot: said what it lacked" said "which lacks: secret whoami_secret service keycloak service whoami"
+check "after a reboot: said what it lacked" \
+  said "which lacks: secret dump_secret secret dump_secret.version secret whoami_secret service keycloak service whoami"
 check "after a reboot: no migrations; Keycloak, its realm, and whoami with its secret" \
   added_is "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
 check "after a reboot: the secret is back" test -s "$WORK/secrets/whoami_secret"
@@ -300,6 +308,25 @@ check "after the repair: said so" said "up to date"
 check "after the repair: nothing ran" added_is ""
 check "after the repair: its heartbeat says it ended well" beat 1
 check "after the repair: keycloak_up 1" up 1
+
+# A rotation (#169): a new version in Vault, then a deploy of the running
+# record, with no new release.
+printf 'dump-v2' > "$WORK/vault/dump_secret"
+echo 2 > "$WORK/vault/dump_secret.version"
+mark
+check "a new version in Vault alone: up to date, nothing ran" ok
+check "  ... nothing ran" added_is ""
+R6="$(current)"
+check "then a deploy of the running record: runs" ok deploy "$R6"
+check "  ... the migrations get the new value and its version; nothing else restarts" \
+  added_is "migrate v2 dump=dump-v2@2" "keycloak-config v1"
+check "  ... both files written, readable by the container" \
+  is "$(cat "$WORK/secrets/dump_secret.version"; stat -c '%a' "$WORK/secrets/dump_secret.version")" "$(printf '2\n444')"
+check "  ... and the same record is still current" is "$(current)" "$R6"
+echo x > "$WORK/vault/dump_secret.version"
+check "a version that isn't a number: refused" refused deploy "$R6"
+check "  ... saying why" said "secret dump_secret's version number isn't one"
+check "  ... leaving the value as it was" is "$(cat "$WORK/secrets/dump_secret")" "dump-v2"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

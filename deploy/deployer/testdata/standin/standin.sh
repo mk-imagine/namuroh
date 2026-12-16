@@ -13,7 +13,10 @@ case "$1" in
         { echo "migrate $V: the schema is at $at, ahead of these files" >&2; exit 1; }
       echo "$V" > /events/schema
     fi
-    echo "$2 $V" >> /events/log ;;
+    # A step given a secret and its version (#169) logs both.
+    extra=""
+    [ -z "${DUMP_FILE:-}" ] || extra=" dump=$(cat "$DUMP_FILE")@$(cat "$DUMP_VERSION_FILE")"
+    echo "$2 $V$extra" >> /events/log ;;
   keycloak-version) cat /events/kc-schema 2>/dev/null || echo none ;;
   # The migrations the schema has and these files don't, as the real
   # runner's `ahead` lists them.

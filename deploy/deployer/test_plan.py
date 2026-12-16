@@ -37,7 +37,34 @@ def refused(mutate) -> list[str]:
     return problems
 
 
+def with_version(c, hand_value=True):
+    """migrate gets the dump password's version (#169), and its value too
+    unless told not to."""
+    for name in ("db-backup-dump", "db-backup-dump.version"):
+        c["secrets"][name] = {"name": f"namuroh_{name}", "file": f"{D}/{name}"}
+    c["services"]["migrate"]["secrets"] = [{"source": n, "target": f"/run/secrets/{n}"} for n in
+                                           (["db-backup-dump"] if hand_value else []) + ["db-backup-dump.version"]]
+
+
 class Check(unittest.TestCase):
+    def test_a_secrets_version_passes_with_its_value(self):  # 169
+        c = copy.deepcopy(GOOD)
+        with_version(c)
+        problems, plan = check(c, RELEASE, D)
+        self.assertEqual(problems, [])
+        self.assertEqual(plan["secrets"], ["db-backup-dump", "db-backup-dump.version", "svc_whoami_app_password"])
+
+    def test_a_secrets_version_without_its_value_is_refused(self):  # 169
+        self.assertEqual(refused(lambda c: with_version(c, hand_value=False)),
+                         ["secret db-backup-dump.version: db-backup-dump's version, so db-backup-dump must be"
+                          " handed over too"])
+
+    def test_the_deployers_own_secrets_version_is_refused(self):
+        def mutate(c):
+            n = "deployer-registry-token.version"
+            c["secrets"][n] = {"name": n, "file": f"{D}/{n}"}
+        self.assertTrue(any("not a name a service may have" in p for p in refused(mutate)))
+
     def test_ordinary_settings_pass_and_plan_the_deploy(self):
         problems, plan = check(GOOD, RELEASE, D)
         self.assertEqual(problems, [])
