@@ -5,6 +5,10 @@ services:
     image: ${IMAGE_MIGRATE:?}
     profiles: [deploy]
     command: ["step", "migrate"]
+    environment:
+      DUMP_FILE: /run/secrets/dump_secret
+      DUMP_VERSION_FILE: /run/secrets/dump_secret.version
+    secrets: [dump_secret, dump_secret.version]
     volumes: ["events:/events"]
   keycloak-owner:
     image: ${IMAGE_KEYCLOAK:?}
@@ -34,3 +38,5 @@ volumes:
   events: {}
 secrets:
   whoami_secret: { file: "${SECRETS_DIR:?}/whoami_secret" }
+  dump_secret: { file: "${SECRETS_DIR:?}/dump_secret" }
+  dump_secret.version: { file: "${SECRETS_DIR:?}/dump_secret.version" }

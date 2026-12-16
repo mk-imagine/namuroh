@@ -23,7 +23,8 @@
 #      the record), and refuses anything but ordinary container settings
 #      (plan.py check);
 #   3. writes each secret a service names, from Vault, to a root-only
-#      in-memory folder (ADR 0013);
+#      in-memory folder (ADR 0013); NAME.version, NAME's Vault version
+#      number, from the same read (#169);
 #   4. refuses to go on if a container can reach the metadata endpoint;
 #   5. holds Keycloak back if its version differs from its schema's, until
 #      #94's schema backup exists;
@@ -121,16 +122,22 @@ HERE="$RELEASE_TOOLS"
 # shellcheck source=tools/release/crane.sh
 . "$RELEASE_TOOLS/crane.sh"
 
-# A secret, by name, on stdout.
+# A secret, by name, on stdout: Vault's current version. With a file as
+# well, its version number goes there, from the same read (#169), so the
+# two always agree. A dir: source keeps it in NAME.version beside NAME.
 read_secret() {
   case "$SECRET_SOURCE" in
     vault)
       : "${VAULT_ID:?set VAULT_ID, the vault OCID}"
       # On the host's network, which the firewall rule leaves alone (ADR 0013).
       docker run --rm --network host "$OCI_CLI_IMAGE" secrets secret-bundle get-secret-bundle-by-name \
-        --auth instance_principal ${OCI_REGION:+--region "$OCI_REGION"} --vault-id "$VAULT_ID" --secret-name "$1" \
-        --query 'data."secret-bundle-content".content' --raw-output | base64 -d ;;
-    dir:*) cat "${SECRET_SOURCE#dir:}/$1" ;;
+        --auth instance_principal ${OCI_REGION:+--region "$OCI_REGION"} --vault-id "$VAULT_ID" --secret-name "$1" |
+        python3 -I -c 'import base64, json, sys
+d = json.load(sys.stdin)["data"]
+if len(sys.argv) > 1:
+    open(sys.argv[1], "w").write("%d\n" % d["version-number"])
+sys.stdout.buffer.write(base64.b64decode(d["secret-bundle-content"]["content"]))' ${2:+"$2"} ;;
+    dir:*) cat "${SECRET_SOURCE#dir:}/$1" && { [ -z "${2:-}" ] || cat "${SECRET_SOURCE#dir:}/$1.version" > "$2"; } ;;
     *) die "SECRET_SOURCE is vault or dir:PATH, not $SECRET_SOURCE" ;;
   esac
 }
@@ -202,14 +209,23 @@ deploy() {
   render "$RECORD/deploying"
   compose --profile '*' pull --quiet
 
-  # 3. Each secret a service names, from Vault, to the in-memory folder.
+  # 3. Each secret a service names, from Vault, to the in-memory folder;
+  #    NAME.version with NAME, from the same read (plan.py requires NAME).
   ( umask 077; mkdir -p "$SECRETS_DIR" )
   chmod 700 "$SECRETS_DIR"
   for name in $(plan secrets); do
-    read_secret "$name" > "$SECRETS_DIR/.$name.new" || die "can't read secret $name"
+    case "$name" in *.version) continue ;; esac
+    version=""
+    if plan secrets | grep -qxF "$name.version"; then version="$SECRETS_DIR/.$name.version.new"; fi
+    read_secret "$name" ${version:+"$version"} > "$SECRETS_DIR/.$name.new" || die "can't read secret $name"
     [ -s "$SECRETS_DIR/.$name.new" ] || die "secret $name is empty"
+    [ -z "$version" ] || grep -qx '[1-9][0-9]*' "$version" || die "secret $name's version number isn't one"
     chmod 444 "$SECRETS_DIR/.$name.new"
     mv -f "$SECRETS_DIR/.$name.new" "$SECRETS_DIR/$name"
+    if [ -n "$version" ]; then
+      chmod 444 "$version"
+      mv -f "$version" "$SECRETS_DIR/$name.version"
+    fi
   done
   say "wrote $(plan secrets | grep -c .) secrets to $SECRETS_DIR"
 

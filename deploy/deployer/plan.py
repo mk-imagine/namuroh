@@ -14,7 +14,9 @@ Exit 1 prints each refusal on stderr. Refused, among others: privileged
 mode, added capabilities, devices, host folders, the host's network or
 process namespaces, an image the record doesn't list, a secret outside
 SECRETS_DIR or named for the deployer itself (deployer-...), and any setting not on the
-lists below. Standard library only.
+lists below. A secret NAME.version is NAME's Vault version number, which
+the deployer writes from the same read as NAME's value (#169): NAME must be
+handed over too. Standard library only.
 """
 
 from __future__ import annotations
@@ -39,8 +41,10 @@ SECRET = {"name", "file"}
 SERVICE_VOLUME = {"type", "source", "target", "read_only", "volume", "tmpfs"}
 LOGGING_DRIVERS = {"json-file", "local"}
 DEPLOY = {"resources", "restart_policy"}
-# Vault's names, as infra/'s vm_secret_names lists them (db-admin, ...).
-SECRET_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
+# Vault's names, as infra/'s vm_secret_names lists them (db-admin, ...),
+# or one with .version, for its version number.
+SECRET_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,62}(\.version)?$")
+VERSION = ".version"
 IMAGE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # The deployer's own secrets, such as the registry token, never reach a
 # container (ADR 0013).
@@ -118,6 +122,11 @@ def check(resolved: dict, release: dict, secrets_dir: str) -> tuple[list[str], d
         for dep in svc.get("depends_on") or {}:
             if dep not in services:
                 bad(f"{where}: depends on {dep}, which isn't a service")
+
+    used = {s.get("source") for svc in services.values() for s in svc.get("secrets") or []}
+    for name in sorted(n for n in used if isinstance(n, str) and n.endswith(VERSION)):
+        if name.removesuffix(VERSION) not in used:
+            bad(f"secret {name}: {name.removesuffix(VERSION)}'s version, so {name.removesuffix(VERSION)} must be handed over too")
 
     if problems:
         return problems, {}

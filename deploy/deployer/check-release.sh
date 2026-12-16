@@ -3,7 +3,8 @@
 # deployer's allowlist (#92): rendered in the same sandbox the deployer uses,
 # with a made-up digest for each image in tools/release/images.json and
 # made-up settings, then checked by plan.py; and every secret it names is one
-# the VM's policy allows (infra/vault.tf, vm_secret_names). Prints the
+# the VM's policy allows (infra/vault.tf, vm_secret_names), NAME.version
+# being NAME's version number (#169). Prints the
 # plan: the secrets Vault must hold, by name, and the order services start
 # in. Needs Docker.
 set -eu
@@ -36,10 +37,11 @@ p = json.load(open(sys.argv[1]))
 tf = open(sys.argv[2]).read()
 block = re.search(r"\bvm_secret_names = \[(.*?)\]", tf, re.S).group(1)
 allowed = set(re.findall(r"^\s*\"([^\"]+)\",", block, re.M))
-missing = sorted(set(p["secrets"]) - allowed)
+missing = sorted({s.removesuffix(".version") for s in p["secrets"]} - allowed)
 if missing:
     sys.exit("check-release.sh: Vault'"'"'s policy (infra/vault.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
 print("check-release.sh: production'"'"'s compose file passes the allowlist, and Vault'"'"'s policy names its secrets")
-print("  secrets Vault must hold:", " ".join(p["secrets"]))
+print("  secrets Vault must hold:", " ".join(s for s in p["secrets"] if not s.endswith(".version")))
+print("  with their version numbers:", " ".join(s for s in p["secrets"] if s.endswith(".version")) or "none")
 print("  deploy steps:", " ".join(p["steps"]))
 print("  services, in order:", " ".join(p["services"]))' "$WORK/plan.json" "$ROOT/infra/vault.tf"
