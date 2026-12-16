@@ -113,6 +113,31 @@ resource "oci_monitoring_alarm" "deployer_silent" {
   is_enabled       = true
 }
 
+# Keycloak down (#175): keycloak_up, posted by every run of the deployer with
+# deploy_ok (deploy/deployer/deployer.sh), 1 while Keycloak runs and its
+# latest healthcheck (/health/ready) passed, else 0. A run holds the deploy
+# lock, so a deploy's owner run, which stops Keycloak on purpose, is never
+# seen; a pass that finds the lock taken posts nothing. The same post as
+# deploy_ok, so deployer_silent covers it going silent.
+resource "oci_monitoring_alarm" "keycloak_down" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: Keycloak is down"
+  namespace             = "namuroh"
+  # Runs come about 6 minutes apart, so 10 minutes always holds one or two,
+  # and all of them must be 0. Pending 5 minutes, so a lone 0 between two
+  # 1s (Docker's restart of a crashed Keycloak) never fires: its window
+  # holds no 1 for about 2 minutes. A Keycloak that stays down fires 9 to 16
+  # minutes after it stopped.
+  query            = "keycloak_up[10m]{source = \"deployer\"}.max() < 1"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "Production's Keycloak has been stopped, or failing its readiness check (/health/ready), for every deployer run in over 10 minutes: nobody can sign in. Each run starts a stopped Keycloak again, so either that failed or Keycloak runs but isn't ready. Over WireGuard: sudo docker ps -a --filter name=keycloak; sudo journalctl -u namuroh-deployer -n 50 (says why); sudo docker logs --since 30m namuroh-keycloak-1 2>&1 | tail -50."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
 # The backups' outside check (ADR 0009, #50): backup_age_hours, the newest
 # dump's age, posted hourly from the VM (deploy/deployer/backup-age.sh).
 resource "oci_monitoring_alarm" "backups_stale" {
