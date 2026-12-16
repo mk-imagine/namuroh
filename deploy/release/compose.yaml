@@ -110,6 +110,8 @@ services:
       IMPORT_FILES_LOCATIONS: /config/*.json
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
       IMPORT_VARSUBSTITUTION_UNDEFINEDISERROR: "true"
+      # Every run applies the file, unchanged or not (#171).
+      IMPORT_CACHE_ENABLED: "false"
       KC_GATEWAY_SECRET_FILE: /run/secrets/keycloak-client-gateway
       KC_GATEWAY_REDIRECT_URI: https://${SITE_HOST:?}/callback
       KC_GATEWAY_BACKCHANNEL_URL: http://gateway:8000/backchannel-logout

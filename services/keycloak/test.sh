@@ -63,6 +63,7 @@ STATE="$(mktemp -d)"
 chmod 777 "$STATE"
 realm_check() {
   compose run --rm -T --entrypoint python -v "$PWD/realm_check.py:/realm_check.py:ro" -v "$STATE:/state" \
+    -v "$PWD/realm/local/namuroh.json:/realm.json:ro" \
     -e STATE_DIR=/state -e KC_LOCAL_CHECK_SECRET -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     migrate /realm_check.py "$1" || status=$?
 }
@@ -83,6 +84,13 @@ realm_check start
 realm_check changed
 compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
 realm_check restored
+# #171: a hand edit to a setting the file names doesn't outlast the next run
+# of the same file; a key added by hand does.
+realm_check console
+start=$(date +%s)
+compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { tail -40 "$LOG.config"; exit 1; }
+echo "realm applied again, unchanged: $(( $(date +%s) - start )) s"
+realm_check reapplied
 rm -rf "$STATE"
 
 compose stop keycloak >/dev/null 2>&1

@@ -306,7 +306,7 @@ Name each new key by its month, and give it that month as its priority, so the n
 
 kcadm's sign-in lapses with the master realm's session, after 30 minutes idle: across the waits, sign in again (the `config credentials` line).
 
-**keycloak-config leaves the keys alone.** The realm files name no `components`, so a deploy neither changes nor deletes a key added here, and `realm_drift.py` compares the two realm files only, never the running realm. Measured: a full keycloak-config run, with a passive key and a deleted one, kept every key as it was. Don't add the keys to the realm files: a provider in the file would put its private key in the repository.
+**keycloak-config leaves the keys alone.** The realm files name no `components`, so a deploy neither changes nor deletes a key added here, and `realm_drift.py` compares the two realm files only, never the running realm. Measured: a full keycloak-config run, with a passive key and a deleted one, kept every key as it was. Every deploy's run is a full one, its cache off (#171), and Keycloak's test (`services/keycloak/test.sh`) checks that a key provider added by hand survives one. Don't add the keys to the realm files: a provider in the file would put its private key in the repository.
 
 **Rolling back:**
 - After step 1: `kc delete components/NEW -r namuroh`. Nothing was signed with it.

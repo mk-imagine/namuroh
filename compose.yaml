@@ -145,6 +145,10 @@ services:
       IMPORT_FILES_LOCATIONS: /config/*.json
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
       IMPORT_VARSUBSTITUTION_UNDEFINEDISERROR: "true"
+      # Every run applies the file, unchanged or not (#171): the import
+      # cache, on by default, would skip it, and keep a console edit to a
+      # setting the file names.
+      IMPORT_CACHE_ENABLED: "false"
       # The realm file's placeholders, $(env:NAME); the secrets among them
       # are read from their files first.
       KC_GATEWAY_SECRET_FILE: /run/secrets/kc_gateway_secret
