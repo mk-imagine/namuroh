@@ -2,8 +2,9 @@
 # The local stack in compose.yaml (#84), the same on the Mac, on namurim and in CI.
 #
 #   tools/stack.sh up         start it from empty: the database, the migrations,
-#                             Keycloak's owner run, Keycloak and its realm,
-#                             then whoami, the app, Caddy, Redis and the gateway
+#                             the local fixtures (tools/fixtures/), Keycloak's
+#                             owner run, Keycloak and its realm, then whoami,
+#                             pages, the app, Caddy, Redis and the gateway
 #   tools/stack.sh down       stop it and delete everything it held
 #   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
 #                             *_SECRET compose.yaml uses and FILE lacks, and
@@ -51,10 +52,11 @@ case "${1:-}" in
     compose --profile deploy build
     compose up -d --wait db
     compose run --rm migrate
+    compose run --rm fixtures
     compose --profile deploy run --rm keycloak-owner
     compose up -d --wait keycloak
     compose --profile deploy run --rm keycloak-config
-    compose up -d whoami
+    compose up -d whoami pages
     compose up -d --wait app proxy
     compose --profile deploy run --rm proxy-ca
     compose up -d --wait redis gateway

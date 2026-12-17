@@ -9,6 +9,7 @@ The single-page app (ADR 0018): Preact with preact-iso, in TypeScript, built by 
 | `/` | The home page, a placeholder until the pages service (Stage 2) | Pre-rendered |
 | `/me` | The signed-in user, from whoami (`/api/whoami/me`); outside whoami's group, whoami's refusal | Pre-rendered, loading |
 | `/admin`, `/admin/*` | The admin area, shown to the `admin` group, from `/api/session`; to others signed in, a refusal | The bare shell, for every address, not indexed |
+| `/{slug}` | A page from the pages service (`/api/pages/published/{slug}`, public), its Markdown rendered by `src/markdown.tsx`; with no published page, or an address that isn't a slug, the not-found page | None yet: the not-found file, with 404, then the app fetches the page. Pre-rendered on publish from Stage 2's third slice (ADR 0019) |
 | anything else | The not-found page | Pre-rendered, served with 404 |
 
 The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, or **sign-out**, a POST to `/logout`, then a fresh load of `/`. The gateway's paths (`/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz`, `/api/…`) are reserved: no route uses them, and the router leaves links to them to the browser.
@@ -22,16 +23,18 @@ The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, 
 ## Files
 
 - `src/app.tsx`: the routes. `src/nav.tsx`, `src/session.tsx` (`/api/session`, who sees the admin area, and the move home when signed out), `src/notice.tsx` (the signed-out notice), `src/api.ts` (calls through the gateway; a body is cast to its contract's type, not checked, ADR 0008 rule 3), `src/pages/`.
+- `src/markdown.tsx`: Markdown to Preact elements (ADR 0019). marked only tokenizes, so raw HTML is text; links other than `http:`, `https:`, `mailto:`, same-site and `#` are text; headings start at `h2`; a ` ```demo name``` ` fence is a demonstration's slot. The pre-renderer will share it.
+- `src/routes.ts`, `check-reserved.ts`: the top-level paths a page can't take. The `test` stage fails unless the pages contract's reserved slugs cover the app's routes, the gateway's paths and the server's own, and its slug pattern is the app's (ADR 0019).
 - `src/prerender.tsx`, `prerender.mjs`: at build time, the same components render each route in `routes` to a complete HTML file, with its own title and description, plus `404.html` and `_shell.html`. Pages' publish-time files are #195's.
 - `Caddyfile`, the app's server: a pre-rendered file for the address, the shell for `/admin/*`, or the not-found page with 404; `/404.html` and `/_shell.html` aren't addresses of their own. HTML `no-cache`; Vite's hashed assets a year, `immutable`. A CSP of `default-src 'self'` (Vite emits no inline script), `nosniff`. TLS, HSTS and the rate limits are the front door's.
 - `Dockerfile`: `deps`; `gen`, each contract's types (json-schema-to-typescript, ADR 0008's settings) into `src/contract/`, never committed; `test`, `tsc`; `build`, after the type check: Vite, its server-side bundle, then the pre-render; and the runtime.
 
-Each contract it calls is a named build context, `contract-<service>`: `--build-context contract-whoami=contracts/whoami`. A new one goes in this Dockerfile's `gen` stage, `compose.yaml`, `tools/release/images.json` (its `build_contexts` and `paths`) and CI's `app` path filter.
+Each contract it calls is a named build context, `contract-<service>`: `--build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages`. A new one goes in this Dockerfile's `gen` stage, `compose.yaml`, `tools/release/images.json` (its `build_contexts` and `paths`) and CI's `app` path filter.
 
 ## Tests
 
 ```sh
-docker build --target test --build-context contract-whoami=contracts/whoami services/app   # tsc
+docker build --target test --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app   # tsc, check-reserved
 tools/browser/test.sh   # the app in the local stack, through Caddy: test_app.py, and test_browser.py's sign-ins
 ```
 

@@ -2,11 +2,12 @@
 # built by Vite, its build-time routes pre-rendered, and served as static
 # files by Caddy's stock image. Build context: this folder, with each contract
 # it calls as a named context, contract-<service> (ADR 0012's pattern):
-# contract-whoami=contracts/whoami. Stages:
+# contract-whoami=contracts/whoami, contract-pages=contracts/pages. Stages:
 #   deps     every package, from the lockfile
 #   gen      each contract's TypeScript types (ADR 0008's settings), never
 #            committed: the build always generates them
-#   test     tsc against the generated types
+#   test     tsc against the generated types, and the pages contract's
+#            reserved slugs against the app's routes (check-reserved.ts)
 #   build    the bundle, the server-side bundle, and the pre-rendered files
 #   runtime  the last (default) stage: Caddy serving dist/
 FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS deps
@@ -18,13 +19,16 @@ ENV PATH=/app/node_modules/.bin:$PATH
 # ADR 0008: closed interfaces, and the $defs the root schema doesn't refer to.
 FROM deps AS gen
 COPY --from=contract-whoami contract.json /contracts/whoami.json
-RUN mkdir -p /gen && json2ts --input /contracts/whoami.json --output /gen/whoami.ts \
-      --unreachableDefinitions --additionalProperties false
+COPY --from=contract-pages contract.json /contracts/pages.json
+RUN mkdir -p /gen && for c in whoami pages; do \
+      json2ts --input /contracts/$c.json --output /gen/$c.ts --unreachableDefinitions --additionalProperties false \
+      || exit 1; done
 
 FROM deps AS test
 COPY . .
 COPY --from=gen /gen/ src/contract/
-RUN tsc -p tsconfig.json
+COPY --from=gen /contracts/pages.json /contracts/pages.json
+RUN tsc -p tsconfig.json && node check-reserved.ts /contracts/pages.json
 
 # After the type check, so no image is built from code that fails it.
 FROM test AS build

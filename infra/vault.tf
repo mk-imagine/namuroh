@@ -30,6 +30,8 @@ locals {
     "db-svc-whoami-runtime",
     "db-svc-keycloak-owner",
     "db-svc-keycloak-runtime",
+    "db-svc-pages-owner",
+    "db-svc-pages-runtime",
     "keycloak-bootstrap-admin",
     "keycloak-client-gateway",
     "redis-gateway",

@@ -15,6 +15,10 @@
 //! Signed out, everything under `/api/` gets 401 with the error shape, never
 //! a redirect: a `fetch` that followed one would end at Keycloak's origin and
 //! fail without a status. The app sends the browser to `/login` itself.
+//!
+//! The exception is a service's public reads (`PUBLIC_READS`): a GET or HEAD
+//! whose path, once normalized, matches one is forwarded with no token and no
+//! session, signed in or not, so its answer never depends on who asks.
 
 use std::{sync::Arc, time::Duration};
 
@@ -485,10 +489,27 @@ async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     }
 }
 
+/// The URL a request goes to with no token, when it's one of the service's
+/// public reads: GET or HEAD, on a path that, parsed and normalized (dot
+/// segments, `%2e`), matches one of its patterns, segment by segment in the
+/// percent-encoded form. What's matched is exactly what's sent.
+pub fn public_target(svc: &Service, method: &Method, rest: &str, query: &str) -> Option<url::Url> {
+    if !matches!(*method, Method::GET | Method::HEAD) || svc.public_reads.is_empty() {
+        return None;
+    }
+    let url = url::Url::parse(&format!("{}/{rest}{query}", svc.url)).ok()?;
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    svc.public_reads
+        .iter()
+        .any(|p| p.matches(segments.iter().copied()))
+        .then_some(url)
+}
+
 /// Forwards a request to a service, with a token for that service alone and
 /// nothing else from the browser: no cookies, no other headers (ADR 0006).
 /// `Content-Type` and `Accept` go along so bodies keep their meaning (#31).
-/// Bodies stream both ways.
+/// Bodies stream both ways. A public read goes with no token and only
+/// `Accept`, and never touches the session.
 async fn forward(
     State(app): State<Arc<App>>,
     Path((svc, rest)): Path<(String, String)>,
@@ -507,6 +528,18 @@ async fn forward(
         .query()
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
+    if let Some(target) = public_target(service, &parts.method, &rest, &query) {
+        let method = if parts.method == Method::HEAD {
+            reqwest::Method::HEAD
+        } else {
+            reqwest::Method::GET
+        };
+        let mut upstream = app.upstream.request(method, target);
+        if let Some(v) = parts.headers.get(header::ACCEPT) {
+            upstream = upstream.header(header::ACCEPT, v.clone());
+        }
+        return relay(&svc, upstream).await;
+    }
     let Some(id) = session_id(&parts.headers, cookie_name(&app)) else {
         return not_signed_in();
     };
@@ -537,6 +570,12 @@ async fn forward(
     if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
+    relay(&svc, upstream).await
+}
+
+/// Sends a request to a service, and returns its status, `Content-Type`,
+/// `Cache-Control` and body (streamed).
+async fn relay(svc: &str, upstream: reqwest::RequestBuilder) -> Response {
     let resp = match upstream.send().await {
         Ok(r) => r,
         Err(e) => {
@@ -734,6 +773,95 @@ mod tests {
         ] {
             assert_eq!(session_body(&bad), None, "{bad}");
         }
+    }
+
+    fn pages(reads: &str) -> Service {
+        let mut s = crate::config::parse_services("pages=pages@http://pages:8080").unwrap();
+        crate::config::parse_public_reads(reads, &mut s).unwrap();
+        s.remove("pages").unwrap()
+    }
+
+    fn public(svc: &Service, method: Method, rest: &str, query: &str) -> Option<String> {
+        public_target(svc, &method, rest, query).map(|u| u.to_string())
+    }
+
+    #[test]
+    fn public_reads_match() {
+        let svc = pages("pages=/published/*");
+        assert_eq!(
+            public(&svc, Method::GET, "published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
+        );
+        assert_eq!(
+            public(&svc, Method::HEAD, "published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
+        );
+        assert_eq!(
+            public(&svc, Method::GET, "published/about", "?v=2&x=%2F").as_deref(),
+            Some("http://pages:8080/published/about?v=2&x=%2F"),
+            "the query goes along"
+        );
+    }
+
+    #[test]
+    fn public_reads_normalize_first() {
+        let svc = pages("pages=/published/*");
+        // A path that normalizes into a public one is matched, and sent, as
+        // that path.
+        assert_eq!(
+            public(&svc, Method::GET, "x/../published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
+        );
+        assert_eq!(
+            public(&svc, Method::GET, "published/./about", "").as_deref(),
+            Some("http://pages:8080/published/about")
+        );
+    }
+
+    #[test]
+    fn public_reads_never_escape_by_dot_segments() {
+        // Raw, `published/..` is two segments that match `/published/*`;
+        // sent, it's `/`. Only the normalized path is matched.
+        let svc = pages("pages=/published/*");
+        for rest in [
+            "published/..",
+            "published/%2e%2e",
+            "published/.%2E",
+            "published/../admin/x",
+            "published/%2e%2e/x",
+            "published/x/..",
+        ] {
+            assert_eq!(public(&svc, Method::GET, rest, ""), None, "{rest:?}");
+        }
+    }
+
+    #[test]
+    fn everything_else_is_not_public() {
+        let svc = pages("pages=/published/*");
+        for rest in [
+            "published",
+            "published/",
+            "published/a/b",
+            "other/about",
+            "all",
+            "all/about",
+            "pages/about",
+            "",
+            "published//",
+        ] {
+            assert_eq!(public(&svc, Method::GET, rest, ""), None, "{rest:?}");
+        }
+        for m in [
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ] {
+            assert_eq!(public(&svc, m.clone(), "published/about", ""), None, "{m}");
+        }
+        let none = pages("");
+        assert_eq!(public(&none, Method::GET, "published/about", ""), None);
     }
 
     #[test]

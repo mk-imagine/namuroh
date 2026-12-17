@@ -1,13 +1,17 @@
 """Reads a service's contract (ADR 0008): its operations from openapi.yaml, and
 its shapes from contract.json. Builds a valid body for each request schema,
-and bodies that break it, one rule at a time."""
+and bodies that break it, one rule at a time; likewise for path parameters,
+whose valid values are the contract's examples."""
 
 from __future__ import annotations
 
 import copy
 import json
-from dataclasses import dataclass
+import re
+import secrets
+from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -16,16 +20,40 @@ METHODS = ("get", "put", "post", "patch", "delete")
 
 
 @dataclass
+class Param:
+    name: str
+    schema: dict              # resolved: validates on its own, $refs into contract.json included
+    example: str
+
+
+@dataclass
 class Operation:
     method: str
-    path: str
+    template: str             # as the contract has it, such as /published/{slug}
     request: dict | None      # the request body's schema, when it takes one
     responses: dict           # status -> schema, for those with a JSON body
     secured: bool
+    statuses: set = field(default_factory=set)   # every status the contract lists
+    params: dict = field(default_factory=dict)   # path parameter name -> Param
 
     @property
     def name(self) -> str:
-        return f"{self.method.upper()} {self.path}"
+        return f"{self.method.upper()} {self.template}"
+
+    @property
+    def path(self) -> str:
+        """The path with each parameter's example."""
+        return self.concrete()
+
+    def concrete(self, **values) -> str:
+        """The path with the given parameter values, the examples otherwise, URL-quoted."""
+        def value(m):
+            name = m.group(1)
+            return quote(str(values.get(name, self.params[name].example)), safe="")
+        return TEMPLATE.sub(value, self.template)
+
+
+TEMPLATE = re.compile(r"\{([^{}]+)\}")
 
 
 class Contract:
@@ -50,24 +78,53 @@ class Contract:
         default_security = self.openapi.get("security", [])
         out = []
         for path, item in self.openapi["paths"].items():
-            if "{" in path:
-                raise ValueError(f"{path}: templated paths need example values, which the suite doesn't have yet")
             for method in METHODS:
                 op = item.get(method)
                 if op is None:
                     continue
+                params = self.path_params(path, item, op)
                 request = None
                 if "requestBody" in op:
                     body = self.resolve(op["requestBody"])
                     request = self.resolve(body["content"]["application/json"]["schema"])
-                responses = {}
+                responses, statuses = {}, set()
                 for status, resp in op.get("responses", {}).items():
+                    statuses.add(int(status))
                     resp = self.resolve(resp)
                     content = resp.get("content", {}).get("application/json")
                     if content:
                         responses[int(status)] = self.resolve(content["schema"])
+                # An empty requirement ({}) lets a caller in with no token.
+                security = op.get("security", default_security)
                 out.append(Operation(method, path, request, responses,
-                                     secured=bool(op.get("security", default_security))))
+                                     secured=bool(security) and all(security),
+                                     statuses=statuses, params=params))
+        return out
+
+    def path_params(self, path: str, item: dict, op: dict) -> dict[str, Param]:
+        """Each {name} in the path, from the operation's parameters or else the
+        path item's, with its schema and the example the suite calls it with."""
+        declared = {}
+        for p in [*item.get("parameters", []), *op.get("parameters", [])]:  # the operation's win
+            p = self.resolve(p)
+            if p.get("in") == "path":
+                declared[p["name"]] = p
+        out = {}
+        for name in TEMPLATE.findall(path):
+            p = declared.get(name)
+            if p is None:
+                raise ValueError(f"{path}: no path parameter {name!r} declared")
+            schema = self.resolve(p.get("schema", {}))
+            example = p.get("example")
+            if example is None:
+                example = (self.target(schema).get("examples") or [None])[0]
+            if example is None:
+                raise ValueError(f"{path}: path parameter {name!r} needs an example (its example, "
+                                 "or its schema's examples), which the suite calls the operation with")
+            errors = [e.message for e in validator(schema).iter_errors(example)]
+            if errors:
+                raise ValueError(f"{path}: {name!r}'s example {example!r} breaks its schema: {errors}")
+            out[name] = Param(name, schema, example)
         return out
 
     def target(self, schema: dict) -> dict:
@@ -127,3 +184,55 @@ def broken_bodies(contract: Contract, schema: dict) -> dict[str, object]:
             if "maximum" in prop:
                 out[f"{name} over {prop['maximum']}"] = {**good, name: prop["maximum"] + 1}
     return out
+
+
+def _without(contract: Contract, schema: dict, rule: str) -> dict:
+    """The parameter's schema with one rule taken out, still able to follow
+    $refs into contract.json."""
+    rules = {k: v for k, v in contract.target(schema).items() if k != rule}
+    return {"$defs": contract.shapes.get("$defs", {}), **rules}
+
+
+def broken_params(contract: Contract, param: Param) -> dict[str, str]:
+    """Values that break a string path parameter's schema, one rule each, named
+    for the rule. Each breaks the schema, keeps the rest of it, and is sent as
+    is: no character in it needs quoting."""
+    rules = contract.target(param.schema)
+    if rules.get("type") != "string":
+        raise ValueError(f"the suite can't break a path parameter of type {rules.get('type')}: {param.name}")
+    ex = str(param.example)
+    out: dict[str, tuple[str, str]] = {}   # name -> (value, the rule it breaks)
+    if "pattern" in rules:
+        for value in (ex.upper(), ex + "_x", "_" + ex, ex + "~x"):
+            if not validator(_without(contract, param.schema, "pattern")).is_valid(value):
+                continue
+            if not validator(param.schema).is_valid(value):
+                out["pattern broken: " + value] = (value, "pattern")
+                break
+        else:
+            raise ValueError(f"the suite can't break {param.name}'s pattern {rules['pattern']!r}")
+    if "maxLength" in rules:
+        n = rules["maxLength"] + 1
+        value = (ex * (n // max(len(ex), 1) + 1))[:n]
+        out[f"longer than {rules['maxLength']}"] = (value, "maxLength")
+    if rules.get("minLength", 0) > 1:   # an empty segment would be another path
+        value = ex[: rules["minLength"] - 1]
+        out[f"shorter than {rules['minLength']}"] = (value, "minLength")
+    for value in rules.get("not", {}).get("enum", []):
+        out[f"reserved: {value}"] = (str(value), "not")
+    for name, (value, rule) in out.items():
+        assert not validator(param.schema).is_valid(value), f"{param.name} {name}: {value!r} keeps the schema"
+        assert validator(_without(contract, param.schema, rule)).is_valid(value), \
+            f"{param.name} {name}: {value!r} breaks more than {rule}"
+        assert quote(value, safe="") == value, f"{param.name} {name}: {value!r} needs quoting"
+    return {name: value for name, (value, _) in out.items()}
+
+
+def absent_param(contract: Contract, param: Param) -> str:
+    """A valid value for a string path parameter that names nothing: random,
+    so no row has it."""
+    rules = contract.target(param.schema)
+    value = ("conformance-absent-" + secrets.token_hex(8))[: rules.get("maxLength", 64)].rstrip("-")
+    if not validator(param.schema).is_valid(value):
+        raise ValueError(f"the suite can't build an absent {param.name}: {value!r} breaks its schema")
+    return value

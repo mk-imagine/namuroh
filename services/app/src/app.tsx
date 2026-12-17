@@ -5,12 +5,14 @@ import { Admin } from "./pages/admin";
 import { Home } from "./pages/home";
 import { Me } from "./pages/me";
 import { NotFound } from "./pages/not-found";
+import { Page } from "./pages/page";
+import { GATEWAY_PATHS } from "./routes";
 import { SessionProvider } from "./session";
 
 // Links the app routes itself. The gateway's paths, which Caddy sends to the
 // gateway (ADR 0018), are full page loads: preact-iso would otherwise route
 // /login in the browser. No route of the app may use them.
-const IN_APP = /^\/(?!(api|login|logout|callback|backchannel-logout|healthz)(\/|\?|$))/;
+const IN_APP = new RegExp(`^/(?!(${GATEWAY_PATHS.join("|")})(/|\\?|$))`);
 
 export function App() {
   return (
@@ -24,6 +26,7 @@ export function App() {
             <Route path="/me" component={Me} />
             <Route path="/admin" component={Admin} />
             <Route path="/admin/*" component={Admin} />
+            <Route path="/:slug" component={Page} />
             <Route default component={NotFound} />
           </Router>
         </main>

@@ -11,7 +11,8 @@ import * as notFound from "./pages/not-found";
 export const routes: { url: string; file: string; title: string; description?: string }[] = [
   { url: "/", file: "dist/index.html", title: home.title, description: home.description },
   { url: "/me", file: "dist/me/index.html", title: me.title },
-  { url: "/404", file: "dist/404.html", title: notFound.title },
+  // Rendered at an address that isn't a slug, so /:slug shows it at once.
+  { url: "/_404", file: "dist/404.html", title: notFound.title },
 ];
 
 export async function render(url: string): Promise<string> {

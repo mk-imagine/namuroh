@@ -213,3 +213,82 @@ def test_gateway_paths_reach_the_gateway(browser: Browser):
     assert r.status == 200 and r.headers["content-type"].startswith("text/html"), r.headers
     assert re.search(r"/assets/index-[\w-]+\.js", r.text()), "not the app's file"
     ctx.close()
+
+
+def test_public_page_through_the_gateway(browser: Browser):
+    """A published page is public (Stage 2): the gateway forwards
+    GET /api/pages/published/{slug} with no session and no token. Everything else
+    of the pages service still needs sign-in: 401 signed out."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    r = ctx.request.get(f"{SITE}/api/pages/published/about", max_redirects=0)
+    assert r.status == 200 and r.headers["content-type"] == "application/json", (r.status, r.text())
+    page = r.json()
+    assert page["slug"] == "about" and page["title"] == "About", page
+    assert "\n# What is here\n" in page["markdown"], page
+    assert r.headers["cache-control"] == "no-cache", r.headers
+    assert "set-cookie" not in r.headers, r.headers
+    assert ctx.request.head(f"{SITE}/api/pages/published/about").status == 200
+    for path, status in (("/api/pages/published/no-such-page", 404), ("/api/pages/published/admin", 400),
+                         ("/api/pages/published/Not_A_Slug", 400), ("/api/pages/published/about/x", 401),
+                         ("/api/pages/all", 401), ("/api/pages/all/about", 401),
+                         # The old paths are gone: not public, like any unknown path.
+                         ("/api/pages/pages/about", 401), ("/api/pages/pages", 401)):
+        # Dot segments the browser resolves before sending: test.sh sends them as is.
+        r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
+        assert r.status == status, (path, r.status, r.text())
+    # Not a write: only GET and HEAD are public.
+    r = ctx.request.put(f"{SITE}/api/pages/published/about", data="{}", max_redirects=0,
+                        headers={"Content-Type": "application/json", "Origin": SITE})
+    assert r.status == 401 and r.json() == {"error": "not signed in"}, (r.status, r.text())
+    ctx.close()
+
+
+def test_page_rendered_by_the_app(browser: Browser):
+    """The app shows a page at its address, signed out, its Markdown rendered
+    by the components the pre-renderer will share (ADR 0019): the title as
+    h1, headings from h2, raw HTML never markup. Until pre-rendering (the
+    third slice), a direct visit's document is the not-found file, with 404,
+    and the app fetches the page."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    r = page.goto(f"{SITE}/about")
+    assert r.status == 404, r.status
+    page.wait_for_selector("#page")
+    assert page.inner_text("#page h1") == "About"
+    assert page.inner_text("#page h2") == "What is here"
+    assert page.locator("#page li strong").first.inner_text() == "Pages"
+    assert page.title() == "About · namuroh"
+    assert unexpected(errors, 401, 404) == [], errors
+    ctx.close()
+
+
+def test_move_to_a_page_in_the_app(browser: Browser):
+    """Once the app runs, a move to a page loads no document: one fetch of
+    its Markdown through the gateway. A slug with no page is the not-found
+    page; an address that isn't a slug is not found with no fetch at all."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    page.goto(f"{SITE}/")
+    page.wait_for_selector("#sign-in")
+    requests = []
+    page.on("request", lambda q: requests.append((q.resource_type, q.url)))
+
+    def move(path: str) -> None:
+        page.evaluate("""(href) => { const a = document.createElement("a"); a.href = href; a.id = "to";
+                                     document.body.append(a); a.click(); a.remove(); }""", path)
+        page.wait_for_url(f"{SITE}{path}")
+
+    move("/about")
+    page.wait_for_selector("#page")
+    assert page.inner_text("#page h1") == "About"
+    move("/no-such-page")
+    page.wait_for_selector("#not-found")
+    move("/Not_A_Slug")
+    page.wait_for_selector("#not-found")
+    assert [u for t, u in requests if t == "document"] == [], requests
+    fetched = [u for t, u in requests if t == "fetch" and "/api/pages/" in u]
+    assert fetched == [f"{SITE}/api/pages/published/about", f"{SITE}/api/pages/published/no-such-page"], fetched
+    assert unexpected(errors, 401, 404) == [], errors
+    ctx.close()

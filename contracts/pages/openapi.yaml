@@ -1,0 +1,83 @@
+openapi: 3.1.0
+info:
+  title: pages
+  version: "1"
+  description: >-
+    The site's pages (Phase 2, Stage 2): the owner's CV, resume, research and
+    experience, as Markdown in the service's own schema. The shapes are in
+    contract.json (ADR 0008). Paths are as the service serves them; the
+    gateway forwards /api/pages/{path} to them. Each path is named for what
+    it returns: /published, published pages alone; /all, every page, drafts
+    included. A published page is public: the gateway forwards GET
+    /published/{slug} with no token, signed in or not. Every other operation
+    needs a token for the pages audience, in the admin group (ADR 0005, ADR
+    0007).
+security:
+  - bearer: []
+paths:
+  /all:
+    get:
+      operationId: listPages
+      summary: Every page, published or not, for the admin area.
+      responses:
+        "200":
+          description: Up to 200 pages, by slug.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/PageList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /published/{slug}:
+    get:
+      operationId: getPage
+      summary: A published page, to anyone.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Slug" }
+          example: about
+      responses:
+        "200":
+          description: The page.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Page" }
+        "400":
+          description: The slug isn't a page's address, or is reserved.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "404":
+          description: No published page has this slug. A draft is not found too.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        An access token for the pages audience alone, from the gateway's token
+        exchange (ADR 0005, ADR 0006). The service checks it itself (ADR 0007).
+  responses:
+    Unauthorized:
+      description: No token, or one that fails a check (ADR 0007).
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Forbidden:
+      description: A valid token without the admin group.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Unavailable:
+      description: The database refused a connection, after retrying for a few seconds.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }

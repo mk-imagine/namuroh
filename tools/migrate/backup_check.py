@@ -146,6 +146,12 @@ with admin() as conn:
         check(bool(stored.get("tables")) and "SVC_WHOAMI.NOTES" in stored["tables"] and stored["users"],
               f"its fingerprint: {len(stored.get('tables', {}))} tables, {len(stored.get('users', []))} users,"
               f" at SCN {stored.get('scn')}")
+        # The pages service's schema (Stage 2) is backed up and fingerprinted
+        # with the rest, its Markdown (a CLOB) included, and both its users.
+        check("SVC_PAGES.PAGES" in stored["tables"] and stored["tables"]["SVC_PAGES.PAGES"].split(":")[0] != "0"
+              and {"SVC_PAGES", "SVC_PAGES_APP"} <= {u.split("|")[0] for u in stored["users"]},
+              f"its fingerprint holds the pages schema, with its rows, and both its users:"
+              f" {stored['tables'].get('SVC_PAGES.PAGES')}")
 
         # Calling db_backup's invoker-rights function directly, as ADMIN,
         # needs ADMIN to let it inherit ADMIN's privileges: for this check
@@ -165,6 +171,11 @@ with admin() as conn:
         check(now["tables"]["SVC_WHOAMI.NOTES"] != stored["tables"]["SVC_WHOAMI.NOTES"]
               and fingerprint(stored["scn"])["tables"] == stored["tables"],
               "a row written after it changes the table's fingerprint now, not as of the SCN")
+        # A page's Markdown, changed in place, changes the fingerprint too.
+        cur.execute("update svc_pages.pages set markdown = markdown || ' (changed)' where slug = 'about'")
+        conn.commit()
+        check(fingerprint()["tables"]["SVC_PAGES.PAGES"] != stored["tables"]["SVC_PAGES.PAGES"],
+              "a page's Markdown changed after it changes the pages table's fingerprint")
 
         state = cur.var(str)
         cur.execute("""declare h number; st varchar2(30);

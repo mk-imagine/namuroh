@@ -1,5 +1,5 @@
-# The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, Redis,
-# the gateway, the app, and Caddy in front, over HTTPS as in production (#35), under
+# The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, the
+# pages service, Redis, the gateway, the app, and Caddy in front, over HTTPS as in production (#35), under
 # the names namuroh.test and auth.namuroh.test. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
 # up`, which writes the passwords and secrets to .env (gitignored) first,
@@ -56,6 +56,8 @@ services:
       MIG_SVC_WHOAMI_APP_PASSWORD_FILE: /run/secrets/svc_whoami_app_password
       MIG_SVC_KEYCLOAK_PASSWORD_FILE: /run/secrets/svc_keycloak_password
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/svc_keycloak_app_password
+      MIG_SVC_PAGES_PASSWORD_FILE: /run/secrets/svc_pages_password
+      MIG_SVC_PAGES_APP_PASSWORD_FILE: /run/secrets/svc_pages_app_password
       # The nightly backup (ADR 0009): no bucket here, and its job off;
       # Oracle Free can't encrypt or upload.
       MIG_BACKUP_BUCKET_URI: none
@@ -66,7 +68,18 @@ services:
       MIG_BACKUP_DUMP_VERSION: "1"
       # The keep-alive's user (ADR 0001); production's signs in daily.
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/keepalive_password
-    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, backup_dump_password, keepalive_password]
+    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, backup_dump_password, keepalive_password]
+
+  # Runs once, after migrate: local data that production must never hold
+  # (tools/fixtures/), each file as its schema's owner. The release has no
+  # such service. tools/stack.sh and the tests run it; apply-check doesn't,
+  # so it sees exactly what production's migrations leave.
+  fixtures:
+    extends: { service: migrate }
+    entrypoint: ["python", "-I", "/fixtures/fixtures.py"]
+    command: []
+    volumes:
+      - ./tools/fixtures:/fixtures:ro
 
   # Keycloak's owner run (ADR 0004): runs once, after the migrations and
   # before Keycloak starts, as the schema's owner. It creates Keycloak's
@@ -191,6 +204,33 @@ services:
       timeout: 5s
       retries: 30
 
+  # The pages service (Stage 2): the site's pages, as Markdown in its own
+  # schema. A published page is public (GET /published/{slug}, PUBLIC_READS on
+  # the gateway); the rest needs the admin group.
+  pages:
+    build:
+      context: services/pages
+      additional_contexts:
+        contract: contracts/pages
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      TOKEN_ISSUER: https://${AUTH_HOST:-auth.namuroh.test}/realms/namuroh
+      TOKEN_KEYS_URL: http://keycloak:8080/realms/namuroh/protocol/openid-connect/certs
+      TOKEN_AUDIENCE: pages
+      TOKEN_GROUP: admin
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_pages_app
+      DB_PASSWORD_FILE: /run/secrets/svc_pages_app_password
+      DB_SCHEMA: svc_pages
+    secrets: [svc_pages_app_password]
+    healthcheck:
+      # Asks GET /all without a token and expects its 401 (src/main.ts).
+      test: ["CMD", "node", "src/main.ts", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   # The gateway's sessions (ADR 0006, #30). No port is published: it holds
   # refresh tokens.
   redis:
@@ -213,6 +253,7 @@ services:
       context: services/app
       additional_contexts:
         contract-whoami: contracts/whoami
+        contract-pages: contracts/pages
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 2s
@@ -270,7 +311,9 @@ services:
       CLIENT_SECRET_FILE: /run/secrets/kc_gateway_secret
       REDIS_URL: redis://gateway@redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis_gateway_password
-      SERVICES: whoami=whoami@http://whoami:8080
+      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080
+      # Forwarded with no token, signed in or not: published pages.
+      PUBLIC_READS: pages=/published/*
     secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]
@@ -285,6 +328,8 @@ secrets:
   svc_whoami_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_whoami_app_password" }
   svc_keycloak_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_keycloak_password" }
   svc_keycloak_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_keycloak_app_password" }
+  svc_pages_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_pages_password" }
+  svc_pages_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_pages_app_password" }
   kc_bootstrap_admin_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_bootstrap_admin_password" }
   kc_gateway_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_gateway_secret" }
   kc_local_check_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_check_secret" }

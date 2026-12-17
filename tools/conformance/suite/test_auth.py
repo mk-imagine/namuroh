@@ -76,6 +76,7 @@ def test_accepted(op, case):
     conforms(op, resp)
 
 
+@pytest.mark.skipif(not SECURED, reason="no secured operation")
 def test_key_rotation():
     """A token under a key the service hasn't seen is accepted once the issuer
     publishes the key, with no restart (ADR 0007, item 9). The service may

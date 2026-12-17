@@ -35,10 +35,11 @@ docker build -q -t "$RUN_ID" . >/dev/null
 compose --profile deploy build -q
 compose up -d --quiet-pull --wait db
 compose run --rm -T migrate >/dev/null
+compose run --rm -T fixtures >/dev/null
 compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
-compose up -d whoami
+compose up -d whoami pages
 compose up -d --wait app proxy
 compose --profile deploy run --rm -T proxy-ca >/dev/null
 compose up -d --wait redis gateway
@@ -100,6 +101,20 @@ if printf '%s\n' "$exposure" | grep -v '/realms/namuroh/.well-known' | grep -qv 
 fi
 if ! printf '%s\n' "$exposure" | grep -q '^200 GET /realms/namuroh/.well-known'; then
   echo "FAIL: the namuroh realm's discovery document doesn't answer 200 through Caddy" >&2
+  status=1
+fi
+# A page is public, nothing else of the pages service (Stage 2): dot
+# segments sent as is, plain or encoded, never reach the secured list
+# (/all) through the public route (/published/*). The browser resolves them before sending.
+# shellcheck disable=SC2016 # expanded by the container's shell
+escapes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
+  s=https://namuroh.test/api/pages
+  for p in /published/../all /published/%2e%2e/all /published/about/../../all /published/%2E%2E/all; do
+    echo "$(curl -sk --path-as-is -o /dev/null -w "%{http_code}" "$s$p") GET /api/pages$p"
+  done')
+printf '%s\n' "$escapes" | sed 's/^/pages escape: /'
+if printf '%s\n' "$escapes" | grep -qv '^401 '; then
+  echo "FAIL: a dot segment takes a signed-out request past the public page route" >&2
   status=1
 fi
 # Caddy answers robots.txt itself, as Keycloak has none: no crawling.

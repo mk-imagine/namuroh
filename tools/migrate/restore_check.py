@@ -8,8 +8,8 @@ apply-check.sh after the real migrations, in the runner's image:
    stores the dump password with its version (#169);
 4. the import brings back the schemas, each with its own record; its only
    errors are ORA-31684, one per service user the admin folder made;
-5. the copy matches the backup's fingerprint, and whoami's runtime user
-   signs in;
+5. the copy matches the backup's fingerprint, and whoami's and the pages
+   service's runtime users sign in, the latter reading its seeded page;
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
 drill.py). Destructive: only for apply-check.sh's throwaway database.
@@ -156,6 +156,14 @@ try:
         check(True, "whoami's runtime user signs in to the copy")
 except oracledb.DatabaseError as e:
     check(False, f"whoami's runtime user signs in to the copy: {str(e).splitlines()[0]}")
+
+try:
+    with oracledb.connect(user="svc_pages_app", password=ENV["MIG_SVC_PAGES_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
+        with c.cursor() as cur:
+            cur.execute("select title from svc_pages.pages where slug = 'about'")
+            check(cur.fetchone() == ("About",), "the pages service's runtime user signs in to the copy and reads its page")
+except oracledb.DatabaseError as e:
+    check(False, f"the pages service's runtime user signs in to the copy and reads its page: {str(e).splitlines()[0]}")
 
 again = migrate("apply")
 check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",
