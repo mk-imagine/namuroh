@@ -35,6 +35,7 @@ docker build -q -t "$RUN_ID" . >/dev/null
 compose --profile deploy build -q
 compose up -d --quiet-pull --wait db
 compose run --rm -T migrate >/dev/null
+compose run --rm -T fixtures >/dev/null
 compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
@@ -104,11 +105,11 @@ if ! printf '%s\n' "$exposure" | grep -q '^200 GET /realms/namuroh/.well-known';
 fi
 # A page is public, nothing else of the pages service (Stage 2): dot
 # segments sent as is, plain or encoded, never reach the secured list
-# through the public route. The browser resolves them before sending.
+# (/all) through the public route (/published/*). The browser resolves them before sending.
 # shellcheck disable=SC2016 # expanded by the container's shell
 escapes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
   s=https://namuroh.test/api/pages
-  for p in /pages/../pages /pages/%2e%2e/pages /pages/about/../../pages /pages/%2E%2E/pages; do
+  for p in /published/../all /published/%2e%2e/all /published/about/../../all /published/%2E%2E/all; do
     echo "$(curl -sk --path-as-is -o /dev/null -w "%{http_code}" "$s$p") GET /api/pages$p"
   done')
 printf '%s\n' "$escapes" | sed 's/^/pages escape: /'

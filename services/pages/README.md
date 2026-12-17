@@ -2,8 +2,10 @@
 
 The site's pages (Phase 2, Stage 2), in TypeScript, its first service: the owner's CV, resume, research and experience, as Markdown in its own schema. Its API is `contracts/pages/` (ADR 0008); the gateway serves it at `/api/pages/`:
 
-- `GET /pages/{slug}`: a published page, **to anyone, with no token.** The gateway forwards it with none, signed in or not (`PUBLIC_READS=pages=/pages/*`), so the answer is the same for everyone. A slug that breaks the contract's `Slug` (its pattern, 64 characters, or a reserved name such as `admin`) gets 400; a draft, or no page, 404. HEAD too. `Cache-Control: no-cache`.
-- `GET /pages`: every page, drafts included, for the admin group (audience `pages`, group `admin`). `Cache-Control: no-store`.
+- `GET /published/{slug}`: a published page, **to anyone, with no token.** The gateway forwards it with none, signed in or not (`PUBLIC_READS=pages=/published/*`), so the answer is the same for everyone. A slug that breaks the contract's `Slug` (its pattern, 64 characters, or a reserved name such as `admin`) gets 400; a draft, or no page, 404. HEAD too. `Cache-Control: no-cache`.
+- `GET /all`: every page, drafts included, for the admin group (audience `pages`, group `admin`). `Cache-Control: no-store`.
+
+Each path is named for what it returns, not for the service: `/published` holds published pages alone, `/all` every page. Editing (the second slice) adds `GET`, `PUT` and `DELETE /all/{slug}`.
 
 Every other path, unknown ones included, is behind the token check (ADR 0007), so a caller without a valid token gets 401 and learns nothing about which paths exist. A database that can't give a session in time gets 503; any other failure 500, and only the log sees why.
 
@@ -14,7 +16,7 @@ This is the first slice: one read-only page, end to end. Editing in the admin ar
 - `src/main.ts` (the server and its shutdown), `src/service.ts` (the routes), `src/db.ts` (the pool and the queries).
 - `src/platform/`: the token check (jose, with a key cache of its own: ADR 0007, item 9), the contract at runtime (Ajv, ADR 0008 rule 3), the error shape, the log. It moves to `libs/typescript/` once a second TypeScript service needs it (ADR 0012).
 - `contract/contract.ts`: the types generated from the contract, committed for editors and review; `tools/contracts/check.sh --write` regenerates them, and builds generate their own.
-- Its table is in `migrations/svc_pages/` (with a first page, `about`, published), its users in `migrations/_admin/` (034–037).
+- Its table is in `migrations/svc_pages/` (with a first page, `about`, a draft: production publishes nothing until a page is real and pre-rendered). The local stack and the tests publish it with `tools/fixtures/`, which no release holds, its users in `migrations/_admin/` (034–037).
 
 ## Configuration
 
@@ -26,7 +28,7 @@ This is the first slice: one read-only page, end to end. Editing in the admin ar
 | `DB_SCHEMA` | `svc_pages` |
 | `DB_POOL_MAX` | The pool's maximum, 2 by default: the runtime user's profile cap (`svc_app_2`) |
 
-It listens on 8080. `node src/main.ts healthcheck` asks `GET /pages` without a token and expects 401.
+It listens on 8080. `node src/main.ts healthcheck` asks `GET /all` without a token and expects 401.
 
 ## The pool (ADR 0010)
 

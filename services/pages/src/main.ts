@@ -16,7 +16,7 @@ const PORT = 8080;
 if (process.argv[2] === "healthcheck") {
   // Asks for the admin list without a token, and expects the token check's
   // 401: the server is up and routing, without touching the database.
-  const r = await fetch(`http://127.0.0.1:${PORT}/pages`, { signal: AbortSignal.timeout(3_000) }).catch(() => null);
+  const r = await fetch(`http://127.0.0.1:${PORT}/all`, { signal: AbortSignal.timeout(3_000) }).catch(() => null);
   process.exit(r?.status === 401 ? 0 : 1);
 }
 

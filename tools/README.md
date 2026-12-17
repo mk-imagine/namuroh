@@ -3,6 +3,7 @@
 Tools that run in CI or the deploy, not as services. Layout: ADR 0012.
 
 - `migrate/`: the migration runner (ADR 0003).
+- `fixtures/`: local data that production must never hold, run after the migrations by `compose.yaml`'s `fixtures` (the local stack and the tests): it publishes the migrations' draft page. No release image or compose file holds it; `migrate/apply-check.sh` fails if the migrations alone publish a page.
 - `contracts/`: the contracts check (ADR 0008), which validates every contract and fails when a service's committed generated types are stale. Each service generates its types in its own Dockerfile.
 - `conformance/`: the conformance suite every service passes in CI (#37): ADR 0007's token checks and ADR 0008's body checks, black box.
 - `browser/`: the browser test (#34): Playwright uses the app (ADR 0018), signs in through Caddy and the gateway over HTTPS, reads a public page, uses whoami, the pages service and the admin area, survives a restart, and signs out; it also checks the app's pre-rendered files, hydration, headers and 404s, the 401s under `/api/`, and Caddy's redirects, HSTS and rate limits (#35, #36).

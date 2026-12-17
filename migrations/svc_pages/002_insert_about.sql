@@ -1,6 +1,8 @@
--- A first page, published, so the site has one to serve before the admin
--- area can write any (Stage 2's first slice). Placeholder text, replaced
--- through the admin area once it edits pages. Its headings start at #, the
+-- A first page, a draft: placeholder text, replaced through the admin area
+-- once it edits pages. Production publishes nothing until a page is real and
+-- pre-rendered (Stage 2's third slice); the local stack and the tests publish
+-- it with tools/fixtures/, which no release holds. apply-check fails if these
+-- migrations leave a page published. Its headings start at #, the
 -- page's first section: the title is the page's h1, so # renders as h2.
 insert into pages (slug, title, description, markdown, published)
 values (
@@ -14,5 +16,5 @@ values (
 - **Pages** like this one, written in Markdown.
 - Small demonstrations, each a service of its own.
 ',
-  true
+  false
 );

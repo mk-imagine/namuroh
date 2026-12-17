@@ -16,7 +16,7 @@
       }
     },
     "Page": {
-      "description": "A published page, as GET /pages/{slug} answers it to anyone. Its title is the page's h1; its Markdown's headings start at h2 (ADR 0019).",
+      "description": "A published page, as GET /published/{slug} answers it to anyone. Its title is the page's h1; its Markdown's headings start at h2 (ADR 0019).",
       "type": "object",
       "required": ["slug", "title", "description", "markdown", "updated_at"],
       "properties": {
@@ -34,12 +34,12 @@
       "properties": {
         "slug": { "$ref": "#/$defs/Slug" },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "published": { "type": "boolean", "description": "Whether anyone can read it. A draft answers 404 to GET /pages/{slug}." },
+        "published": { "type": "boolean", "description": "Whether anyone can read it. A draft answers 404 to GET /published/{slug}." },
         "updated_at": { "type": "string", "format": "date-time" }
       }
     },
     "PageList": {
-      "description": "Every page, published or not, by slug, at most 200. From GET /pages, for the admin group.",
+      "description": "Every page, published or not, by slug, at most 200. From GET /all, for the admin group.",
       "type": "object",
       "required": ["pages"],
       "properties": {

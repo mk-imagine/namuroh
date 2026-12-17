@@ -3,7 +3,8 @@
 # Free: the local stack's `db` and `migrate` (compose.yaml), as a Compose
 # project of its own, so runs in parallel don't collide. The repository's
 # migrations are applied first, so the tests sign in as svc_pages_app with
-# exactly the grants and profile production gives it. Removes everything
+# exactly the grants and profile production gives it; then the local fixtures
+# (tools/fixtures/), as in the local stack, which publish the seeded page. Removes everything
 # afterward. Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -31,4 +32,5 @@ docker build -q --target test-db --build-context contract=../../contracts/pages 
 compose build -q migrate
 compose up -d --quiet-pull --wait db
 compose run --rm -T migrate >/dev/null
+compose run --rm -T fixtures >/dev/null
 docker run --rm --network "${RUN_ID}_default" --env-file "$TEST_ENV" "$RUN_ID"

@@ -47,7 +47,7 @@ Redis's own setup (persistence, password, memory) is in `services/redis/`.
 | `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm. `CLIENT_SECRET_FILE` instead names a file holding the secret, as production hands it over (ADR 0013) |
 | `REDIS_URL`, `REDIS_PASSWORD` | `redis://gateway@redis:6379`, and the `gateway` user's password, which goes into the URL; or `REDIS_PASSWORD_FILE`, a file holding it (ADR 0013). A password inside `REDIS_URL` still works, but not with `REDIS_PASSWORD` too |
 | `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080`, served at `/api/whoami/`. `session` isn't a usable name |
-| `PUBLIC_READS` | `service=/pattern`, comma-separated, several per service: `pages=/pages/*`. A pattern is an absolute path of literal segments (`[A-Za-z0-9._~-]`, not `.` or `..`) and `*`, exactly one non-empty segment. The service must be in `SERVICES`, with a URL that has no path. Unset or empty: none |
+| `PUBLIC_READS` | `service=/pattern`, comma-separated, several per service: `pages=/published/*`. A pattern is an absolute path of literal segments (`[A-Za-z0-9._~-]`, not `.` or `..`) and `*`, exactly one non-empty segment. The service must be in `SERVICES`, with a URL that has no path. Unset or empty: none |
 | `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
 | `EXTRA_CA_FILE` | One more CA to trust, in PEM. The local stack sets it to Caddy's own CA (`services/proxy/`); production leaves it unset |
 

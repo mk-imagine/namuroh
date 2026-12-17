@@ -15,7 +15,7 @@ pub struct Service {
     pub public_reads: Vec<Pattern>,
 }
 
-/// A path pattern from `PUBLIC_READS`, such as `/pages/*`: segments that are
+/// A path pattern from `PUBLIC_READS`, such as `/published/*`: segments that are
 /// literals or `*`, one non-empty segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pattern(Vec<Segment>);
@@ -210,7 +210,7 @@ pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
 }
 
 /// `PUBLIC_READS`: `service=/pattern`, comma-separated, such as
-/// `pages=/pages/*`; a service may have several. Each service must be in
+/// `pages=/published/*`; a service may have several. Each service must be in
 /// `SERVICES`, with a URL that has no path, since patterns match the whole
 /// path sent to it. Empty is none.
 pub fn parse_public_reads(s: &str, services: &mut HashMap<String, Service>) -> Result<(), String> {
@@ -317,11 +317,11 @@ mod tests {
 
     #[test]
     fn public_reads_parse() {
-        let s = with_reads("pages=/pages/*, pages=/v1/x.y_z~-/*/raw").unwrap();
+        let s = with_reads("pages=/published/*, pages=/v1/x.y_z~-/*/raw").unwrap();
         assert_eq!(
             s["pages"].public_reads,
             vec![
-                parse_pattern("/pages/*").unwrap(),
+                parse_pattern("/published/*").unwrap(),
                 parse_pattern("/v1/x.y_z~-/*/raw").unwrap()
             ]
         );
@@ -333,26 +333,26 @@ mod tests {
     #[test]
     fn public_reads_refused() {
         for bad in [
-            "notes=/pages/*",
+            "notes=/published/*",
             "pages",
-            "/pages/*",
-            "pages=pages/*",
+            "/published/*",
+            "pages=published/*",
             "pages=",
             "pages=/",
-            "pages=/pages//x",
-            "pages=/pages/",
-            "pages=/pages/..",
-            "pages=/./pages",
-            "pages=/pages/a%2e",
-            "pages=/pages/a b",
-            "pages=/pages/**",
-            "pages=/pages/a*",
-            "pages=/pages/*, notes=/x",
+            "pages=/published//x",
+            "pages=/published/",
+            "pages=/published/..",
+            "pages=/./published",
+            "pages=/published/a%2e",
+            "pages=/published/a b",
+            "pages=/published/**",
+            "pages=/published/a*",
+            "pages=/published/*, notes=/x",
         ] {
             assert!(with_reads(bad).is_err(), "{bad:?} was accepted");
         }
         let mut s = parse_services("pages=pages@http://pages:8080/base").unwrap();
-        assert!(parse_public_reads("pages=/pages/*", &mut s).is_err());
+        assert!(parse_public_reads("pages=/published/*", &mut s).is_err());
     }
 
     #[test]

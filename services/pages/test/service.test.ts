@@ -95,9 +95,9 @@ after(() => {
   keyServer.close();
 });
 
-describe("GET /pages/{slug}, public", () => {
+describe("GET /published/{slug}, public", () => {
   it("answers a published page with no token", async () => {
-    const r = await call("GET", "/pages/about");
+    const r = await call("GET", "/published/about");
     assert.equal(r.status, 200);
     assert.deepEqual(r.body, ABOUT);
     assert.equal(r.headers.get("cache-control"), "no-cache");
@@ -105,12 +105,12 @@ describe("GET /pages/{slug}, public", () => {
   });
 
   it("ignores a token, even a bad one: the answer is the same for everyone", async () => {
-    const r = await call("GET", "/pages/about", "Bearer not-a-token");
+    const r = await call("GET", "/published/about", "Bearer not-a-token");
     assert.equal(r.status, 200);
   });
 
   it("answers HEAD with the headers and no body", async () => {
-    const r = await call("HEAD", "/pages/about");
+    const r = await call("HEAD", "/published/about");
     assert.equal(r.status, 200);
     assert.equal(r.body, null);
     assert.ok(Number(r.headers.get("content-length")) > 0);
@@ -118,7 +118,7 @@ describe("GET /pages/{slug}, public", () => {
 
   it("answers 404 for a page that doesn't exist, and for a draft", async () => {
     for (const slug of ["no-such-page", "draft"]) {
-      const r = await call("GET", `/pages/${slug}`);
+      const r = await call("GET", `/published/${slug}`);
       assert.equal(r.status, 404, slug);
       assert.deepEqual(r.body, { error: "no such page" });
     }
@@ -129,7 +129,7 @@ describe("GET /pages/{slug}, public", () => {
     const bad = ["admin", "me", "api", "login", "assets", "quakes", "About", "a_b", "a--b", "-a", "a-", "a".repeat(65),
       "%E0%A4%A", "a%2Fb", "%20about"];
     for (const slug of bad) {
-      const r = await call("GET", `/pages/${slug}`);
+      const r = await call("GET", `/published/${slug}`);
       assert.equal(r.status, 400, slug);
       assert.deepEqual(r.body, { error: "not a page's address" });
     }
@@ -139,7 +139,7 @@ describe("GET /pages/{slug}, public", () => {
   it("answers 503 when the database gives no connection", async () => {
     store.down = true;
     try {
-      const r = await call("GET", "/pages/about");
+      const r = await call("GET", "/published/about");
       assert.equal(r.status, 503);
       assert.deepEqual(r.body, { error: "the database is unavailable" });
     } finally {
@@ -149,9 +149,11 @@ describe("GET /pages/{slug}, public", () => {
 });
 
 describe("everything else needs a token", () => {
-  it("refuses GET /pages, other methods on a page, and unknown paths without one, with 401 and Bearer", async () => {
-    for (const [method, path] of [["GET", "/pages"], ["PUT", "/pages/about"], ["DELETE", "/pages/about"],
-      ["GET", "/"], ["GET", "/pages/about/x"], ["GET", "/healthz"]] as const) {
+  it("refuses GET /all, other methods on a page, and unknown paths without one, with 401 and Bearer", async () => {
+    for (const [method, path] of [["GET", "/all"], ["PUT", "/published/about"], ["DELETE", "/published/about"],
+      ["GET", "/"], ["GET", "/published/about/x"], ["GET", "/healthz"],
+      // The old paths, and editing's, not yet built: nothing public there.
+      ["GET", "/pages"], ["GET", "/pages/about"], ["GET", "/all/about"]] as const) {
       const r = await call(method, path);
       assert.equal(r.status, 401, `${method} ${path}`);
       assert.equal(r.headers.get("www-authenticate"), "Bearer");
@@ -160,14 +162,14 @@ describe("everything else needs a token", () => {
   });
 
   it("refuses another audience (401) and a user outside the admin group (403)", async () => {
-    assert.equal((await call("GET", "/pages", `Bearer ${await token({}, "whoami")}`)).status, 401);
-    const r = await call("GET", "/pages", `Bearer ${await token({ groups: ["whoami"] })}`);
+    assert.equal((await call("GET", "/all", `Bearer ${await token({}, "whoami")}`)).status, 401);
+    const r = await call("GET", "/all", `Bearer ${await token({ groups: ["whoami"] })}`);
     assert.equal(r.status, 403);
     assert.deepEqual(r.body, { error: "not allowed" });
   });
 
   it("lists every page, drafts included, to the admin group, uncached", async () => {
-    const r = await call("GET", "/pages", `Bearer ${await token()}`);
+    const r = await call("GET", "/all", `Bearer ${await token()}`);
     assert.equal(r.status, 200);
     assert.equal(r.headers.get("cache-control"), "no-store");
     assert.deepEqual(
@@ -178,13 +180,15 @@ describe("everything else needs a token", () => {
 
   it("answers 405 with Allow for a method a known path doesn't take, and 404 for an unknown path", async () => {
     const auth = `Bearer ${await token()}`;
-    let r = await call("POST", "/pages", auth);
+    let r = await call("POST", "/all", auth);
     assert.equal(r.status, 405);
     assert.equal(r.headers.get("allow"), "GET");
-    r = await call("PUT", "/pages/about", auth);
+    r = await call("PUT", "/published/about", auth);
     assert.equal(r.status, 405);
     assert.equal(r.headers.get("allow"), "GET, HEAD");
-    r = await call("GET", "/nope", auth);
-    assert.equal(r.status, 404);
+    for (const path of ["/nope", "/pages", "/pages/about", "/all/about"]) {
+      r = await call("GET", path, auth);
+      assert.equal(r.status, 404, path);
+    }
   });
 });

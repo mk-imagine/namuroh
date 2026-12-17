@@ -33,6 +33,7 @@ trap 'exit 130' INT TERM
 compose --profile tools build -q migrate issuer suite "$SERVICE"
 compose up -d --quiet-pull --wait db issuer
 compose run --rm -T migrate >/dev/null
+compose run --rm -T fixtures >/dev/null
 compose up -d "$SERVICE"
 status=0
 compose run --rm -T suite "$@" || status=$?

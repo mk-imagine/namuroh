@@ -6,14 +6,16 @@ info:
     The site's pages (Phase 2, Stage 2): the owner's CV, resume, research and
     experience, as Markdown in the service's own schema. The shapes are in
     contract.json (ADR 0008). Paths are as the service serves them; the
-    gateway forwards /api/pages/{path} to them. A published page is public:
-    the gateway forwards GET /pages/{slug} with no token, signed in or not.
-    Every other operation needs a token for the pages audience, in the admin
-    group (ADR 0005, ADR 0007).
+    gateway forwards /api/pages/{path} to them. Each path is named for what
+    it returns: /published, published pages alone; /all, every page, drafts
+    included. A published page is public: the gateway forwards GET
+    /published/{slug} with no token, signed in or not. Every other operation
+    needs a token for the pages audience, in the admin group (ADR 0005, ADR
+    0007).
 security:
   - bearer: []
 paths:
-  /pages:
+  /all:
     get:
       operationId: listPages
       summary: Every page, published or not, for the admin area.
@@ -26,7 +28,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /pages/{slug}:
+  /published/{slug}:
     get:
       operationId: getPage
       summary: A published page, to anyone.

@@ -160,7 +160,7 @@ services:
       DB_SCHEMA: svc_pages
     secrets: [db-svc-pages-runtime]
     healthcheck:
-      # Asks GET /pages without a token and expects its 401 (src/main.ts).
+      # Asks GET /all without a token and expects its 401 (src/main.ts).
       test: ["CMD", "node", "src/main.ts", "healthcheck"]
       interval: 2s
       timeout: 5s
@@ -235,7 +235,7 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis-gateway
       SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080
       # Forwarded with no token, signed in or not: published pages.
-      PUBLIC_READS: pages=/pages/*
+      PUBLIC_READS: pages=/published/*
     secrets: [keycloak-client-gateway, redis-gateway]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

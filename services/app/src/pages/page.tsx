@@ -8,7 +8,7 @@ import { useTitle } from "../title";
 import { NotFound } from "./not-found";
 
 // A page from the pages service, at /{slug}: public, so no sign-in
-// (GET /api/pages/pages/{slug}, which the gateway forwards with no token).
+// (GET /api/pages/published/{slug}, which the gateway forwards with no token).
 // Rendered with the Markdown components the pre-renderer will share (ADR
 // 0019). An address that isn't a slug, a reserved one, or one with no
 // published page is the not-found page.
@@ -29,7 +29,7 @@ export function Page() {
     // An answer that comes after the visitor has moved on is dropped.
     let here = true;
     setState({ kind: "loading" });
-    getJSON<PageBody>(`/api/pages/pages/${encodeURIComponent(slug)}`).then((r) => {
+    getJSON<PageBody>(`/api/pages/published/${encodeURIComponent(slug)}`).then((r) => {
       if (!here) return;
       if (r.kind === "ok") setState({ kind: "ok", page: r.body });
       else if (r.kind === "failed" && (r.status === 404 || r.status === 400)) setState({ kind: "missing" });

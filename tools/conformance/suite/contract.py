@@ -29,7 +29,7 @@ class Param:
 @dataclass
 class Operation:
     method: str
-    template: str             # as the contract has it, such as /pages/{slug}
+    template: str             # as the contract has it, such as /published/{slug}
     request: dict | None      # the request body's schema, when it takes one
     responses: dict           # status -> schema, for those with a JSON body
     secured: bool

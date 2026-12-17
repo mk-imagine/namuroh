@@ -12,7 +12,7 @@ python-oracledb and the migrations:
   drill.py restore WORK    then: import the dump with that password,
       fingerprint the copy with the nightly job's own function, sign in as
       whoami's runtime user and write a row, as the pages service's and read
-      its published pages, and last, a full migration run
+      its pages, and last, a full migration run
       must find nothing to apply (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
@@ -310,7 +310,9 @@ def restore(work: Path) -> None:
     try:
         with connect("SVC_PAGES_APP", secret(work, "db-svc-pages-runtime"), dsn, tries=1) as conn:
             cur = conn.cursor()
-            cur.execute("select count(*) from svc_pages.pages where published")
+            # Its pages, drafts included: until a page is real, production
+            # publishes none, but the migrations' first page is always there.
+            cur.execute("select count(*) from svc_pages.pages")
             check(cur.fetchone()[0] >= 1, "the pages service's runtime user signs in to the copy and reads its pages")
     except Exception as e:
         check(False, f"the pages service's runtime user signs in to the copy and reads its pages: {str(e).splitlines()[0]}")

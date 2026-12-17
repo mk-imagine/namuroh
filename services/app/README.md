@@ -9,7 +9,7 @@ The single-page app (ADR 0018): Preact with preact-iso, in TypeScript, built by 
 | `/` | The home page, a placeholder until the pages service (Stage 2) | Pre-rendered |
 | `/me` | The signed-in user, from whoami (`/api/whoami/me`); outside whoami's group, whoami's refusal | Pre-rendered, loading |
 | `/admin`, `/admin/*` | The admin area, shown to the `admin` group, from `/api/session`; to others signed in, a refusal | The bare shell, for every address, not indexed |
-| `/{slug}` | A page from the pages service (`/api/pages/pages/{slug}`, public), its Markdown rendered by `src/markdown.tsx`; with no published page, or an address that isn't a slug, the not-found page | None yet: the not-found file, with 404, then the app fetches the page. Pre-rendered on publish from Stage 2's third slice (ADR 0019) |
+| `/{slug}` | A page from the pages service (`/api/pages/published/{slug}`, public), its Markdown rendered by `src/markdown.tsx`; with no published page, or an address that isn't a slug, the not-found page | None yet: the not-found file, with 404, then the app fetches the page. Pre-rendered on publish from Stage 2's third slice (ADR 0019) |
 | anything else | The not-found page | Pre-rendered, served with 404 |
 
 The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, or **sign-out**, a POST to `/logout`, then a fresh load of `/`. The gateway's paths (`/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz`, `/api/…`) are reserved: no route uses them, and the router leaves links to them to the browser.

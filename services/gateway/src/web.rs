@@ -787,49 +787,49 @@ mod tests {
 
     #[test]
     fn public_reads_match() {
-        let svc = pages("pages=/pages/*");
+        let svc = pages("pages=/published/*");
         assert_eq!(
-            public(&svc, Method::GET, "pages/about", "").as_deref(),
-            Some("http://pages:8080/pages/about")
+            public(&svc, Method::GET, "published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
         );
         assert_eq!(
-            public(&svc, Method::HEAD, "pages/about", "").as_deref(),
-            Some("http://pages:8080/pages/about")
+            public(&svc, Method::HEAD, "published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
         );
         assert_eq!(
-            public(&svc, Method::GET, "pages/about", "?v=2&x=%2F").as_deref(),
-            Some("http://pages:8080/pages/about?v=2&x=%2F"),
+            public(&svc, Method::GET, "published/about", "?v=2&x=%2F").as_deref(),
+            Some("http://pages:8080/published/about?v=2&x=%2F"),
             "the query goes along"
         );
     }
 
     #[test]
     fn public_reads_normalize_first() {
-        let svc = pages("pages=/pages/*");
+        let svc = pages("pages=/published/*");
         // A path that normalizes into a public one is matched, and sent, as
         // that path.
         assert_eq!(
-            public(&svc, Method::GET, "x/../pages/about", "").as_deref(),
-            Some("http://pages:8080/pages/about")
+            public(&svc, Method::GET, "x/../published/about", "").as_deref(),
+            Some("http://pages:8080/published/about")
         );
         assert_eq!(
-            public(&svc, Method::GET, "pages/./about", "").as_deref(),
-            Some("http://pages:8080/pages/about")
+            public(&svc, Method::GET, "published/./about", "").as_deref(),
+            Some("http://pages:8080/published/about")
         );
     }
 
     #[test]
     fn public_reads_never_escape_by_dot_segments() {
-        // Raw, `pages/..` is two segments that match `/pages/*`; sent, it's
-        // `/`. Only the normalized path is matched.
-        let svc = pages("pages=/pages/*");
+        // Raw, `published/..` is two segments that match `/published/*`;
+        // sent, it's `/`. Only the normalized path is matched.
+        let svc = pages("pages=/published/*");
         for rest in [
-            "pages/..",
-            "pages/%2e%2e",
-            "pages/.%2E",
-            "pages/../admin/x",
-            "pages/%2e%2e/x",
-            "pages/x/..",
+            "published/..",
+            "published/%2e%2e",
+            "published/.%2E",
+            "published/../admin/x",
+            "published/%2e%2e/x",
+            "published/x/..",
         ] {
             assert_eq!(public(&svc, Method::GET, rest, ""), None, "{rest:?}");
         }
@@ -837,8 +837,18 @@ mod tests {
 
     #[test]
     fn everything_else_is_not_public() {
-        let svc = pages("pages=/pages/*");
-        for rest in ["pages", "pages/", "pages/a/b", "other/about", "", "pages//"] {
+        let svc = pages("pages=/published/*");
+        for rest in [
+            "published",
+            "published/",
+            "published/a/b",
+            "other/about",
+            "all",
+            "all/about",
+            "pages/about",
+            "",
+            "published//",
+        ] {
             assert_eq!(public(&svc, Method::GET, rest, ""), None, "{rest:?}");
         }
         for m in [
@@ -848,10 +858,10 @@ mod tests {
             Method::DELETE,
             Method::OPTIONS,
         ] {
-            assert_eq!(public(&svc, m.clone(), "pages/about", ""), None, "{m}");
+            assert_eq!(public(&svc, m.clone(), "published/about", ""), None, "{m}");
         }
         let none = pages("");
-        assert_eq!(public(&none, Method::GET, "pages/about", ""), None);
+        assert_eq!(public(&none, Method::GET, "published/about", ""), None);
     }
 
     #[test]

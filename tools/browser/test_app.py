@@ -217,25 +217,27 @@ def test_gateway_paths_reach_the_gateway(browser: Browser):
 
 def test_public_page_through_the_gateway(browser: Browser):
     """A published page is public (Stage 2): the gateway forwards
-    GET /api/pages/pages/{slug} with no session and no token. Everything else
+    GET /api/pages/published/{slug} with no session and no token. Everything else
     of the pages service still needs sign-in: 401 signed out."""
     ctx = browser.new_context(ignore_https_errors=True)
-    r = ctx.request.get(f"{SITE}/api/pages/pages/about", max_redirects=0)
+    r = ctx.request.get(f"{SITE}/api/pages/published/about", max_redirects=0)
     assert r.status == 200 and r.headers["content-type"] == "application/json", (r.status, r.text())
     page = r.json()
     assert page["slug"] == "about" and page["title"] == "About", page
     assert "\n# What is here\n" in page["markdown"], page
     assert r.headers["cache-control"] == "no-cache", r.headers
     assert "set-cookie" not in r.headers, r.headers
-    assert ctx.request.head(f"{SITE}/api/pages/pages/about").status == 200
-    for path, status in (("/api/pages/pages/no-such-page", 404), ("/api/pages/pages/admin", 400),
-                         ("/api/pages/pages/Not_A_Slug", 400), ("/api/pages/pages", 401),
-                         ("/api/pages/pages/about/x", 401)):
+    assert ctx.request.head(f"{SITE}/api/pages/published/about").status == 200
+    for path, status in (("/api/pages/published/no-such-page", 404), ("/api/pages/published/admin", 400),
+                         ("/api/pages/published/Not_A_Slug", 400), ("/api/pages/published/about/x", 401),
+                         ("/api/pages/all", 401), ("/api/pages/all/about", 401),
+                         # The old paths are gone: not public, like any unknown path.
+                         ("/api/pages/pages/about", 401), ("/api/pages/pages", 401)):
         # Dot segments the browser resolves before sending: test.sh sends them as is.
         r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
         assert r.status == status, (path, r.status, r.text())
     # Not a write: only GET and HEAD are public.
-    r = ctx.request.put(f"{SITE}/api/pages/pages/about", data="{}", max_redirects=0,
+    r = ctx.request.put(f"{SITE}/api/pages/published/about", data="{}", max_redirects=0,
                         headers={"Content-Type": "application/json", "Origin": SITE})
     assert r.status == 401 and r.json() == {"error": "not signed in"}, (r.status, r.text())
     ctx.close()
@@ -287,6 +289,6 @@ def test_move_to_a_page_in_the_app(browser: Browser):
     page.wait_for_selector("#not-found")
     assert [u for t, u in requests if t == "document"] == [], requests
     fetched = [u for t, u in requests if t == "fetch" and "/api/pages/" in u]
-    assert fetched == [f"{SITE}/api/pages/pages/about", f"{SITE}/api/pages/pages/no-such-page"], fetched
+    assert fetched == [f"{SITE}/api/pages/published/about", f"{SITE}/api/pages/published/no-such-page"], fetched
     assert unexpected(errors, 401, 404) == [], errors
     ctx.close()

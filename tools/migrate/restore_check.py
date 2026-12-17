@@ -160,7 +160,7 @@ except oracledb.DatabaseError as e:
 try:
     with oracledb.connect(user="svc_pages_app", password=ENV["MIG_SVC_PAGES_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
         with c.cursor() as cur:
-            cur.execute("select title from svc_pages.pages where slug = 'about' and published")
+            cur.execute("select title from svc_pages.pages where slug = 'about'")
             check(cur.fetchone() == ("About",), "the pages service's runtime user signs in to the copy and reads its page")
 except oracledb.DatabaseError as e:
     check(False, f"the pages service's runtime user signs in to the copy and reads its page: {str(e).splitlines()[0]}")

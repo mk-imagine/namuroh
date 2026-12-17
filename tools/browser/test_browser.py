@@ -182,7 +182,7 @@ def test_admin_area(browser: Browser):
     assert fetch(page, "/api/whoami/me")["status"] == 403
     # The pages service's admin list, through the gateway's exchanged token
     # for the pages audience: bob is in the admin group.
-    listed = fetch(page, "/api/pages/pages")
+    listed = fetch(page, "/api/pages/all")
     assert listed["status"] == 200, listed
     assert {"slug": "about", "published": True} in [
         {"slug": p["slug"], "published": p["published"]} for p in json.loads(listed["text"])["pages"]], listed
@@ -195,8 +195,8 @@ def test_admin_area(browser: Browser):
     assert page.locator("#admin, #nav-admin").count() == 0
     # The pages service decides for itself too: alice isn't an admin. Its
     # public read is still hers, signed in, with no token sent.
-    assert fetch(page, "/api/pages/pages")["status"] == 403
-    assert fetch(page, "/api/pages/pages/about")["status"] == 200
+    assert fetch(page, "/api/pages/all")["status"] == 403
+    assert fetch(page, "/api/pages/published/about")["status"] == 200
     ctx.close()
 
 

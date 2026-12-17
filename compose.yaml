@@ -70,6 +70,17 @@ services:
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/keepalive_password
     secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, backup_dump_password, keepalive_password]
 
+  # Runs once, after migrate: local data that production must never hold
+  # (tools/fixtures/), each file as its schema's owner. The release has no
+  # such service. tools/stack.sh and the tests run it; apply-check doesn't,
+  # so it sees exactly what production's migrations leave.
+  fixtures:
+    extends: { service: migrate }
+    entrypoint: ["python", "-I", "/fixtures/fixtures.py"]
+    command: []
+    volumes:
+      - ./tools/fixtures:/fixtures:ro
+
   # Keycloak's owner run (ADR 0004): runs once, after the migrations and
   # before Keycloak starts, as the schema's owner. It creates Keycloak's
   # tables, or changes them after an upgrade, then stops.
@@ -194,7 +205,7 @@ services:
       retries: 30
 
   # The pages service (Stage 2): the site's pages, as Markdown in its own
-  # schema. A published page is public (GET /pages/{slug}, PUBLIC_READS on
+  # schema. A published page is public (GET /published/{slug}, PUBLIC_READS on
   # the gateway); the rest needs the admin group.
   pages:
     build:
@@ -214,7 +225,7 @@ services:
       DB_SCHEMA: svc_pages
     secrets: [svc_pages_app_password]
     healthcheck:
-      # Asks GET /pages without a token and expects its 401 (src/main.ts).
+      # Asks GET /all without a token and expects its 401 (src/main.ts).
       test: ["CMD", "node", "src/main.ts", "healthcheck"]
       interval: 2s
       timeout: 5s
@@ -302,7 +313,7 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis_gateway_password
       SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080
       # Forwarded with no token, signed in or not: published pages.
-      PUBLIC_READS: pages=/pages/*
+      PUBLIC_READS: pages=/published/*
     secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

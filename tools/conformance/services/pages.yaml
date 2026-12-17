@@ -1,7 +1,8 @@
 # The pages service under the conformance suite (#37), added to the root
 # compose.yaml by tools/conformance/run.sh. Paths are from the repository's
 # root. It trusts the suite's stand-in issuer instead of Keycloak; the
-# migrations seed the published page its contract's example names (about).
+# local fixtures (tools/fixtures/) publish the page its contract's example names
+# (about); production's migrations seed it as a draft.
 services:
   issuer:
     build: tools/conformance

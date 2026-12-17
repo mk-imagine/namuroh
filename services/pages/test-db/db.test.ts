@@ -1,7 +1,7 @@
 // The database tests: run by test-db.sh against Oracle Free with the
-// repository's migrations applied. They sign in as svc_pages_app, as the
-// service does, and as the admin user only to count sessions and to write
-// rows the runtime user may not (ADR 0010, #193).
+// repository's migrations and the local fixtures applied. They sign in as
+// svc_pages_app, as the service does, and as the admin user only to count
+// sessions and to write rows the runtime user may not (ADR 0010, #193).
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, it } from "node:test";
@@ -57,7 +57,7 @@ afterEach(async () => {
 });
 
 describe("the pages", () => {
-  it("reads the published page the migrations seed, its Markdown whole", async () => {
+  it("reads the page the migrations seed, once the local fixtures publish it, its Markdown whole", async () => {
     const store = new OracleStore(await pool(config()), config());
     const p = await store.published("about");
     assert.ok(p);

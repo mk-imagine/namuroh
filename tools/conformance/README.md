@@ -22,7 +22,7 @@ The checks come from the service's contract (`contracts/<name>/`), so a new oper
 Every public operation (`security: []`) gets:
 - **An answer with no token,** 2xx and matching the contract.
 
-A path parameter (`/pages/{slug}`) takes its value from the parameter's `example` (or its schema's `examples`), and must have one. Every operation with one gets, with a valid token if it's secured:
+A path parameter (`/published/{slug}`) takes its value from the parameter's `example` (or its schema's `examples`), and must have one. Every operation with one gets, with a valid token if it's secured:
 - **400 with the error shape,** if the operation lists 400, for each value that breaks the parameter's schema by one rule: its pattern, its length limits, and each value of a `not: {enum}` (reserved words).
 - **404 with the error shape,** if it lists 404, for a valid value that names nothing.
 

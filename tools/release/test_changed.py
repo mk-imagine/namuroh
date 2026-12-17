@@ -59,6 +59,17 @@ class Pick(unittest.TestCase):
         for i in IMAGES:
             self.assertTrue((root / i["context"] / "Dockerfile").is_file(), i["name"])
 
+    def test_no_release_holds_the_local_fixtures(self):
+        # tools/fixtures/ publishes pages in the local stack and the tests;
+        # production publishes none until a page is real (Stage 2). No image
+        # builds from it, and the release's compose file never names it.
+        root = Path(changed.__file__).resolve().parents[2]
+        for i in IMAGES:
+            folders = [i["context"]] + [l.partition("=")[2] for l in i.get("build_contexts", "").splitlines()]
+            for f in folders:
+                self.assertFalse(Path(f).as_posix().startswith("tools/fixtures"), (i["name"], f))
+        self.assertNotIn("fixtures", (root / "deploy/release/compose.yaml").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

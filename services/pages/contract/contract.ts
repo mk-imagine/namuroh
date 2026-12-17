@@ -20,7 +20,7 @@ export interface Pages {
   [k: string]: unknown;
 }
 /**
- * A published page, as GET /pages/{slug} answers it to anyone. Its title is the page's h1; its Markdown's headings start at h2 (ADR 0019).
+ * A published page, as GET /published/{slug} answers it to anyone. Its title is the page's h1; its Markdown's headings start at h2 (ADR 0019).
  *
  * This interface was referenced by `Pages`'s JSON-Schema
  * via the `definition` "Page".
@@ -48,13 +48,13 @@ export interface PageSummary {
   slug: Slug;
   title: string;
   /**
-   * Whether anyone can read it. A draft answers 404 to GET /pages/{slug}.
+   * Whether anyone can read it. A draft answers 404 to GET /published/{slug}.
    */
   published: boolean;
   updated_at: string;
 }
 /**
- * Every page, published or not, by slug, at most 200. From GET /pages, for the admin group.
+ * Every page, published or not, by slug, at most 200. From GET /all, for the admin group.
  *
  * This interface was referenced by `Pages`'s JSON-Schema
  * via the `definition` "PageList".
