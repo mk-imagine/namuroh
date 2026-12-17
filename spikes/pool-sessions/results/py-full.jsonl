@@ -1,0 +1,6 @@
+{"t": 0.0, "driver": "python", "phase": "versions", "oracledb": "26.2.0", "python": "3.15.3", "thin": true}
+{"t": 1.4, "driver": "python", "exp": "py-full", "phase": "filled", "limit": 7, "admin_held": 5, "refused_with": "DPY-4011: the database or network closed the connection / [Errno 104] Connection reset by peer"}
+{"t": 3.6, "driver": "python", "exp": "py-full", "phase": "load", "peak": 1, "ok": 2, "errors": {"DPY-4011: the database or network closed the connection / [Errno 104] Connection reset by peer": 1, "DPY-6005: cannot connect to database. / DPY-6000: Listener refused connection. (Similar to ORA-12523)": 5}, "after": 1, "opened": 1}
+{"t": 8.8, "driver": "python", "exp": "py-full", "phase": "load after freeing", "peak": 2, "ok": 8, "errors": {}, "after": 2, "opened": 2}
+{"t": 53.8, "driver": "python", "exp": "py-full", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 2, 2], [40, 0, 0]]}
+{"t": 54.8, "driver": "python", "exp": "py-full", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}

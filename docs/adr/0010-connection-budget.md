@@ -1,7 +1,7 @@
 # ADR 0010: The connection budget
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62). **Revised 2026-12-15** (proposed and accepted the same day): `one_session` for `keepalive`, and the keep-alive's retries (#90). **Revised 2026-12-16** (proposed and accepted the same day): the alert before the sessions run out (#64). **Revised again 2026-12-16** (proposed and accepted the same day): Go's errors when the database is full (#62).
-**Spikes:** S1, S2, S5 and the DRCP spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`.
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-13** (proposed and accepted the same day): CI checks the budget (#61); Go's pool and retry are built and tested (#12, #62). **Revised 2026-12-15** (proposed and accepted the same day): `one_session` for `keepalive`, and the keep-alive's retries (#90). **Revised 2026-12-16** (proposed and accepted the same day): the alert before the sessions run out (#64). **Revised again 2026-12-16** (proposed and accepted the same day): Go's errors when the database is full (#62). **Revised 2026-12-17** (proposed and accepted the same day): Python's and Node's pools measured, and Phase 2's budget (#193).
+**Spikes:** S1, S2, S5, the DRCP spike and the pool-sessions spike. S5's session checks are in `spikes/s5/README.md`, the DRCP spike in `spikes/drcp/README.md`, the pool-sessions spike in `spikes/pool-sessions/README.md`.
 
 ## Context
 
@@ -15,6 +15,7 @@ Measured so far:
   - the limit counts every session, and a full database fails quietly;
   - a profile can cap each user's sessions.
 - **The DRCP spike:** Oracle's server-side pool, which this ADR rejects (below).
+- **The pool-sessions spike** (#193): python-oracledb's and node-oracledb's pools close idle sessions on their own once an idle timeout is set, 1 to 2 times the timeout after the last use; Python's default timeout (0) never closes them.
 
 Decided: the goal is sessions allocated on demand, not a way around the 30. Sessions fall into four kinds:
 - **time and function critical:** Keycloak;
@@ -54,18 +55,21 @@ Decided: the goal is sessions allocated on demand, not a way around the 30. Sess
 | Component | Pool | Settings |
 |---|---|---|
 | Go (go-ora through `database/sql`) | 0 to its cap, idle connections closed after 60 s | `SetMaxOpenConns(cap)`, `SetMaxIdleConns(cap)`, `SetConnMaxIdleTime(60 * time.Second)` |
-| Python (python-oracledb) | 0 to its cap, idle connections closed after 60 s | `create_pool(min=0, max=cap, increment=1, timeout=60)`, waiting for a free connection when all are busy |
-| TypeScript (node-oracledb) | 0 to its cap, idle connections closed after 60 s | `poolMin: 0`, `poolMax: cap`, `poolTimeout: 60` |
+| Python (python-oracledb) | 0 to its cap, idle connections closed after 60 s | `create_pool(min=0, max=cap, increment=1, timeout=60, getmode=oracledb.POOL_GETMODE_TIMEDWAIT, wait_timeout=…)`. `timeout` must be set: its default, 0, keeps every session |
+| TypeScript (node-oracledb) | 0 to its cap, idle connections closed after 60 s | `poolMin: 0`, `poolMax: cap`, `poolIncrement: 1`, `poolTimeout: 60`, `queueTimeout: 5000` (a full pool answers 503 after 5 s) |
 | Rust (the `oracledb` crate) | 0 to its cap | `set_min_connections(0)`, `set_max_connections(cap)`; its idle timeout is untested |
 | Keycloak | 5, pinned | 5/5/5 (`KC_DB_POOL_*`) |
 
 - At about 1 ms per query inside the region (ADR 0001), one connection serves hundreds of queries a second, so a cap of 2 fits most services.
 - The first request after a quiet minute pays for a new connection, about 60 ms inside the region (ADR 0001).
+- **A pool's maximum is its cap, exactly.** Set above it, requests past the cap fail with `ORA-02391` instead of waiting, in either driver (#193).
+- **A quiet pool's sessions close 1 to 2 times its idle timeout after its last request** (110–115 s at 60 s): each pool sweeps once per timeout.
+- **A refused connection fails requests already waiting in the pool,** not only the one that opened it. Each service retries around the pool's acquire: Python `ORA-02391`, `DPY-4011`, `DPY-6005`/`DPY-6000`; Node `ORA-02391`, `NJS-500`/`NJS-521`, `NJS-511`/`ORA-12523`.
 
 **Deploys stop a service before starting its new version** (Docker Compose's default), one service at a time.
 
 **DRCP isn't used.** Oracle's server-side pool is on in Always Free, but the DRCP spike rejected it:
-- **Its benefit reaches only some languages.** Rust's and Go's idle pools hand their sessions back. Python's and Node's keep them, even with implicit pooling.
+- **Its benefit reaches only some languages.** Over DRCP, Rust's and Go's idle pools hand their sessions back between requests; Python's and Node's keep theirs, even with implicit pooling. With dedicated sessions, all four hand idle sessions back after their idle timeout (#193), so DRCP adds nothing for them.
 - **It rests on undocumented behavior.** Pooled sessions aren't counted against the 30, but they share an undocumented ceiling of about 59 with dedicated sessions.
 - **That ceiling fails badly.** At it, the database refused every dedicated sign-in for about 2 minutes and closed a session that was already open.
 - **ADMIN can't configure it,** and its listed maximum (40) wasn't enforced.
@@ -108,9 +112,21 @@ It could be revisited for Rust services alone.
 | A wrong password | `ORA-01017`, not retried (ADR 0002) |
 | The database full (Oracle Free, PDB `sessions` lowered, the rest filled by the admin user) | go-ora: `read: connection reset by peer` (`*net.OpError`), then `ORA-12523` from the listener on each later attempt; retried, then answered 503; a session freed during the retries let the request through, and a new connection succeeded about 40 ms after a session was freed |
 
+**The pool-sessions spike** (#193, 2026-12-17, Oracle Free, python-oracledb 26.2.0 and node-oracledb 26.1.0, thin, runtime user capped at 2 by a profile):
+
+| Check | Result |
+|---|---|
+| Sessions before any request (`min` 0) | 0, both drivers |
+| 8 workers on a pool at the cap | Peak 2; all served, queued |
+| Idle, with the idle timeout at 60 s | 0 after 110 s (Node) and 115 s (Python) |
+| Idle, with Python's default `timeout` (0), or Node's `poolTimeout: 0` | 2, kept |
+| `min` 1 | 1 kept |
+| The pool's maximum 4 over a cap of 2 | 6 of 24 served, 18 `ORA-02391`, in either driver and Python's either wait mode |
+| The PDB full, 1 session free | 2 of 8 served; the rest refused (Python `DPY-4011`, `DPY-6005`; Node `NJS-500`, `NJS-511`/`ORA-12523`); all served once sessions were freed |
+
 ## Consequences
 
-- **Room for 11 services at a cap of 2,** or fewer with bigger caps. A quiet service costs no sessions.
+- **Phase 2's services cap at 12 of 22** (#193): whoami 2, pages 2, quake watch 3, the lottery calculator 3, accounts 2; a service with a scheduled job takes one more for it (`svc_app_3`). With everything at once (Keycloak, every service at its cap, the backup, a migration and the keep-alive) the database peaks at 25 of 30. Room for 5 more services at a cap of 2. A quiet service costs no sessions.
 - **Keycloak always holds 5 sessions,** even when nobody is signing in. That is the price of its guarantee.
 - **ADMIN's and Oracle's seats hold by the budget, not by the database.** Someone has to keep the services' caps at 22 or less. Overcommitting them would make sharing between services more dynamic, at the cost of those two seats.
 - **A full database is quiet.** New connections are dropped without an Oracle error, and a job due then starts late, unrecorded. Pools retry, the backup checks for room first, and the outside freshness check (ADR 0009) catches a backup that never runs.
@@ -120,7 +136,7 @@ It could be revisited for Rust services alone.
 
 - **The backup's check for room:** `db_backup` needs to read the session count (a grant on `v$session`), and the job needs its retry loop.
 - **A CI check that the services' caps add up to 22 or less,** read from the admin folder's profiles. *Done (revision 2026-12-13):* read from the database after the migrations are applied (#61).
-- **The Rust crate's idle timeout,** and each language's pool tested against its profile cap. *Go's is done (revision 2026-12-13):* #12.
+- **The Rust crate's idle timeout,** and each language's pool tested against its profile cap. *Go's is done (revision 2026-12-13):* #12. *Python's and Node's are done (revision 2026-12-17):* #193.
 - **The retry on a refused connection** in each language: which error each driver raises, and for how long to retry. *Go's is done (revision 2026-12-13, 2026-12-16):* `ORA-02391` at the cap, retried for 3 s (#62). When all sessions are taken, go-ora gets no Oracle error: the database resets the connection (`read: connection reset by peer`), and the listener then answers `ORA-12523` until a session is free. Both are retried the same way, and tested on Oracle Free with the PDB's `sessions` lowered.
 - **Database Actions and other console tools:** whether they take sessions from the 30. Untested.
 - **An alert before the database fills.** *Done (revision 2026-12-16):* Oracle's `Sessions` metric, alarmed above 24 of 30 for 10 minutes, fewer than the backup's 6 free, with an absence alarm (#64). Whether it counts Oracle's own sessions is checked in production.

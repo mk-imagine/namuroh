@@ -1,0 +1,31 @@
+# The spike's own Oracle Free, as the local stack and CI run it (compose.yaml
+# at the root), and one container per driver. run.sh drives it.
+x-db: &db
+  DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+  ADMIN_USER: system
+  ADMIN_PASSWORD: ${ORACLE_PASSWORD:-Spike_admin_1}
+  IDLE: ${IDLE:-180}
+
+services:
+  db:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-Spike_admin_1}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 120
+      start_period: 10s
+
+  py:
+    build: py
+    profiles: [run]
+    environment: { <<: *db, POOL_USER: pool_py }
+    depends_on: { db: { condition: service_healthy } }
+
+  node:
+    build: node
+    profiles: [run]
+    environment: { <<: *db, POOL_USER: pool_node }
+    depends_on: { db: { condition: service_healthy } }

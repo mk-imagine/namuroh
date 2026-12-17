@@ -1,0 +1,6 @@
+{"t":0,"driver":"node","phase":"versions","oracledb":"26.1.0","node":"v24.24.0","thin":true}
+{"t":1.5,"driver":"node","exp":"node-full","phase":"filled","limit":7,"admin_held":5,"refused_with":"NJS-500: connection to Oracle Database was closed or broken / NJS-521: connection to host 172.21.0.2 port 1521 received end-of-file on communication cha"}
+{"t":3.8,"driver":"node","exp":"node-full","phase":"load","peak":1,"ok":2,"errors":{"NJS-500: connection to Oracle Database was closed or broken / NJS-521: connection to host 172.21.0.2 port 1521 received end-of-file on communication cha":1,"NJS-511: connection to listener at host 172.21.0.2 port 1521 was refused. / Cause: ORA-12523":5},"after":1,"opened":1}
+{"t":9,"driver":"node","exp":"node-full","phase":"load after freeing","peak":2,"ok":8,"errors":{},"after":2,"opened":2}
+{"t":54,"driver":"node","exp":"node-full","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,2,2],[35,0,0],[40,0,0]]}
+{"t":55.1,"driver":"node","exp":"node-full","phase":"after one acquire","sessions":1,"opened":1,"error":null}

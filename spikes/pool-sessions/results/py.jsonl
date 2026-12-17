@@ -1,0 +1,43 @@
+{"t": 0.0, "driver": "python", "phase": "versions", "oracledb": "26.2.0", "python": "3.15.3", "thin": true}
+{"t": 0.0, "driver": "python", "exp": "py-default", "settings": {"min": 0, "max": 2, "increment": 1}, "before": 0}
+{"t": 2.0, "driver": "python", "exp": "py-default", "phase": "start", "sessions": 0, "opened": 0}
+{"t": 14.3, "driver": "python", "exp": "py-default", "phase": "load", "workers": 8, "peak": 2, "ok": 24, "errors": {}, "seconds": 12.3, "after": 2, "opened": 2}
+{"t": 194.3, "driver": "python", "exp": "py-default", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 2, 2], [40, 2, 2], [45, 2, 2], [50, 2, 2], [55, 2, 2], [60, 2, 2], [65, 2, 2], [70, 2, 2], [75, 2, 2], [80, 2, 2], [85, 2, 2], [90, 2, 2], [95, 2, 2], [100, 2, 2], [105, 2, 2], [110, 2, 2], [115, 2, 2], [120, 2, 2], [125, 2, 2], [130, 2, 2], [135, 2, 2], [140, 2, 2], [145, 2, 2], [150, 2, 2], [155, 2, 2], [160, 2, 2], [165, 2, 2], [170, 2, 2], [175, 2, 2]]}
+{"t": 195.3, "driver": "python", "exp": "py-default", "phase": "after one acquire", "sessions": 2, "opened": 2, "error": null}
+{"t": 255.3, "driver": "python", "exp": "py-default", "phase": "idle 60 s more", "sessions": 2, "opened": 2}
+{"t": 256.3, "driver": "python", "exp": "py-default", "phase": "closed", "sessions": 0}
+{"t": 256.4, "driver": "python", "exp": "py-timeout-60", "settings": {"min": 0, "max": 2, "increment": 1, "timeout": 60}, "before": 0}
+{"t": 258.4, "driver": "python", "exp": "py-timeout-60", "phase": "start", "sessions": 0, "opened": 0}
+{"t": 270.6, "driver": "python", "exp": "py-timeout-60", "phase": "load", "workers": 8, "peak": 2, "ok": 24, "errors": {}, "seconds": 12.2, "after": 2, "opened": 2}
+{"t": 450.7, "driver": "python", "exp": "py-timeout-60", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 2, 2], [40, 2, 2], [45, 2, 2], [50, 2, 2], [55, 2, 2], [60, 2, 2], [65, 2, 2], [70, 2, 2], [75, 2, 2], [80, 2, 2], [85, 2, 2], [90, 2, 2], [95, 2, 2], [100, 2, 2], [105, 2, 2], [110, 2, 2], [115, 0, 0], [120, 0, 0], [125, 0, 0], [130, 0, 0], [135, 0, 0], [140, 0, 0], [145, 0, 0], [150, 0, 0], [155, 0, 0], [160, 0, 0], [165, 0, 0], [170, 0, 0], [175, 0, 0]]}
+{"t": 451.7, "driver": "python", "exp": "py-timeout-60", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}
+{"t": 511.7, "driver": "python", "exp": "py-timeout-60", "phase": "idle 60 s more", "sessions": 0, "opened": 0}
+{"t": 512.7, "driver": "python", "exp": "py-timeout-60", "phase": "closed", "sessions": 0}
+{"t": 512.7, "driver": "python", "exp": "py-timeout", "settings": {"min": 0, "max": 2, "increment": 1, "timeout": 20}, "before": 0}
+{"t": 514.7, "driver": "python", "exp": "py-timeout", "phase": "start", "sessions": 0, "opened": 0}
+{"t": 527.0, "driver": "python", "exp": "py-timeout", "phase": "load", "workers": 8, "peak": 2, "ok": 24, "errors": {}, "seconds": 12.3, "after": 2, "opened": 2}
+{"t": 707.0, "driver": "python", "exp": "py-timeout", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 0, 0], [40, 0, 0], [45, 0, 0], [50, 0, 0], [55, 0, 0], [60, 0, 0], [65, 0, 0], [70, 0, 0], [75, 0, 0], [80, 0, 0], [85, 0, 0], [90, 0, 0], [95, 0, 0], [100, 0, 0], [105, 0, 0], [110, 0, 0], [115, 0, 0], [120, 0, 0], [125, 0, 0], [130, 0, 0], [135, 0, 0], [140, 0, 0], [145, 0, 0], [150, 0, 0], [155, 0, 0], [160, 0, 0], [165, 0, 0], [170, 0, 0], [175, 0, 0]]}
+{"t": 708.1, "driver": "python", "exp": "py-timeout", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}
+{"t": 768.1, "driver": "python", "exp": "py-timeout", "phase": "idle 60 s more", "sessions": 0, "opened": 0}
+{"t": 769.1, "driver": "python", "exp": "py-timeout", "phase": "closed", "sessions": 0}
+{"t": 769.2, "driver": "python", "exp": "py-min1", "settings": {"min": 1, "max": 2, "increment": 1, "timeout": 20}, "before": 0}
+{"t": 771.2, "driver": "python", "exp": "py-min1", "phase": "start", "sessions": 1, "opened": 1}
+{"t": 783.5, "driver": "python", "exp": "py-min1", "phase": "load", "workers": 8, "peak": 2, "ok": 24, "errors": {}, "seconds": 12.2, "after": 2, "opened": 2}
+{"t": 963.5, "driver": "python", "exp": "py-min1", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 1, 1], [40, 1, 1], [45, 1, 1], [50, 1, 1], [55, 1, 1], [60, 1, 1], [65, 1, 1], [70, 1, 1], [75, 1, 1], [80, 1, 1], [85, 1, 1], [90, 1, 1], [95, 1, 1], [100, 1, 1], [105, 1, 1], [110, 1, 1], [115, 1, 1], [120, 1, 1], [125, 1, 1], [130, 1, 1], [135, 1, 1], [140, 1, 1], [145, 1, 1], [150, 1, 1], [155, 1, 1], [160, 1, 1], [165, 1, 1], [170, 1, 1], [175, 1, 1]]}
+{"t": 964.5, "driver": "python", "exp": "py-min1", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}
+{"t": 1024.5, "driver": "python", "exp": "py-min1", "phase": "idle 60 s more", "sessions": 1, "opened": 1}
+{"t": 1025.5, "driver": "python", "exp": "py-min1", "phase": "closed", "sessions": 0}
+{"t": 1025.5, "driver": "python", "exp": "py-over-cap", "settings": {"min": 0, "max": 4, "increment": 1, "timeout": 20, "getmode": 3, "wait_timeout": 5000}, "before": 0}
+{"t": 1027.5, "driver": "python", "exp": "py-over-cap", "phase": "start", "sessions": 0, "opened": 0}
+{"t": 1030.8, "driver": "python", "exp": "py-over-cap", "phase": "load", "workers": 8, "peak": 2, "ok": 6, "errors": {"ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/": 18}, "seconds": 3.2, "after": 2, "opened": 2}
+{"t": 1210.8, "driver": "python", "exp": "py-over-cap", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 2, 2], [40, 0, 0], [45, 0, 0], [50, 0, 0], [55, 0, 0], [60, 0, 0], [65, 0, 0], [70, 0, 0], [75, 0, 0], [80, 0, 0], [85, 0, 0], [90, 0, 0], [95, 0, 0], [100, 0, 0], [105, 0, 0], [110, 0, 0], [115, 0, 0], [120, 0, 0], [125, 0, 0], [130, 0, 0], [135, 0, 0], [140, 0, 0], [145, 0, 0], [150, 0, 0], [155, 0, 0], [160, 0, 0], [165, 0, 0], [170, 0, 0], [175, 0, 0]]}
+{"t": 1211.8, "driver": "python", "exp": "py-over-cap", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}
+{"t": 1271.8, "driver": "python", "exp": "py-over-cap", "phase": "idle 60 s more", "sessions": 0, "opened": 0}
+{"t": 1272.8, "driver": "python", "exp": "py-over-cap", "phase": "closed", "sessions": 0}
+{"t": 1272.9, "driver": "python", "exp": "py-over-cap-wait", "settings": {"min": 0, "max": 4, "increment": 1, "timeout": 20}, "before": 0}
+{"t": 1274.9, "driver": "python", "exp": "py-over-cap-wait", "phase": "start", "sessions": 0, "opened": 0}
+{"t": 1278.1, "driver": "python", "exp": "py-over-cap-wait", "phase": "load", "workers": 8, "peak": 2, "ok": 6, "errors": {"ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/": 18}, "seconds": 3.2, "after": 2, "opened": 2}
+{"t": 1458.1, "driver": "python", "exp": "py-over-cap-wait", "phase": "idle", "samples": [[0, 2, 2], [5, 2, 2], [10, 2, 2], [15, 2, 2], [20, 2, 2], [25, 2, 2], [30, 2, 2], [35, 2, 2], [40, 0, 0], [45, 0, 0], [50, 0, 0], [55, 0, 0], [60, 0, 0], [65, 0, 0], [70, 0, 0], [75, 0, 0], [80, 0, 0], [85, 0, 0], [90, 0, 0], [95, 0, 0], [100, 0, 0], [105, 0, 0], [110, 0, 0], [115, 0, 0], [120, 0, 0], [125, 0, 0], [130, 0, 0], [135, 0, 0], [140, 0, 0], [145, 0, 0], [150, 0, 0], [155, 0, 0], [160, 0, 0], [165, 0, 0], [170, 0, 0], [175, 0, 0]]}
+{"t": 1459.1, "driver": "python", "exp": "py-over-cap-wait", "phase": "after one acquire", "sessions": 1, "opened": 1, "error": null}
+{"t": 1519.1, "driver": "python", "exp": "py-over-cap-wait", "phase": "idle 60 s more", "sessions": 0, "opened": 0}
+{"t": 1520.1, "driver": "python", "exp": "py-over-cap-wait", "phase": "closed", "sessions": 0}
