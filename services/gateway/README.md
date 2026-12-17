@@ -14,7 +14,7 @@ The gateway (ADR 0006), in Rust with axum: the only part of the platform that ru
 | `GET /api/session` | The signed-in user, for the app: `{"namuroh_uid": "…", "groups": ["…"]}`, `Cache-Control: no-store`. Read from the session's own access token, which the gateway took from Keycloak itself; refreshed first if need be. A hint for what the app shows, such as the admin area; services still check their own tokens (ADR 0007) |
 | `GET /healthz` | 200 while Redis answers |
 
-**What's forwarded:** the method, the path after the service's name, the query, the body (streamed, up to 10 MiB), `Content-Type` and `Accept`, and the bearer token. Never the browser's cookies or other headers. Back come the status, the body (streamed), `Content-Type` and `Cache-Control`.
+**What's forwarded:** the method, the path after the service's name, the query, the body (streamed, up to 10 MiB, over any service's own limit: the pages service's is 2 MiB, checked at compile time), `Content-Type`, `Accept`, `If-Match` and `If-None-Match` (a write conditional on the version it was made from, ADR 0020), and the bearer token. Never the browser's cookies or other headers. Back come the status, the body (streamed), `Content-Type`, `Cache-Control` and `ETag`.
 
 **Cross-site writes** (#31): every method but GET, HEAD and OPTIONS needs `Origin` equal to the gateway's own. `SameSite=Lax` already keeps the cookie off cross-site POSTs; this is the second layer, and it also refuses writes that send no `Origin`.
 
