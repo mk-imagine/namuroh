@@ -3,6 +3,7 @@ apply-check.sh after the real migrations, in the runner's image:
 
 - the job DB_BACKUP.NIGHTLY: 3:30 am Pacific, as db_backup, off locally;
 - nobody signs in as db_backup (a schema-only account);
+- the runner stored the dump password with its Vault version (#169);
 - a run exports every SVC_ schema as of one moment, into DATA_PUMP_DIR,
   with a fingerprint at the same SCN that a restore of it matches;
 - a run while a migration holds the run lock tries again in 15 minutes;
@@ -91,9 +92,19 @@ with admin() as conn:
     cur.execute("select authentication_type from dba_users where username = 'DB_BACKUP'")
     check(cur.fetchone() == ("NONE",), "db_backup has no password: nobody signs in as it")
 
+    # The dump password (#169): 019's first row has no version; the runner
+    # stored the password again with its version, as the newest row.
+    cur.execute("select password, version from db_backup.backup_secret order by created desc, version desc nulls last")
+    rows = cur.fetchall()
+    want = (ENV["MIG_BACKUP_DUMP_PASSWORD"], int(ENV["MIG_BACKUP_DUMP_VERSION"]))
+    check(rows[:1] == [want] and [r[1] for r in rows] == [want[1], None],
+          f"the runner stored the dump password with its version: versions {[r[1] for r in rows]}")
+
     # A real run: every SVC_ schema, as of one moment.
     name, outcome = run(conn, "p_bucket_uri => 'none'")
     check(outcome.startswith("done:"), f"a run exports, as db_backup: {outcome}")
+    cur.execute("select password_version from db_backup.backup_log where name = :n", n=name)
+    check(cur.fetchone() == (None,), "unencrypted, with no bucket, it names no password version")
     if outcome.startswith("done:"):
         cur.execute("select dbms_lob.fileexists(bfilename('DATA_PUMP_DIR', :f)) from dual", f=name + ".dmp")
         check(cur.fetchone()[0] == 1, f"its dump is in DATA_PUMP_DIR: {name}.dmp")

@@ -14,15 +14,27 @@ import brings back the schemas, each with its own record.
 Every check runs before anything is applied: file names, history (changed,
 missing or out-of-order files), and the variables each pending file needs.
 A run holds the Oracle user lock NAMUROH_MIGRATE from start to end, so a second
-run waits, then stops (#17). Each file is sent to Oracle whole, as one statement
-(#14). With --count-ddl, for CI's database only, DDL triggers count what each
-file ran, and a file that ran more than one top-level DDL statement fails.
+run waits, then stops (#17).
+
+Every apply also stores the dump password (ADR 0009, #169): once the admin
+folder has given db_backup.backup_secret its version column, a run with
+Vault's db-backup-dump as MIG_BACKUP_DUMP_PASSWORD and its version number as
+MIG_BACKUP_DUMP_VERSION adds them as a row when the newest row's version
+differs, after the files. So a rotation is a new Vault version, then a
+deploy; and a fresh database (a restore, the drill, CI) gets the same.
+
+Each file is sent to Oracle whole, as one statement (#14). With --count-ddl,
+for CI's database only, DDL triggers count what each file ran, and a file
+that ran more than one top-level DDL statement fails.
 
 Environment:
   DB_DSN                    a full connect descriptor
   ADMIN_USER, ADMIN_PASSWORD
   MIG_<SCHEMA>_PASSWORD     each schema owner's password (svc_whoami: MIG_SVC_WHOAMI_PASSWORD)
   MIG_<NAME>                the value of each {{NAME}} placeholder
+  MIG_BACKUP_DUMP_PASSWORD, MIG_BACKUP_DUMP_VERSION   the dump password and its
+                            Vault version number; the second is needed with the
+                            first, and both once the version column exists
   TNS_ADMIN, DB_WALLET_PASSWORD   only for mutual TLS with a wallet (ADR 0001's fallback)
 
 Exit codes: 0 done, 1 a check or a file failed, 2 bad usage, 3 another run holds the lock.
@@ -46,6 +58,10 @@ import rules
 LOCK_NAME = "NAMUROH_MIGRATE"
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_LOCKED = 0, 1, 2, 3
 DDL_LOG = "MIGRATE_DDL_LOG"
+DUMP_PASSWORD, DUMP_VERSION = "MIG_BACKUP_DUMP_PASSWORD", "MIG_BACKUP_DUMP_VERSION"
+# The newest row, as the nightly job reads it (migrations/_admin/031).
+NEWEST_DUMP_VERSION = ("select version from db_backup.backup_secret"
+                       " order by created desc, version desc nulls last fetch first 1 rows only")
 DDL_TRIGGERS = ("MIGRATE_DDL_BEFORE", "MIGRATE_DDL_AFTER")
 
 
@@ -293,18 +309,32 @@ def run(command: str, root: Path, env: Mapping[str, str], lock_timeout: int, cou
     try:
         take_lock(admin, lock_timeout)
         planned = plan(admin, folders, env, opened)
+        column = has_dump_version(admin)
+        if problems := dump_password_problems(env, column):
+            raise rules.RuleError(problems)
         todo = [m.path for f in planned for m in f.pending]
-        if command == "plan" or not todo:
-            say("\n".join(f"pending {p}" for p in todo) if todo else "nothing to apply")
+        if command == "plan":
+            lines = [f"pending {p}" for p in todo]
+            if column and newest_dump_version(admin) != int(env[DUMP_VERSION]):
+                lines.append(f"pending the dump password, version {env[DUMP_VERSION]}")
+            say("\n".join(lines) or "nothing to apply")
             return EXIT_OK
-        if count_ddl:
-            install_ddl_count(admin)
-        try:
-            applied = apply(admin, planned, env, count_ddl, opened)
-        finally:
+        applied = 0
+        if todo:
             if count_ddl:
-                remove_ddl_count(admin)
-        say(f"done: {applied} applied")
+                install_ddl_count(admin)
+            try:
+                applied = apply(admin, planned, env, count_ddl, opened)
+            finally:
+                if count_ddl:
+                    remove_ddl_count(admin)
+        stored = store_dump_password(admin, env)
+        if stored is not None:
+            say(f"stored the dump password, version {stored}, for the backup job")
+        if todo:
+            say(f"done: {applied} applied")
+        elif stored is None:
+            say("nothing to apply")
         return EXIT_OK
     except Locked as e:
         print(f"error: {e}", file=sys.stderr, flush=True)
@@ -379,6 +409,58 @@ def keycloak_version(env: Mapping[str, str]) -> int:
         return report([first_line(e)])
     print(row[0] if row else "none", flush=True)
     return EXIT_OK
+
+
+def has_dump_version(admin: oracledb.Connection) -> bool:
+    """Whether db_backup.backup_secret has its version column yet (029)."""
+    cur = admin.cursor()
+    cur.execute("select count(*) from all_tab_columns where owner = 'DB_BACKUP'"
+                " and table_name = 'BACKUP_SECRET' and column_name = 'VERSION'")
+    return cur.fetchone()[0] == 1
+
+
+def dump_password_problems(env: Mapping[str, str], column: bool) -> list[str]:
+    """The dump password and its version go together; both are needed once
+    the column exists. Checked before anything is applied."""
+    password, version = env.get(DUMP_PASSWORD), env.get(DUMP_VERSION)
+    problems = []
+    if version is not None and not re.fullmatch(r"[1-9][0-9]{0,9}", version):
+        problems.append(f"{DUMP_VERSION} is a Vault version number, not {version!r}")
+    elif (column or password) and not version:
+        problems.append(f"set {DUMP_VERSION}, db-backup-dump's Vault version number, with {DUMP_PASSWORD}")
+    if column and not password:
+        problems.append(f"set {DUMP_PASSWORD}: db_backup.backup_secret stores it with its version")
+    return problems
+
+
+def newest_dump_version(admin: oracledb.Connection) -> int | None:
+    cur = admin.cursor()
+    cur.execute(NEWEST_DUMP_VERSION)
+    row = cur.fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def store_dump_password(admin: oracledb.Connection, env: Mapping[str, str]) -> int | None:
+    """Adds the dump password and its version as db_backup.backup_secret's
+    newest row, when the newest row's version differs (ADR 0009, #169).
+    Returns the version stored, or None. A version promoted back in Vault
+    differs too, so it's stored again, and the job follows it."""
+    if not has_dump_version(admin):
+        return None
+    if problems := dump_password_problems(env, True):
+        raise rules.RuleError(problems)
+    version = int(env[DUMP_VERSION])
+    if newest_dump_version(admin) == version:
+        return None
+    cur = admin.cursor()
+    try:
+        cur.execute("insert into db_backup.backup_secret (password, version) values (:p, :v)",
+                    p=env[DUMP_PASSWORD], v=version)
+    except oracledb.DatabaseError as e:
+        admin.rollback()
+        raise Failed(f"db_backup.backup_secret: can't store the dump password: {first_line(e)}") from e
+    admin.commit()
+    return version
 
 
 def report(problems: list[str]) -> int:

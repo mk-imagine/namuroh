@@ -1,12 +1,15 @@
 """The restore drill's checks (ADR 0009, the drill, scripted; #51). drill.sh
-runs it twice, in the release's migrate image, which carries python-oracledb
-and the migrations:
+runs it three times, in the release's migrate image, which carries
+python-oracledb and the migrations:
 
-  drill.py restore WORK    on the host's network, on the drill's fresh
+  drill.py fetch WORK      on the host's network, on the drill's fresh
       database, a restore as ADR 0009 says to make one: the release's
       runner applies the admin folder alone (the profiles, db_backup and
       ADMIN's record, which a dump doesn't carry); then, as ADMIN, fetch the
-      newest nightly dump and its fingerprint from the bucket, import it,
+      newest nightly dump, its fingerprint and its password's version
+      (<name>.version, #169) from the bucket, into WORK/out/dump.json and
+      fingerprint.json. drill.sh then reads exactly that version from Vault.
+  drill.py restore WORK    then: import the dump with that password,
       fingerprint the copy with the nightly job's own function, sign in as
       whoami's runtime user and write a row, and last, a full migration run
       must find nothing to apply (#52).
@@ -16,8 +19,14 @@ and the migrations:
       in, and compare the token's namuroh_uid and the signing keys.
 
 WORK holds its inputs (drill.env, NAME=value; the secrets, one file each)
-and gets its result, WORK/<step>.json: {"ok": bool, "checks": [[ok, what]]}.
-Each check prints PASS or FAIL. No secret is printed.
+and gets its result, WORK/out/<step>.json: {"ok": bool, "checks": [[ok,
+what]]}. Each check prints PASS or FAIL. No secret is printed.
+
+drill.sh also runs two helpers on the VM, with no database:
+  drill.py secret FILE     reads Oracle's CLI's secret bundle (JSON) on
+      stdin; writes the value to FILE and its version number to FILE.version
+  drill.py label WORK      prints the fetched dump's version, or nothing
+      for a dump made before its version was recorded
 """
 
 import base64
@@ -126,6 +135,7 @@ def runner_env(work: Path, dsn: str) -> dict[str, str]:
         "MIG_BACKUP_BUCKET_URI": "none",
         "MIG_BACKUP_JOB_ENABLED": "FALSE",
         "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
+        "MIG_BACKUP_DUMP_VERSION_FILE": str(secrets_dir / "db-backup-dump.version"),
         "MIG_KEEPALIVE_PASSWORD_FILE": str(secrets_dir / "db-keepalive"),
     }
 
@@ -170,7 +180,23 @@ def compare(source: dict, copy: dict) -> None:
         check(False, f"the copy's {key} differ from the backup's: {', '.join(diff[:20])}")
 
 
-def restore(work: Path) -> None:
+def newest_dump(objects: dict) -> str | None:
+    """The newest nightly dump with its fingerprint, by the time it was
+    made, from the listing's {name: created}."""
+    dumps = sorted((created, name) for name, created in objects.items()
+                   if name.endswith(".dmp") and name[:-4] + ".json" in objects)
+    return dumps[-1][1] if dumps else None
+
+
+def version_of(text: str) -> int:
+    """A dump's label (<name>.version, written by the nightly job): db-backup-
+    dump's Vault version number, alone."""
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", text.strip()):
+        raise ValueError(f"not a version number: {text.strip()[:40]!r}")
+    return int(text.strip())
+
+
+def fetch(work: Path) -> None:
     import oracledb
     s = settings(work)
     dsn, uri = s["DSN"], s["BUCKET_URI"]
@@ -189,28 +215,67 @@ def restore(work: Path) -> None:
         cur.execute("""select object_name, created from dbms_cloud.list_objects('OCI$RESOURCE_PRINCIPAL', :u)""",
                     u=uri + "nightly/")
         objects = {name: created for name, created in cur}
-        dumps = sorted((created, name) for name, created in objects.items()
-                       if name.endswith(".dmp") and name[:-4] + ".json" in objects)
-        if not check(bool(dumps), "a nightly backup with its fingerprint is in the bucket"):
+        name = newest_dump(objects)
+        if not check(name is not None, "a nightly backup with its fingerprint is in the bucket"):
             return
-        name = dumps[-1][1]
         base = name[:-4]
-        print(f"restoring nightly/{name}, made {dumps[-1][0]}", flush=True)
-        blob = cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB,
-                            ["OCI$RESOURCE_PRINCIPAL", uri + "nightly/" + base + ".json"])
-        source = json.loads(blob.read())
+
+        def get(object_name: str) -> bytes:
+            return cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB,
+                                ["OCI$RESOURCE_PRINCIPAL", uri + "nightly/" + object_name]).read()
+
+        # Its password's version (#169). A dump made before the job recorded
+        # one has none, and drill.sh tries the current version.
+        version = None
+        if base + ".version" in objects:
+            try:
+                version = version_of(get(base + ".version").decode())
+            except ValueError as e:
+                check(False, f"nightly/{base}.version names the dump password's version: {e}")
+                return
+        print(f"restoring nightly/{name}, made {objects[name]}, "
+              + (f"with the dump password's version {version}" if version
+                 else "with no version label"), flush=True)
+        (work / "out" / "fingerprint.json").write_bytes(get(base + ".json"))
         cur.execute("""begin dbms_cloud.get_object(credential_name => 'OCI$RESOURCE_PRINCIPAL',
                          object_uri => :u, directory_name => 'DATA_PUMP_DIR'); end;""",
                     u=uri + "nightly/" + name)
+        (work / "out" / "dump.json").write_text(json.dumps({"name": name, "version": version}))
+        check(True, f"nightly/{name} fetched, with its fingerprint")
 
-        # 2. The import: every schema, with its own record of its folder.
+
+def label(work: Path) -> str:
+    """For drill.sh: the fetched dump's version, or "" for none."""
+    version = json.loads((work / "out" / "dump.json").read_text())["version"]
+    return "" if version is None else str(version_of(str(version)))
+
+
+def read_bundle(bundle: str, out: Path) -> None:
+    """For drill.sh: Oracle's CLI's secret bundle, as JSON, to the value in
+    OUT and its version number in OUT.version. Prints neither."""
+    data = json.loads(bundle)["data"]
+    value = base64.b64decode(data["secret-bundle-content"]["content"])
+    out.write_bytes(value)
+    out.with_name(out.name + ".version").write_text(f"{version_of(str(data['version-number']))}\n")
+
+
+def restore(work: Path) -> None:
+    import oracledb
+    s = settings(work)
+    dsn = s["DSN"]
+    name = json.loads((work / "out" / "dump.json").read_text())["name"]
+    source = json.loads((work / "out" / "fingerprint.json").read_text())
+    with connect("ADMIN", secret(work, "drill-admin"), dsn) as conn:
+        cur = conn.cursor()
+        # 2. The import: every schema, with its own record of its folder,
+        # opened with the dump's own password version (drill.sh).
         state = datapump(cur, """
             h := dbms_datapump.open('IMPORT', 'FULL');
             dbms_datapump.add_file(h, :d, 'DATA_PUMP_DIR');
             dbms_datapump.add_file(h, :l, 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file,
                                    reusefile => 1);
             dbms_datapump.set_parameter(h, 'ENCRYPTION_PASSWORD', :p);""",
-            d=name, l="drill-import.log", p=secret(work, "db-backup-dump"))
+            d=name, l="drill-import.log", p=secret(work, "dump-password"))
         users = [u.split("|")[0] for u in source.get("users", [])]
         try:
             log = read_log(cur, "drill-import.log")
@@ -341,8 +406,15 @@ def keycloak(work: Path) -> None:
 
 def main() -> int:
     step, work = sys.argv[1], Path(sys.argv[2])
+    # The helpers drill.sh runs on the VM, with no checks of their own.
+    if step == "secret":
+        read_bundle(sys.stdin.read(), work)
+        return 0
+    if step == "label":
+        print(label(work))
+        return 0
     try:
-        {"restore": restore, "keycloak": keycloak}[step](work)
+        {"fetch": fetch, "restore": restore, "keycloak": keycloak}[step](work)
     except Exception as e:  # a crash is a failed check, with its first line
         check(False, f"{step} ran to the end: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
     ok = bool(checks) and all(c[0] for c in checks)

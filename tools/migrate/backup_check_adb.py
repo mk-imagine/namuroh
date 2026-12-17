@@ -7,13 +7,15 @@ namuroh-dev, never production, with the migrations applied there:
     -v "$PWD/tools/migrate/backup_check_adb.py:/check.py:ro" --entrypoint python namuroh-migrate /check.py
 
 admin.env holds DB_DSN, ADMIN_USER and ADMIN_PASSWORD; migrate.env the
-MIG_ settings the migrations were applied with, MIG_BACKUP_BUCKET_URI and
-MIG_BACKUP_DUMP_PASSWORD among them. Each run leaves one backup in the
+MIG_ settings the migrations were applied with, MIG_BACKUP_BUCKET_URI,
+MIG_BACKUP_DUMP_PASSWORD and MIG_BACKUP_DUMP_VERSION among them. Each run leaves one backup in the
 bucket, and one note in svc_whoami.notes the first time.
 
 It checks, through one run as the nightly job runs it:
 - the dump is uploaded under nightly/, and under monthly/ only if the
   month has none yet; its local copies are deleted;
+- it names the dump password's version (#169): <name>.version beside it,
+  and backup_log's password_version, both MIG_BACKUP_DUMP_VERSION;
 - its header says compressed and encrypted, metadata and data;
 - fetched back, it can't be read without the dump password, and can with it;
 - the database can't overwrite or delete a backup (#49).
@@ -27,6 +29,7 @@ import oracledb
 
 BUCKET = os.environ["MIG_BACKUP_BUCKET_URI"]
 DUMP_PW = os.environ["MIG_BACKUP_DUMP_PASSWORD"]
+DUMP_VERSION = int(os.environ["MIG_BACKUP_DUMP_VERSION"])
 MARKER = ("00000000-0000-4000-8000-000000000000", "backup check marker")
 failures: list[str] = []
 
@@ -132,6 +135,16 @@ with oracledb.connect(user=os.environ["ADMIN_USER"], password=os.environ["ADMIN_
     cur.execute("select count(*) from table(dbms_cloud.list_files('DATA_PUMP_DIR')) where object_name like :n || '%'",
                 n=name)
     check(cur.fetchone()[0] == 0, "its local copies are deleted from DATA_PUMP_DIR")
+
+    # The password's version (#169), beside the dump and in backup_log.
+    for folder in ["nightly"] + ([] if month_had_one else ["monthly"]):
+        label = None
+        if f"{folder}/{name}.version" in objects:
+            label = cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB,
+                                 ["OCI$RESOURCE_PRINCIPAL", f"{BUCKET}{folder}/{name}.version"]).read().decode()
+        check(label == str(DUMP_VERSION), f"{folder}/{name}.version names the dump password's version: {label!r}")
+    cur.execute("select password_version from db_backup.backup_log where name = :n", n=name)
+    check(cur.fetchone() == (DUMP_VERSION,), f"and backup_log does too: {DUMP_VERSION}")
 
     # Fetched back, as a restore would.
     local = f"check-{name}.dmp"

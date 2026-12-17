@@ -7,9 +7,11 @@
 #      production's version, TLS without mTLS, admitting only this VM, with
 #      an ADMIN password made for the run and never stored;
 #   3. restores the newest nightly backup into it as ADR 0009 says, the
-#      admin folder first with the release's runner, then the import; checks
-#      the copy, and that a full migration run then finds nothing to apply
-#      (drill.py restore, in the release's migrate image);
+#      admin folder first with the release's runner, then the import, with
+#      exactly the dump password's version that dump names (#169), or for
+#      a dump made before dumps named one, the current version; checks the
+#      copy, and that a full migration run then finds nothing to apply
+#      (drill.py fetch and restore, in the release's migrate image);
 #   4. runs the release's Keycloak on the copy, as its runtime user, validate
 #      only, on a Docker network of its own, and signs the realm's `drill`
 #      user in through it (drill.py keycloak);
@@ -144,15 +146,18 @@ docker image inspect "$image_migrate" "$image_keycloak" >/dev/null || die "the r
 say "running $record"
 
 say "secrets, from Vault"
+# NAME FILE [VERSION]: the secret's current version, or VERSION, to FILE,
+# and its version number to FILE.version, from one read (drill.py secret).
 read_secret() {
   oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$VAULT_ID" --secret-name "$1" \
-    --query 'data."secret-bundle-content".content' --raw-output | base64 -d > "$work/secrets/$1"
+    ${3:+--version-number "$3"} | python3 -I "$HERE/drill.py" secret "$2"
 }
 # The owners' and runtime users' passwords are the admin folder's, as the
-# deployer's migrate service gets them.
+# deployer's migrate service gets them; the dump password with its version,
+# which the runner stores for the copy's job, as the deployer's does.
 for s in db-backup-dump db-svc-whoami-owner db-svc-whoami-runtime db-svc-keycloak-owner \
   db-svc-keycloak-runtime db-keepalive keycloak-bootstrap-admin; do
-  read_secret "$s" || die "can't read $s"
+  read_secret "$s" "$work/secrets/$s" || die "can't read $s"
 done
 # Upper, lower and a digit, 12 to 30 characters, no quote (Autonomous
 # Database's rule for ADMIN).
@@ -201,6 +206,23 @@ checks() {
   docker run --rm --network "$1" -v "$work:/work" -v "$HERE/drill.py:/drill/drill.py:ro" \
     --entrypoint python "$image_migrate" -I /drill/drill.py "$2" /work
 }
+
+say "the admin folder, and the newest nightly backup"
+checks host fetch || die "the fetch's checks failed"
+
+# The dump's own password version (#169), read from Vault by its number; a
+# dump made before dumps named theirs gets the current one, and a wrong one
+# fails the import with ORA-39176.
+version="$(python3 -I "$HERE/drill.py" label "$work")" || die "can't read the dump's version from $work/out/dump.json"
+current="$(cat "$work/secrets/db-backup-dump.version")"
+if [ -n "$version" ]; then
+  say "the dump names the dump password's version $version (current: $current); reading that one from Vault"
+  read_secret db-backup-dump "$work/secrets/dump-password" "$version" || die "can't read db-backup-dump's version $version"
+else
+  say "the dump names no password version: made before dumps named theirs (#169), so trying the current one, $current"
+  cp "$work/secrets/db-backup-dump" "$work/secrets/dump-password"
+fi
+chown 10001 "$work/secrets/dump-password"
 
 say "restoring and checking the copy"
 checks host restore || die "the restore's checks failed"

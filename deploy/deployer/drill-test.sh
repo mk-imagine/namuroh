@@ -4,9 +4,13 @@
 # database left in namuroh-drill (a delete that fails) fails the run at its
 # start, and again at its end, posting drill_ok 0 either way; a delete that
 # works leaves nothing to report; a missing data-volume folder, where a pass
-# is recorded (#165), fails the run before its first cleanup. The rest of a
-# drill needs a database and runs only on the VM (deploy/README.md, The
-# restore drill). Needs python3 and flock.
+# is recorded (#165), fails the run before its first cleanup. Then whole
+# runs, with stand-ins for Docker (the checks), curl, chown and install too,
+# for the dump password's version (#169): a dump made before a rotation
+# opens with the version it names, not the current one; an unlabeled dump
+# falls back to the current version, saying so, and fails if that's the
+# wrong one. What the checks do on a database runs only on the VM
+# (deploy/README.md, The restore drill). Needs python3 and flock.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -29,6 +33,17 @@ case "$*" in
     if [ -f "$STUB/stuck" ]; then echo FAILED; else rm -f "$STUB/db"; echo SUCCEEDED; fi ;;
   *"metric-data post"*)
     echo "$*" | sed -n 's/.*"value": \([0-9]*\).*/\1/p' >> "$STUB/posts" ;;
+  # Vault: each version of NAME is NAME-v<number>; STUB/current is current.
+  *"get-secret-bundle-by-name"*)
+    name="$(echo "$*" | sed -n 's/.*--secret-name \([^ ]*\).*/\1/p')"
+    v="$(echo "$*" | sed -n 's/.*--version-number \([0-9]*\).*/\1/p')"
+    v="${v:-$(cat "$STUB/current")}"
+    echo "$v" >> "$STUB/read-$name"
+    printf '{"data": {"version-number": %s, "secret-bundle-content": {"content-type": "BASE64", "content": "%s"}}}\n' \
+      "$v" "$(printf '%s-v%s' "$name" "$v" | base64)" ;;
+  *"autonomous-database create"*)
+    cat > /dev/null; echo ocid1.autonomousdatabase.oc1..drill > "$STUB/db"
+    echo '{"data": {"connection-strings": {"profiles": [{"consumer-group": "LOW", "tls-authentication": "SERVER", "protocol": "TCPS", "host-format": "FQDN", "syntax-format": "LONG", "value": "(description=x)"}]}}}' ;;
   *) echo "stand-in: unexpected $*" >&2; exit 1 ;;
 esac
 SH
@@ -66,6 +81,59 @@ check "  ... before its first cleanup" sh -c '! grep -q "deleting what an earlie
 check "  ... posting drill_ok 0" posted 0
 check "  ... and recording nothing, on the boot volume or elsewhere" sh -c 'test ! -e "$1/data" && test ! -e "$1/state/drill-passed"' sh "$WORK"
 check "no work folder left behind" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
+
+# Whole runs (#169). The stand-in Docker plays drill.py's steps: fetch
+# writes the newest dump's label (STUB/label, if any); restore passes only
+# with the password that made it (STUB/made: db-backup-dump-v<that>).
+mkdir -p "$WORK/bin" "$WORK/data" "$WORK/state/records/abc"
+echo "ghcr.io/x/namuroh-release@sha256:abc" > "$WORK/state/current"
+printf 'migrate img-migrate\nkeycloak img-keycloak\n' > "$WORK/state/records/abc/deploying"
+cat > "$WORK/bin/docker" <<'SH'
+#!/bin/sh
+work=""; prev=""
+for a in "$@"; do
+  case "$prev:$a" in -v:*:/work) work="${a%:/work}" ;; esac
+  prev="$a"
+done
+case "$*" in
+  *"drill.py fetch /work"*)
+    label="null"; [ -f "$STUB/label" ] && label="$(cat "$STUB/label")"
+    printf '{"name": "namuroh-2026-12-16T11-30-00Z.dmp", "version": %s}\n' "$label" > "$work/out/dump.json" ;;
+  *"drill.py restore /work"*)
+    cat "$work/secrets/dump-password" > "$STUB/opened"
+    [ "$(cat "$work/secrets/dump-password")" = "db-backup-dump-v$(cat "$STUB/made")" ] ||
+      { echo "FAIL the import: ORA-39176: decryption password is incorrect"; exit 1; } ;;
+  *) ;;
+esac
+SH
+printf '#!/bin/sh\necho "{\\"keys\\": []}"\n' > "$WORK/bin/curl"
+printf '#!/bin/sh\n' > "$WORK/bin/chown"
+printf '#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\ncp "$1" "$2"\n' > "$WORK/bin/install"
+chmod +x "$WORK/bin/"*
+whole() { rm -f "$WORK/stub/posts" "$WORK/stub/opened" "$WORK/stub/read-db-backup-dump" "$WORK/data/drill-passed"
+  PATH="$WORK/bin:$PATH" DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" STUB="$WORK/stub" \
+    DRILL_WORK_BASE="$WORK/run" "$HERE/drill.sh" > "$WORK/out" 2>&1; }
+fails() { ! "$@"; }
+opened() { [ "$(cat "$WORK/stub/opened" 2>/dev/null)" = "$1" ]; }
+
+echo 3 > "$WORK/stub/current"; echo 2 > "$WORK/stub/made"; echo 2 > "$WORK/stub/label"
+check "a dump made before a rotation (version 2, current 3): the drill passes" whole
+check "  ... saying which version it names" said "names the dump password's version 2 (current: 3)"
+check "  ... opening it with version 2, read by its number" opened db-backup-dump-v2
+check "  ... after the current one, for the copy's runner" \
+  sh -c '[ "$(tr "\n" " " < "$1/stub/read-db-backup-dump")" = "3 2 " ]' sh "$WORK"
+check "  ... posting drill_ok 1, and recording the pass" sh -c 'grep -qx 1 "$1/stub/posts" && test -s "$1/data/drill-passed"' sh "$WORK"
+
+rm -f "$WORK/stub/label"; echo 3 > "$WORK/stub/made"
+check "an unlabeled dump (made before #169), made with the current version: passes" whole
+check "  ... saying it falls back to the current one" said "names no password version: made before dumps named theirs (#169), so trying the current one, 3"
+check "  ... opening it with version 3" opened db-backup-dump-v3
+
+echo 2 > "$WORK/stub/made"
+check "an unlabeled dump made with an older version: the drill fails" fails whole
+check "  ... with the import's ORA-39176" said "ORA-39176"
+check "  ... posting drill_ok 0" posted 0
+check "no work folder left behind, after whole runs either" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

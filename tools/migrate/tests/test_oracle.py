@@ -38,7 +38,7 @@ def env():
     """A clean database and an environment with every password the tests use."""
     with admin() as conn:
         cur = conn.cursor()
-        for s in SCHEMAS:
+        for s in (*SCHEMAS, "db_backup"):
             cur.execute(f"drop user if exists {s} cascade")
         cur.execute("drop table if exists schema_migrations purge")
     return Env({**os.environ, "MIG_DATA_TS": os.environ.get("DATA_TS", "USERS"),
@@ -285,3 +285,90 @@ def test_ahead_lists_what_the_database_has_and_the_tree_does_not(tmp_path, env):
     got = ahead(oldest)
     assert got.returncode == 0 and got.stdout.splitlines() == [
         "_admin/002_svc_t1_grants.sql", "svc_t1/001_notes.sql", "svc_t1/002_tags.sql"], (got.stdout, got.stderr)
+
+
+# The dump password (ADR 0009, #169): the admin folder's table, as 018, 019
+# and 029 make it, and the runner storing Vault's version at every apply.
+DUMP_FILES = {
+    "_admin/001_db_backup.sql": "create user db_backup no authentication quota unlimited on {{DATA_TS}}",
+    "_admin/002_secret.sql": "create table db_backup.backup_secret (created timestamp with time zone"
+                             " default systimestamp not null, password varchar2(128) not null)",
+    "_admin/003_first.sql": "insert into db_backup.backup_secret (password) values ('{{BACKUP_DUMP_PASSWORD}}')",
+    "_admin/004_version.sql": "alter table db_backup.backup_secret add (version number)",
+}
+
+
+def dump(env: dict, password: str | None, version: str | None) -> Env:
+    out = Env({k: v for k, v in env.items() if k not in (migrate.DUMP_PASSWORD, migrate.DUMP_VERSION)})
+    if password is not None:
+        out[migrate.DUMP_PASSWORD] = password
+    if version is not None:
+        out[migrate.DUMP_VERSION] = version
+    return out
+
+
+def stored() -> list[tuple]:
+    """backup_secret's rows, newest first, as the nightly job orders them."""
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select password, version from db_backup.backup_secret"
+                    " order by created desc, version desc nulls last")
+        return cur.fetchall()
+
+
+def test_a_fresh_database_stores_the_dump_password_with_its_version(tmp_path, env):
+    root = tree(tmp_path, DUMP_FILES)
+    first = run(root, dump(env, "Pw1", "1"))
+    assert first.returncode == 0, first.stderr
+    assert first.stdout.splitlines()[-2:] == ["stored the dump password, version 1, for the backup job",
+                                              "done: 4 applied"]
+    assert stored() == [("Pw1", 1), ("Pw1", None)]  # 019's first row has none
+    again = run(root, dump(env, "Pw1", "1"))
+    assert (again.returncode, again.stdout.strip()) == (0, "nothing to apply"), again.stderr
+    assert len(stored()) == 2
+
+
+def test_a_new_vault_version_is_stored_by_the_next_run_alone(tmp_path, env):
+    """A rotation: a new Vault version, then a deploy, with no migration."""
+    root = tree(tmp_path, DUMP_FILES)
+    assert run(root, dump(env, "Pw1", "1")).returncode == 0
+    plan = run(root, dump(env, "Pw2", "2"), "plan")
+    assert (plan.returncode, plan.stdout.strip()) == (0, "pending the dump password, version 2"), plan.stderr
+    assert stored()[0] == ("Pw1", 1)
+    rotated = run(root, dump(env, "Pw2", "2"))
+    assert (rotated.returncode, rotated.stdout.strip()) == (
+        0, "stored the dump password, version 2, for the backup job"), rotated.stderr
+    assert stored()[0] == ("Pw2", 2)
+    # Version 1 promoted back in Vault: stored again, and the job follows it.
+    back = run(root, dump(env, "Pw1", "1"))
+    assert back.returncode == 0, back.stderr
+    assert stored()[0] == ("Pw1", 1) and len(stored()) == 4
+
+
+def test_admin_only_stores_it_too(tmp_path, env):  # a restore's first step
+    root = tree(tmp_path, {**DUMP_FILES, "svc_t1/001_a.sql": "create table a (x number)"})
+    result = run(root, dump(env, "Pw3", "3"), "apply", "--admin-only")
+    assert result.returncode == 0, result.stderr
+    assert stored()[0] == ("Pw3", 3)
+
+
+def test_a_password_without_its_version_is_refused_before_anything_runs(tmp_path, env):
+    root = tree(tmp_path, DUMP_FILES)
+    result = run(root, dump(env, "Pw1", None))
+    assert result.returncode == 1
+    assert "set MIG_BACKUP_DUMP_VERSION, db-backup-dump's Vault version number" in result.stderr
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from all_users where username = 'DB_BACKUP'")
+        assert cur.fetchone()[0] == 0
+
+
+def test_once_the_column_exists_both_are_needed(tmp_path, env):
+    root = tree(tmp_path, DUMP_FILES)
+    assert run(root, dump(env, "Pw1", "1")).returncode == 0
+    result = run(root, dump(env, None, None))
+    assert result.returncode == 1
+    assert "set MIG_BACKUP_DUMP_VERSION" in result.stderr and "set MIG_BACKUP_DUMP_PASSWORD" in result.stderr
+    odd = run(root, dump(env, "Pw1", "1.5"))
+    assert odd.returncode == 1 and "MIG_BACKUP_DUMP_VERSION is a Vault version number, not '1.5'" in odd.stderr
+    assert len(stored()) == 2
