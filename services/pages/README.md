@@ -4,19 +4,24 @@ The site's pages (Phase 2, Stage 2), in TypeScript, its first service: the owner
 
 - `GET /published/{slug}`: a published page, **to anyone, with no token.** The gateway forwards it with none, signed in or not (`PUBLIC_READS=pages=/published/*`), so the answer is the same for everyone. A slug that breaks the contract's `Slug` (its pattern, 64 characters, or a reserved name such as `admin`) gets 400; a draft, or no page, 404. HEAD too. `Cache-Control: no-cache`.
 - `GET /all`: every page, drafts included, for the admin group (audience `pages`, group `admin`). `Cache-Control: no-store`.
+- `GET /all/{slug}`: one page, draft or not, with its Markdown and whether it's published, for the admin group's editor. Its `ETag` is the page's version. 404 for none.
+- `PUT /all/{slug}`: creates or replaces a page (`title`, `description`, `markdown`, `published`; the service sets `updated_at`), for the admin group. **Every write is conditional** (ADR 0020): `If-None-Match: *` creates, 201, and a page with the slug already gets 412; `If-Match` with the page's ETag replaces, 200, and a page changed since (another tab) or gone gets 412; neither, 428. The answer is the page, with its new `ETag`.
+- `DELETE /all/{slug}`: deletes a page, with `If-Match`, for the admin group: 204; 412 for a page changed since; 404 for none, with or without the header; 428 without it.
 
-Each path is named for what it returns, not for the service: `/published` holds published pages alone, `/all` every page. Editing (the second slice) adds `GET`, `PUT` and `DELETE /all/{slug}`.
+A body is read up to 2 MiB (`MAX_BODY`; over it, 413), which holds any valid page as `JSON.stringify` sends it, then checked against the contract's `PageInput` with Ajv: anything else, `null` included, is 400, before any condition is looked at. A reserved or malformed slug is 400 on every route. The version is `updated_at` in UTC to the microsecond, compared in SQL as stored; every write moves `updated_at` on by at least a microsecond, so no two versions of a page share one, even if the clock steps back.
+
+Each path is named for what it returns, not for the service: `/published` holds published pages alone, `/all` every page, and is where they're edited.
 
 Every other path, unknown ones included, is behind the token check (ADR 0007), so a caller without a valid token gets 401 and learns nothing about which paths exist. A database that can't give a session in time gets 503; any other failure 500, and only the log sees why.
 
-This is the first slice: one read-only page, end to end. Editing in the admin area, then pre-rendering on publish (ADR 0019), follow.
+Editing in the admin area is the second slice; pre-rendering on publish (ADR 0019) is the third.
 
 ## Files
 
 - `src/main.ts` (the server and its shutdown), `src/service.ts` (the routes), `src/db.ts` (the pool and the queries).
 - `src/platform/`: the token check (jose, with a key cache of its own: ADR 0007, item 9), the contract at runtime (Ajv, ADR 0008 rule 3), the error shape, the log. It moves to `libs/typescript/` once a second TypeScript service needs it (ADR 0012).
 - `contract/contract.ts`: the types generated from the contract, committed for editors and review; `tools/contracts/check.sh --write` regenerates them, and builds generate their own.
-- Its table is in `migrations/svc_pages/` (with a first page, `about`, a draft: production publishes nothing until a page is real and pre-rendered). The local stack and the tests publish it with `tools/fixtures/`, which no release holds, its users in `migrations/_admin/` (034–037).
+- Its table is in `migrations/svc_pages/` (with a first page, `about`, a draft: production publishes nothing until a page is real and pre-rendered). The local stack and the tests publish it with `tools/fixtures/`, which no release holds, its users in `migrations/_admin/` (034–037). The runtime user reads the schema (`003`, a schema privilege) and writes `pages` alone (`004`, an object grant, so not the schema's migration history).
 
 ## Configuration
 
@@ -43,7 +48,7 @@ services/pages/test-db.sh                                                       
 tools/conformance/run.sh pages                                                        # the conformance suite
 ```
 
-- **The unit tests** (`test/`) run the routes behind the real token check, with tokens signed by a test key, and an in-memory store; and the pool's settings.
-- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_pages_app`: the seeded page, a draft never served, a long multibyte page whole, the slug's check constraint, the runtime user's reads only, and the pool: no session at start, at most 2 under load with the rest queued, none once idle, 503 past `queueTimeout`, the profile refusing a pool set over its cap (`ORA-02391`, retried, then 503), and no retry after a wrong password.
+- **The unit tests** (`test/`) run the routes behind the real token check, with tokens signed by a test key, and an in-memory store: the public read, the admin group's routes, the conditional writes (412, 428), the body checks (400) and the size limit (413); and the pool's settings.
+- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_pages_app`: the seeded page, a draft never served, a long multibyte page whole, the slug's check constraint; editing: create, replace and delete, each version newer than the last even when the clock steps back, a stale version refused, one of two writes at once let through; the runtime user writing `pages` and nothing else (not the migration history, not another schema, no DDL); and the pool: no session at start, at most 2 under load with the rest queued, none once idle, 503 past `queueTimeout`, the profile refusing a pool set over its cap (`ORA-02391`, retried, then 503), and no retry after a wrong password.
 
 `package-lock.json` is made in the build's Node image: `docker run --rm -v "$PWD/services/pages:/app" -w /app node:26-trixie-slim@sha256:… npm install --package-lock-only --ignore-scripts`.

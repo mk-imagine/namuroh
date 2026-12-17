@@ -1,9 +1,9 @@
 // The contract at runtime (ADR 0008, rule 3) and the error shape. The
 // generated types are erased at runtime, so what the service receives is
 // checked against the contract's own JSON Schema with Ajv, loaded at start:
-// the check and the types come from one file, so they can't drift. Request
-// bodies arrive with editing; for now, the slug in the path.
-import type { ServerResponse } from "node:http";
+// the check and the types come from one file, so they can't drift: the slug
+// in the path, and request bodies (spikes/ts-service's pattern, #48).
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -24,6 +24,43 @@ export function shape<T>(name: string): ValidateFunction<T> {
   const v = ajv.getSchema<T>(`contract.json#/$defs/${name}`);
   if (!v) throw new Error(`contract.json has no $defs/${name}`);
   return v;
+}
+
+export type Decoded<T> = { ok: true; value: T } | { ok: false; status: 400 | 413; error: string };
+
+// Reads one JSON value of at most `max` bytes, and checks it against the
+// shape. Every error is safe to send back. A body over the limit is read to
+// its end and dropped, unkept, so the 413 reaches a client still sending
+// rather than a reset connection. JSON.parse already refuses an empty body,
+// two values and anything that isn't JSON, and the UTF-8 decoder bytes that
+// aren't UTF-8; null is refused by name, since it is what generated decoders
+// let through (ADR 0008, rule 2).
+export async function readJSON<T>(req: IncomingMessage, validate: ValidateFunction<T>, max: number): Promise<Decoded<T>> {
+  const tooLarge = { ok: false, status: 413, error: `the body is over ${max} bytes` } as const;
+  const declared = Number(req.headers["content-length"] ?? 0);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > max || declared > max) {
+      chunks.length = 0;
+      continue;
+    }
+    chunks.push(chunk);
+  }
+  if (size > max || declared > max) return tooLarge;
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    return { ok: false, status: 400, error: "the body is not JSON" };
+  }
+  if (value === null) return { ok: false, status: 400, error: "the body is null" };
+  if (!validate(value)) {
+    const e = validate.errors?.[0];
+    return { ok: false, status: 400, error: e ? `${e.instancePath || "the body"} ${e.message}` : "the body breaks the contract" };
+  }
+  return { ok: true, value };
 }
 
 export function writeJSON(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {

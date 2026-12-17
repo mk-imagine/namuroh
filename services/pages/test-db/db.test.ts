@@ -101,15 +101,116 @@ describe("the pages", () => {
     });
   });
 
-  it("gives the runtime user reads only", async () => {
+  it("lets the runtime user write pages, and nothing else: not the migration history, not another schema, no DDL", async () => {
     const c = await oracledb.getConnection({ user: ENV.DB_USER, password: dbConfigFromEnv(ENV).password, connectString: ENV.DB_DSN });
     try {
-      await assert.rejects(c.execute("update svc_pages.pages set title = 'x' where slug = 'about'"), /ORA-01031|ORA-41900/);
-      await assert.rejects(c.execute("delete from svc_pages.pages"), /ORA-01031|ORA-41900/);
+      // Its own table: insert, update, delete (svc_pages/004).
+      await c.execute("insert into svc_pages.pages (slug, title, description, markdown) values ('grant-check', 't', 'd', 'm')");
+      assert.equal((await c.execute("update svc_pages.pages set title = 'u' where slug = 'grant-check'")).rowsAffected, 1);
+      assert.equal((await c.execute("delete from svc_pages.pages where slug = 'grant-check'")).rowsAffected, 1);
+      await c.rollback();
+      // Its schema's migration history, readable through 003's schema
+      // privilege, but never writable.
+      await assert.rejects(c.execute("delete from svc_pages.schema_migrations"), /ORA-01031|ORA-41900/);
+      await assert.rejects(c.execute("update svc_pages.schema_migrations set sha256 = 'x'"), /ORA-01031|ORA-41900/);
       await assert.rejects(c.execute("create table svc_pages.x (a number)"), /ORA-01031|ORA-41900/);
+      await assert.rejects(c.execute("alter table svc_pages.pages add (x number)"), /ORA-01031|ORA-41900/);
+      await assert.rejects(c.execute("drop table svc_pages.pages"), /ORA-01031|ORA-41900/);
+      await assert.rejects(c.execute("delete from svc_whoami.notes"), /ORA-00942|ORA-01031|ORA-41900/);
     } finally {
       await c.close();
     }
+  });
+});
+
+const INPUT = { title: "T", description: "D", markdown: "M", published: false };
+
+describe("editing", () => {
+  const slug = () => `edit-${randomBytes(4).toString("hex")}`;
+  afterEach(async () => {
+    await admin((c) => c.execute("delete from svc_pages.pages where slug like 'edit-%'", {}, { autoCommit: true }));
+  });
+
+  it("creates a draft, never served, with a version; a second create of the slug is refused", async () => {
+    const store = new OracleStore(await pool(config()), config());
+    const s = slug();
+    const v = await store.create(s, INPUT);
+    assert.ok(v);
+    assert.match(v.version, /^\d{20}$/);
+    assert.match(v.page.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    assert.deepEqual({ ...v.page, updated_at: "" }, { slug: s, ...INPUT, updated_at: "" });
+    assert.deepEqual(await store.get(s), v, "the read back differs from the write's answer");
+    assert.equal(await store.published(s), null, "a draft was served");
+    assert.equal(await store.create(s, { ...INPUT, title: "Again" }), null);
+    assert.equal((await store.get(s))?.page.title, "T");
+  });
+
+  it("replaces with the current version, moving updated_at and the version on; refuses a stale one or a page that's gone", async () => {
+    const store = new OracleStore(await pool(config()), config());
+    const s = slug();
+    const first = (await store.create(s, INPUT))!;
+    const second = await store.replace(s, { ...INPUT, title: "Published", published: true }, first.version);
+    assert.ok(second);
+    assert.ok(second.version > first.version, `${second.version} isn't after ${first.version}`);
+    assert.ok(second.page.updated_at >= first.page.updated_at);
+    assert.equal((await store.published(s))?.title, "Published");
+    // The other tab, with the first version: refused, nothing changed.
+    assert.equal(await store.replace(s, { ...INPUT, title: "Lost" }, first.version), null);
+    assert.equal((await store.get(s))?.page.title, "Published");
+    // Unpublished: no longer served.
+    const third = (await store.replace(s, INPUT, second.version))!;
+    assert.equal(await store.published(s), null);
+    assert.equal(await store.replace(slug(), INPUT, third.version), null, "a replacement created a page");
+  });
+
+  it("moves the version on even when the clock gives the same or an earlier time", async () => {
+    const store = new OracleStore(await pool(config()), config());
+    const s = slug();
+    await store.create(s, INPUT);
+    // A page last written in the future, as after the clock steps back.
+    await admin((c) => c.execute("update svc_pages.pages set updated_at = systimestamp + interval '1' hour where slug = :s",
+      { s }, { autoCommit: true }));
+    const before = (await store.get(s))!;
+    const after = (await store.replace(s, INPUT, before.version))!;
+    assert.ok(after.version > before.version, `${after.version} isn't after ${before.version}`);
+  });
+
+  it("lets one of two writes from the same version through, at the same moment", async () => {
+    const cfg = config();
+    const store = new OracleStore(await pool(cfg), cfg);
+    const s = slug();
+    const v = (await store.create(s, INPUT))!;
+    const results = await Promise.all([
+      store.replace(s, { ...INPUT, title: "A" }, v.version),
+      store.replace(s, { ...INPUT, title: "B" }, v.version),
+    ]);
+    const won = results.filter((r) => r !== null);
+    assert.equal(won.length, 1, "both writes went through: one was lost");
+    assert.equal((await store.get(s))?.page.title, won[0]!.page.title);
+  });
+
+  it("deletes with the current version; a stale one is 'changed', a page that's gone 'missing'", async () => {
+    const store = new OracleStore(await pool(config()), config());
+    const s = slug();
+    const first = (await store.create(s, INPUT))!;
+    const second = (await store.replace(s, INPUT, first.version))!;
+    assert.equal(await store.remove(s, first.version), "changed");
+    assert.ok(await store.get(s));
+    assert.equal(await store.remove(s, second.version), "deleted");
+    assert.equal(await store.get(s), null);
+    assert.equal(await store.remove(s, second.version), "missing");
+  });
+
+  it("writes the longest page, 200,000 multibyte characters, whole", async () => {
+    const store = new OracleStore(await pool(config()), config());
+    const s = slug();
+    const markdown = "한😀".repeat(100_000); // 200,000 code points; 700,000 bytes in UTF-8
+    const v = (await store.create(s, { ...INPUT, markdown, published: true }))!;
+    assert.equal((await store.get(s))?.page.markdown, markdown);
+    assert.equal((await store.published(s))?.markdown, markdown);
+    const replaced = (await store.replace(s, { ...INPUT, markdown: markdown + "!", published: true }, v.version))!;
+    assert.equal((await store.get(s))?.page.markdown, markdown + "!");
+    assert.equal(replaced.page.markdown.length, markdown.length + 1);
   });
 });
 
