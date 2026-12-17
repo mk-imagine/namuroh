@@ -8,7 +8,17 @@ apply-check.sh after the real migrations, in the runner's image:
   with a fingerprint at the same SCN that a restore of it matches;
 - a run while a migration holds the run lock tries again in 15 minutes;
 - so does a run without room (too few free sessions);
-- 6 hours past its time, it gives up instead, saying why.
+- 6 hours past its time, it gives up instead, saying why;
+- the pre-upgrade backup (ADR 0004, #206), through the runner as the
+  deployer runs it: nothing to back up before Keycloak's first owner run;
+  then Keycloak's schema and its runtime user alone, under its own name,
+  with a fingerprint of those alone, the nightly's still of everything;
+  the run lock taken or too few sessions fail at once, with no retry; a
+  wait that runs out fails, saying so; and an upgrade rolled back by
+  restoring it in place: the schema's tables dropped, then imported, which
+  matches its fingerprint again. Keycloak never ran here: a stand-in
+  MIGRATION_MODEL and users table, and an "upgrade" that changes both and
+  adds a table.
 
 What Oracle Free can't do (encryption, compression, the upload, the
 monthly copy) is backup_check_adb.py's, on namuroh-dev. Each run
@@ -16,7 +26,10 @@ here goes through a one-off scheduler job owned by db_backup, as the
 nightly one does, so its roles are on as they'd be at night.
 """
 
+import json
 import os
+import re
+import subprocess
 import sys
 import time
 
@@ -128,7 +141,6 @@ with admin() as conn:
         # Its fingerprint (ADR 0009, the drill): taken at the export's SCN, it
         # matches the database as of that SCN, not after a change; and after
         # the dump is restored in place, the restored tables match it.
-        import json  # noqa: PLC0415
         cur.execute("select fingerprint from db_backup.backup_log where name = :n", n=name)
         stored = json.loads(cur.fetchone()[0].read())
         check(bool(stored.get("tables")) and "SVC_WHOAMI.NOTES" in stored["tables"] and stored["users"],
@@ -182,7 +194,7 @@ with admin() as conn:
     cur.execute("begin :r := dbms_lock.request(lockhandle => :h, lockmode => dbms_lock.x_mode, timeout => 5,"
                 " release_on_commit => false); end;", r=got, h=handle.getvalue())
     _, outcome = run(conn, "p_bucket_uri => 'none'")
-    check(outcome == "retry: a migration holds the run lock",
+    check(outcome == "retry: a migration or another backup holds the run lock",
           f"while a migration holds the run lock, it waits: {outcome}")
     jobs = retry_jobs(conn)
     check(len(jobs) == 1 and 14 <= jobs[0][1] <= 16, f"and tries again in 15 minutes: {jobs}")
@@ -200,6 +212,148 @@ with admin() as conn:
     check(outcome.startswith("failed:") and "gave up, 6 hours past its time" in outcome,
           f"6 hours past its time, it gives up: {outcome}")
     check(retry_jobs(conn) == [], "with no further try")
+
+    # The pre-upgrade backup (ADR 0004, #206), as the deployer runs it.
+    KEYCLOAK = "SVC_KEYCLOAK,SVC_KEYCLOAK_APP"
+
+    def pre_upgrade(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "/app/migrate.py", "pre-upgrade-backup", *args],
+                              env=os.environ, capture_output=True, text=True, timeout=900)
+
+    got = pre_upgrade()
+    check(got.returncode == 1 and "records no version yet: nothing to back up" in got.stderr,
+          f"before Keycloak's first owner run, nothing to back up: {got.stderr.strip()}")
+
+    # A stand-in for Keycloak's schema, as its owner run would leave it.
+    cur.execute("create table svc_keycloak.migration_model (id varchar2(36) primary key, version varchar2(36),"
+                " update_time number(19) default 0 not null)")
+    cur.execute("insert into svc_keycloak.migration_model values ('m1', '26.8.2', 1)")
+    cur.execute("create table svc_keycloak.user_entity (id varchar2(36) primary key, username varchar2(255),"
+                " created_timestamp number(19), attrs clob)")
+    cur.execute("insert into svc_keycloak.user_entity select 'u' || level, 'user' || level, level, rpad('x', 5000, 'y')"
+                " from dual connect by level <= 50")
+    conn.commit()
+    # A flashback query, as the fingerprint's, refuses a table made moments
+    # before its SCN (ORA-01466); wait until it doesn't, as a real schema,
+    # made by an owner run long before, never would.
+    for _ in range(60):
+        try:
+            cur.execute("select current_scn from v$database")
+            scn = cur.fetchone()[0]
+            for t in ("migration_model", "user_entity"):
+                cur.execute(f"select count(*) from svc_keycloak.{t} as of scn :s", s=scn)
+            break
+        except oracledb.DatabaseError:
+            time.sleep(1)
+
+    t0 = time.time()
+    got = pre_upgrade()
+    found = re.search(r"backed up: DATA_PUMP_DIR, (keycloak-26\.8\.2-\S+)\.dmp", got.stdout)
+    check(got.returncode == 0 and found is not None,
+          f"a pre-upgrade backup, through the runner, in {time.time() - t0:.0f} s: {got.stdout.strip()} {got.stderr.strip()}")
+    if found:
+        name = found.group(1)
+        cur.execute("select outcome, fingerprint from db_backup.backup_log where name = :n", n=name)
+        outcome, fp = cur.fetchone()
+        pre = json.loads(fp.read())
+        check(outcome == f"done: {name}.dmp, kept in DATA_PUMP_DIR (no bucket)", f"  ... its outcome: {outcome}")
+        # Its own migrations' record (svc_keycloak/), and the stand-in's tables.
+        check(sorted(pre["tables"]) == ["SVC_KEYCLOAK.MIGRATION_MODEL", "SVC_KEYCLOAK.SCHEMA_MIGRATIONS",
+                                        "SVC_KEYCLOAK.USER_ENTITY"]
+              and sorted(u.split("|")[0] for u in pre["users"]) == ["SVC_KEYCLOAK", "SVC_KEYCLOAK_APP"]
+              and all(g.split("|")[0] in ("SVC_KEYCLOAK", "SVC_KEYCLOAK_APP") for g in pre["schema grants"]),
+              f"  ... its fingerprint holds Keycloak's schema and users alone: {sorted(pre['tables'])}, "
+              f"{[u.split('|')[0] for u in pre['users']]}")
+        cur.execute("select fingerprint from db_backup.backup_log where name not like 'keycloak-%'"
+                    " and fingerprint is not null order by started desc fetch first 1 rows only")
+        nightly = json.loads(cur.fetchone()[0].read())
+        check("SVC_WHOAMI.NOTES" in nightly["tables"], "  ... while the nightly's still holds every schema")
+        check(retry_jobs(conn) == [], "  ... and it left no retry job")
+
+        # An "upgrade": the owner run changes a table, adds one, and records
+        # its version; a user signs up after the backup.
+        cur.execute("alter table svc_keycloak.user_entity add (email varchar2(255))")
+        cur.execute("create table svc_keycloak.new_in_upgrade (id number primary key)")
+        cur.execute("insert into svc_keycloak.migration_model values ('m2', '26.8.3', 2)")
+        cur.execute("delete from svc_keycloak.user_entity where id in ('u1', 'u2')")
+        cur.execute("insert into svc_keycloak.user_entity (id, username, created_timestamp) values ('u99', 'late', 99)")
+        conn.commit()
+
+        # Rolled back in place, with Keycloak stopped: its schema's tables
+        # dropped, since an import replaces only the tables the dump holds,
+        # then the owner schema imported. Its runtime user stays as it is.
+        cur.execute(f"grant inherit privileges on user {ENV['ADMIN_USER']} to db_backup")
+        cur.execute("""begin
+                         for t in (select table_name from dba_tables where owner = 'SVC_KEYCLOAK') loop
+                           execute immediate 'drop table svc_keycloak."' || t.table_name || '" cascade constraints purge';
+                         end loop;
+                       end;""")
+        state = cur.var(str)
+        errors = cur.var(str)
+        cur.execute("""declare h number; st varchar2(30); s ku$_status; e varchar2(4000);
+                       begin
+                         h := dbms_datapump.open('IMPORT', 'SCHEMA');
+                         dbms_datapump.add_file(h, :d, 'DATA_PUMP_DIR');
+                         dbms_datapump.add_file(h, :l, 'DATA_PUMP_DIR', filetype => dbms_datapump.ku$_file_type_log_file,
+                                                reusefile => 1);
+                         dbms_datapump.metadata_filter(h, 'SCHEMA_EXPR', 'IN (''SVC_KEYCLOAK'')');
+                         dbms_datapump.set_parameter(h, 'TABLE_EXISTS_ACTION', 'REPLACE');
+                         dbms_datapump.start_job(h);
+                         dbms_datapump.wait_for_job(h, st);
+                         :st := st;
+                       end;""", d=name + ".dmp", l=name + "-import.log", st=state)
+        log = cur.var(oracledb.DB_TYPE_CLOB)
+        cur.execute("""declare b bfile := bfilename('DATA_PUMP_DIR', :f); c clob; d integer := 1; s integer := 1;
+                         l integer := 0; w integer;
+                       begin dbms_lob.createtemporary(c, true); dbms_lob.fileopen(b);
+                         dbms_lob.loadclobfromfile(c, b, dbms_lob.lobmaxsize, d, s, 0, l, w);
+                         dbms_lob.fileclose(b); :c := c; end;""", f=name + "-import.log", c=log)
+        text = log.getvalue().read()
+        oras = sorted(set(re.findall(r"ORA-\d{5}", text)))
+        check(state.getvalue() == "COMPLETED" and oras == ["ORA-31684"],
+              f"rolled back in place: {state.getvalue()}, errors {oras} (ORA-31684: the user exists)")
+        out = cur.var(oracledb.DB_TYPE_CLOB)
+        cur.execute("begin :o := db_backup.fingerprint(null, :s); end;", o=out, s=KEYCLOAK)
+        after = json.loads(out.getvalue().read())
+        differ = [k for k in ("tables", "users", "system grants", "schema grants", "quotas", "objects")
+                  if after[k] != pre[k]]
+        check(not differ, f"  ... and Keycloak's schema matches the backup's fingerprint again; differing: {differ}")
+        cur.execute("select max(version) keep (dense_rank last order by update_time) from svc_keycloak.migration_model")
+        check(cur.fetchone()[0] == "26.8.2", "  ... at 26.8.2, its version before the upgrade")
+        cur.execute(f"revoke inherit privileges on user {ENV['ADMIN_USER']} from db_backup")
+
+    # Not now: the run lock taken, or too few sessions. No retry.
+    lock_rc = cur.var(int)
+    cur.execute("begin :r := dbms_lock.request(lockhandle => :h, lockmode => dbms_lock.x_mode, timeout => 5,"
+                " release_on_commit => false); end;", r=lock_rc, h=handle.getvalue())
+    t0 = time.time()
+    res = pre_upgrade()
+    check(res.returncode == 1 and "failed: a migration or another backup holds the run lock" in res.stderr,
+          f"with the run lock taken, it fails at once ({time.time() - t0:.0f} s): {res.stderr.strip()}")
+    check(retry_jobs(conn) == [], "  ... with no retry")
+    cur.execute("begin :r := dbms_lock.release(:h); end;", r=lock_rc, h=handle.getvalue())
+    _, outcome = run(conn, f"p_bucket_uri => 'none', p_min_free => 100000, p_schemas => '{KEYCLOAK}',"
+                           " p_prefix => 'pre-upgrade/', p_retry => false")
+    check(outcome.startswith("failed:") and outcome.endswith("100000 needed") and retry_jobs(conn) == [],
+          f"without room, it fails at once, with no retry: {outcome}")
+    _, outcome = run(conn, "p_bucket_uri => 'none', p_schemas => 'SVC_KEYCLOAK,SVC_NOBODY', p_retry => false")
+    check(outcome == "failed: not every user listed exists: SVC_KEYCLOAK,SVC_NOBODY", f"a user that doesn't exist: {outcome}")
+
+    # A wait that runs out: it says so, and the backup still finishes.
+    res = pre_upgrade("--wait", "0")
+    check(res.returncode == 1 and "didn't finish in 0 s" in res.stderr, f"a wait that runs out fails: {res.stderr.strip()}")
+    late = re.search(r"name (keycloak-\S+)", res.stderr)
+    deadline = time.time() + 300
+    while late and time.time() < deadline:
+        cur.execute("select outcome from db_backup.backup_log where name = :n and finished is not null", n=late.group(1))
+        if row := cur.fetchone():
+            check(row[0].startswith("done:"), f"  ... and the backup finishes on its own: {row[0]}")
+            break
+        time.sleep(2)
+
+    # Back as it was, for the restore check after this.
+    for t in ("migration_model", "user_entity"):
+        cur.execute(f"drop table svc_keycloak.{t} purge")
 
 print("ALL PASS" if not failures else f"{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

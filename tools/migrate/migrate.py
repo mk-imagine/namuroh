@@ -5,6 +5,9 @@ in the cloud), then each schema folder as that schema's owner, in name order.
 
   python migrate.py plan  <migrations-dir>   # check everything, list what would run
   python migrate.py apply <migrations-dir>   # check everything, then apply
+  python migrate.py ahead <migrations-dir>   # what the schema has that these files don't
+  python migrate.py keycloak-version         # the version Keycloak's schema records
+  python migrate.py pre-upgrade-backup       # back up Keycloak's schema, before an upgrade
 
 With --admin-only, plan and apply take the admin folder alone: the first step
 of a restore into a fresh database (ADR 0009), which makes what a dump doesn't
@@ -35,6 +38,7 @@ Environment:
   MIG_BACKUP_DUMP_PASSWORD, MIG_BACKUP_DUMP_VERSION   the dump password and its
                             Vault version number; the second is needed with the
                             first, and both once the version column exists
+  MIG_BACKUP_BUCKET_URI     pre-upgrade-backup: the backup bucket's URI, or none
   TNS_ADMIN, DB_WALLET_PASSWORD   only for mutual TLS with a wallet (ADR 0001's fallback)
 
 Exit codes: 0 done, 1 a check or a file failed, 2 bad usage, 3 another run holds the lock.
@@ -44,9 +48,11 @@ Never prints a password: filled file text is never shown.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -386,11 +392,24 @@ def ahead(root: Path, env: Mapping[str, str]) -> int:
     return EXIT_OK
 
 
+def schema_version(cur: oracledb.Cursor, schema: str) -> str | None:
+    """The Keycloak version a schema records (its MIGRATION_MODEL table,
+    newest row), or None for an empty schema."""
+    cur.execute("select count(*) from all_tables where owner = upper(:s) and table_name = 'MIGRATION_MODEL'", s=schema)
+    if cur.fetchone()[0] == 0:
+        return None
+    cur.execute(f"select version from {schema}.migration_model order by update_time desc, version desc "
+                "fetch first 1 rows only")
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
 def keycloak_version(env: Mapping[str, str]) -> int:
     """Prints the Keycloak version its schema records (its MIGRATION_MODEL
     table, newest row), or `none` for an empty schema. The deployer asks
-    before an owner run: an upgrade waits for a backup of the schema (ADR
-    0011, ADR 0004). KEYCLOAK_SCHEMA names the schema (default svc_keycloak)."""
+    before an owner run: an upgrade first backs up the schema (ADR 0004,
+    pre-upgrade-backup). KEYCLOAK_SCHEMA names the schema (default
+    svc_keycloak)."""
     if missing := [v for v in ("DB_DSN", "ADMIN_USER", "ADMIN_PASSWORD") if not env.get(v)]:
         return report([f"set {', '.join(missing)}"])
     schema = env.get("KEYCLOAK_SCHEMA", "svc_keycloak")
@@ -398,17 +417,172 @@ def keycloak_version(env: Mapping[str, str]) -> int:
         return report([f"KEYCLOAK_SCHEMA isn't a schema name: {schema!r}"])
     try:
         with connect(env, env["ADMIN_USER"], env["ADMIN_PASSWORD"]) as admin, admin.cursor() as cur:
-            cur.execute("select count(*) from all_tables where owner = upper(:s) and table_name = 'MIGRATION_MODEL'", s=schema)
-            if cur.fetchone()[0] == 0:
-                print("none", flush=True)
-                return EXIT_OK
-            cur.execute(f"select version from {schema}.migration_model order by update_time desc, version desc "
-                        "fetch first 1 rows only")
-            row = cur.fetchone()
+            version = schema_version(cur, schema)
     except oracledb.DatabaseError as e:
         return report([first_line(e)])
-    print(row[0] if row else "none", flush=True)
+    print(version or "none", flush=True)
     return EXIT_OK
+
+
+# The pre-upgrade backup (ADR 0004, #206): Keycloak's schema and its runtime
+# user, under pre-upgrade/, by the nightly's own procedure (_admin/033).
+KEYCLOAK_USERS = ("SVC_KEYCLOAK", "SVC_KEYCLOAK_APP")
+PRE_UPGRADE = "pre-upgrade/"
+BUCKET_URI = re.compile(r"https://objectstorage\.[a-z0-9-]+\.oraclecloud\.com/n/[a-z0-9]+/b/[A-Za-z0-9._-]+/o/")
+START_BACKUP = """declare
+  j varchar2(261) := 'DB_BACKUP.' || dbms_scheduler.generate_job_name('PRE_UPGRADE_');
+begin
+  dbms_scheduler.create_job(
+    job_name   => j,
+    job_type   => 'PLSQL_BLOCK',
+    job_action => 'begin db_backup.nightly_backup(p_bucket_uri => ' || dbms_assert.enquote_literal(:bucket)
+                  || ', p_schemas => ' || dbms_assert.enquote_literal(:schemas)
+                  || ', p_prefix => ' || dbms_assert.enquote_literal(:prefix)
+                  || ', p_name => ' || dbms_assert.enquote_literal(:name) || ', p_retry => false); end;',
+    enabled    => true,
+    auto_drop  => true,
+    comments   => 'namuroh''s pre-upgrade backup of Keycloak''s schema');
+  :job := j;
+end;"""
+READ_LOCAL = """declare b bfile := bfilename('DATA_PUMP_DIR', :f); c clob; d integer := 1; s integer := 1;
+  l integer := 0; w integer;
+begin dbms_lob.createtemporary(c, true); dbms_lob.fileopen(b);
+  dbms_lob.loadclobfromfile(c, b, dbms_lob.lobmaxsize, d, s, 0, l, w);
+  dbms_lob.fileclose(b); :c := c; end;"""
+
+
+def pre_upgrade_backup(env: Mapping[str, str], wait: int) -> int:
+    """Backs up Keycloak's schema and its users before an upgrade's owner run
+    (ADR 0004, #206), and checks the backup, or fails saying why. The
+    deployer runs it when the record's Keycloak is newer than its schema's.
+
+    As a one-off scheduler job owned by db_backup, as the nightly runs:
+    db_backup.nightly_backup with the two users, the folder pre-upgrade/, a
+    name of keycloak-<schema's version>-<time>, and no retries, so the run
+    lock taken or too few free sessions fail at once. It waits up to `wait`
+    seconds for the job's backup_log row, then checks:
+    - the outcome is done, labeled with the dump password's version
+      (MIG_BACKUP_BUCKET_URI given), with a fingerprint;
+    - the fingerprint holds Keycloak's schema and the two users, nothing
+      else, and its MIGRATION_MODEL;
+    - Data Pump's log says it completed, with the users and every table the
+      fingerprint names;
+    - with a bucket, the log is read back from it, and so are the
+      fingerprint, the same, and the version, the same; the dump is there,
+      not empty.
+    Prints the dump's place last. Changes nothing but backup_log, the job's
+    own run, and the files it makes."""
+    needed = ("DB_DSN", "ADMIN_USER", "ADMIN_PASSWORD", "MIG_BACKUP_BUCKET_URI")
+    if missing := [v for v in needed if not env.get(v)]:
+        return report([f"set {', '.join(missing)}"])
+    bucket = env["MIG_BACKUP_BUCKET_URI"]
+    cloud = bucket.lower() != "none"
+    if cloud and not BUCKET_URI.fullmatch(bucket):
+        return report([f"MIG_BACKUP_BUCKET_URI is a bucket's URI or none, not {bucket!r}"])
+    try:
+        with connect(env, env["ADMIN_USER"], env["ADMIN_PASSWORD"]) as admin, admin.cursor() as cur:
+            version = schema_version(cur, "svc_keycloak")
+            if version is None:
+                return report(["Keycloak's schema records no version yet: nothing to back up"])
+            if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.-]{0,40}", version):
+                return report([f"Keycloak's schema records an odd version: {version!r}"])
+            # A name no earlier run has, as the job's row is found by it.
+            while True:
+                name = f"keycloak-{version}-{time.strftime('%Y-%m-%dT%H-%M-%SZ', time.gmtime())}"
+                cur.execute("select count(*) from db_backup.backup_log where name = :n", n=name)
+                if cur.fetchone()[0] == 0:
+                    break
+                time.sleep(1)
+            job = cur.var(str)
+            cur.execute(START_BACKUP, bucket=bucket, schemas=",".join(KEYCLOAK_USERS), prefix=PRE_UPGRADE,
+                        name=name, job=job)
+            say(f"backing up Keycloak's schema, at {version}: job {job.getvalue()}, dump {name}")
+            row = wait_for_backup(cur, name, job.getvalue(), wait)
+            if isinstance(row, str):
+                return report([row])
+            problems = backup_problems(cur, row, name, bucket if cloud else None)
+    except oracledb.DatabaseError as e:
+        return report([first_line(e)])
+    if problems:
+        return report([f"the pre-upgrade backup {name}: {p}" for p in problems])
+    say(f"backed up: {PRE_UPGRADE if cloud else 'DATA_PUMP_DIR, '}{name}.dmp")
+    return EXIT_OK
+
+
+def wait_for_backup(cur: oracledb.Cursor, name: str, job: str, wait: int) -> tuple | str:
+    """The backup's backup_log row once finished: outcome, fingerprint,
+    password_version. Or why not, as text."""
+    deadline = time.monotonic() + wait
+    while True:
+        cur.execute("select outcome, fingerprint, password_version from db_backup.backup_log"
+                    " where name = :n and finished is not null", n=name)
+        if row := cur.fetchone():
+            fingerprint = row[1].read() if row[1] is not None else None
+            return (row[0], fingerprint, row[2])
+        # A job that failed before its row, such as a refused argument.
+        cur.execute("select status, errors from dba_scheduler_job_run_details where owner = 'DB_BACKUP'"
+                    " and job_name = :j order by log_date desc fetch first 1 rows only", j=job.split(".", 1)[1])
+        if (run := cur.fetchone()) and run[0] != "SUCCEEDED":
+            return f"the backup's job {job} ended {run[0]}: {(run[1] or '').strip()[:500]}"
+        if time.monotonic() >= deadline:
+            return (f"the backup didn't finish in {wait} s; its job, {job}, may still be running."
+                    f" Its outcome will be in db_backup.backup_log, name {name}")
+        time.sleep(2)
+
+
+def backup_problems(cur: oracledb.Cursor, row: tuple, name: str, bucket: str | None) -> list[str]:
+    outcome, fingerprint, password_version = row
+    if not (outcome or "").startswith("done:"):
+        return [outcome or "no outcome"]
+    problems = []
+    if "; " in outcome:  # unlabeled, or no fingerprint
+        problems.append(outcome)
+    if bucket and password_version is None:
+        problems.append("no dump password version recorded")
+    try:
+        fp = json.loads(fingerprint) if fingerprint else {}
+    except json.JSONDecodeError:
+        fp = {}
+    tables = list(fp.get("tables", {}))
+    users = sorted(u.split("|", 1)[0] for u in fp.get("users", []))
+    if not tables or users != sorted(KEYCLOAK_USERS) or {t.split(".", 1)[0] for t in tables} != {KEYCLOAK_USERS[0]}:
+        problems.append(f"its fingerprint isn't Keycloak's schema alone: users {users},"
+                        f" owners {sorted({t.split('.', 1)[0] for t in tables})}")
+    elif f"{KEYCLOAK_USERS[0]}.MIGRATION_MODEL" not in tables:
+        problems.append("its fingerprint has no MIGRATION_MODEL")
+    try:
+        if bucket:
+            log = get_object(cur, f"{bucket}{PRE_UPGRADE}{name}.log").decode("utf-8", "replace")
+        else:
+            out = cur.var(oracledb.DB_TYPE_CLOB)
+            cur.execute(READ_LOCAL, f=f"{name}.log", c=out)
+            log = out.getvalue().read()
+    except oracledb.DatabaseError as e:
+        return problems + [f"can't read its log: {first_line(e)}"]
+    absent = [t for t in tables if '"{}"."{}"'.format(*t.split(".", 1)) not in log]
+    if "successfully completed" not in log or "SCHEMA_EXPORT/USER" not in log or absent:
+        last = [line for line in log.splitlines() if line.strip()][-1:]
+        problems.append(f"its log doesn't show a whole export (tables missing: {absent[:5]}): {last}")
+    if bucket:
+        try:
+            if json.loads(get_object(cur, f"{bucket}{PRE_UPGRADE}{name}.json")) != fp:
+                problems.append("the fingerprint in the bucket differs from backup_log's")
+            if get_object(cur, f"{bucket}{PRE_UPGRADE}{name}.version").decode().strip() != str(password_version):
+                problems.append("the version in the bucket differs from backup_log's")
+            cur.execute("select bytes from dbms_cloud.list_objects('OCI$RESOURCE_PRINCIPAL', :b)"
+                        " where object_name = :o", b=bucket, o=f"{PRE_UPGRADE}{name}.dmp")
+            size = cur.fetchone()
+            if not size or not size[0]:
+                problems.append(f"no dump in the bucket at {PRE_UPGRADE}{name}.dmp")
+        except (oracledb.DatabaseError, json.JSONDecodeError, UnicodeDecodeError) as e:
+            problems.append(f"can't read it back from the bucket: {first_line(e)}")
+    return problems
+
+
+def get_object(cur: oracledb.Cursor, uri: str) -> bytes:
+    """An object from the backup bucket, through the database's resource
+    principal, which ADMIN may use too (_admin/017)."""
+    return cur.callfunc("dbms_cloud.get_object", oracledb.DB_TYPE_BLOB, ["OCI$RESOURCE_PRINCIPAL", uri]).read()
 
 
 def has_dump_version(admin: oracledb.Connection) -> bool:
@@ -471,12 +645,14 @@ def report(problems: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Apply namuroh's migrations (ADR 0003).")
-    parser.add_argument("command", choices=["plan", "apply", "ahead", "keycloak-version"])
+    parser.add_argument("command", choices=["plan", "apply", "ahead", "keycloak-version", "pre-upgrade-backup"])
     parser.add_argument("migrations", type=Path, nargs="?", help="the migrations folder (plan, apply, ahead)")
     parser.add_argument("--lock-timeout", type=int, default=30, metavar="SECONDS",
                         help="how long to wait for another run to finish (default 30)")
     parser.add_argument("--count-ddl", action="store_true",
                         help="CI's database only: fail a file that runs more than one DDL statement")
+    parser.add_argument("--wait", type=int, default=600, metavar="SECONDS",
+                        help="pre-upgrade-backup: how long to wait for the backup (default 600)")
     parser.add_argument("--admin-only", action="store_true",
                         help="plan or apply the admin folder alone: the first step of a restore (ADR 0009)")
     args = parser.parse_args(argv)
@@ -488,6 +664,8 @@ def main(argv: list[str] | None = None) -> int:
         return report(e.problems)
     if args.command == "keycloak-version":
         return keycloak_version(env)
+    if args.command == "pre-upgrade-backup":
+        return pre_upgrade_backup(env, args.wait)
     if args.migrations is None:
         parser.error(f"{args.command} needs the migrations folder")
     if args.command == "ahead":

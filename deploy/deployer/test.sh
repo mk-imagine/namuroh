@@ -12,8 +12,14 @@
 #   release without its migrations, which its older runner would refuse, and holds there while main is still
 #   the release rolled back from; the same release deployed as an ordinary
 #   deploy is refused at the migrations; a newer release ends the hold;
-#   a Keycloak of another version than its schema's is held back (#94); a
-#   rebuild at the same version is deployed, with its owner run;
+#   a first install backs up nothing; a Keycloak upgrade (#206) backs up its
+#   schema after the migrations, then runs the owner run; a backup that
+#   fails or runs out of time stops the deploy before the owner run, with
+#   Keycloak running as it was; a repair of a release an older deployer
+#   deployed with Keycloak held restores what ran, and a deploy of it then
+#   upgrades; a Keycloak older than its schema is kept as it runs, also
+#   across a deploy of the running record; a rebuild at the schema's
+#   version runs the owner run, with no backup;
 #   a record signed with another key, a compose file asking for privileged
 #   mode, a container that reaches the "metadata endpoint", and a probe that
 #   can't run each stop the deploy with nothing changed;
@@ -78,7 +84,7 @@ build() {
   docker build -q --build-arg "VERSION=${1%-*}" --build-arg "BUILD=${1#*-}" -t "$RUN_ID-standin:$1" testdata/standin >/dev/null
   docker save "$RUN_ID-standin:$1" -o "$WORK/standin-$1.tar"
 }
-for v in v1-1 v2-1 v1-2 v3-1; do build "$v"; done
+for v in v1-1 v2-1 v1-2 v2-2 v3-1; do build "$v"; done
 
 # release KEY COMMIT SOURCE NAME=VERSION...: pushes and signs each image for
 # COMMIT, then publishes the record as main, as the release workflow does.
@@ -138,6 +144,9 @@ events() {
   docker run --rm -v "${RUN_ID}_events:/e:ro" "$BUSYBOX" cat /e/log 2>/dev/null || true
 }
 current() { cat "$WORK/state/current" 2>/dev/null || true; }
+# The pre-upgrade backup's stand-in: ok, fail or timeout (#206).
+backup_mode() { docker run --rm -v "${RUN_ID}_events:/e" "$BUSYBOX" sh -c "echo $1 > /e/backup-mode"; }
+kc_schema() { docker run --rm -v "${RUN_ID}_events:/e:ro" "$BUSYBOX" cat /e/kc-schema; }
 
 failures=0
 check() { # LABEL CONDITION...
@@ -168,11 +177,12 @@ check_is() { for _ in $(seq 30); do [ "$(last_check)" = "$1" ] && return 0; slee
 C1=1111111111111111111111111111111111111111 C2=2222222222222222222222222222222222222222
 C3=3333333333333333333333333333333333333333 C4=4444444444444444444444444444444444444444
 C5=5555555555555555555555555555555555555555 C6=6666666666666666666666666666666666666666
+C7=7777777777777777777777777777777777777777
 
 R1="$(release A "$C1" release keycloak=v1-1 keycloak-config=v1-1 migrate=v1-1 whoami=v1-1)"
 mark
 check "first deploy: runs and records R1" ok
-check "first deploy: migrations, owner run, Keycloak, realm, whoami with its secret and setting" \
+check "first deploy: migrations, owner run with no backup (no schema yet), Keycloak, realm, whoami with its secret and setting" \
   added_is "migrate v1 $DUMP" "keycloak-owner v1" "keycloak v1" "keycloak-config v1" "whoami v1 secret=$SECRET setting=from-settings"
 check "first deploy: R1 is current" is "$(current)" "$R1"
 check "first deploy: its heartbeat says it ended well" beat 1
@@ -239,24 +249,79 @@ check "R1 deployed as an ordinary deploy, not a rollback: its migrations refuse 
 check "  ... and it stops there" said "the migrations failed; services left as they were"
 check "  ... with nothing else run" added_is ""
 
+# Keycloak v2 over a v1 schema: an upgrade (#206). The backup runs after
+# the migrations; until it passes, nothing touches Keycloak.
 R3="$(release A "$C3" release keycloak=v2-1 keycloak-config=v2-1)"
+kc_before="$(keycloak)"
+backup_mode fail
 mark
-check "Keycloak v2 over a v1 schema: the rest deploys" ok
-check "Keycloak v2 over a v1 schema: held, naming #94" said "doesn't match its schema, at v1: keeping Keycloak"
-check "Keycloak v2 over a v1 schema: no owner run; the realm stays v1; whoami moves to R3's v2" \
-  added_is "migrate v2 $DUMP" "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
-check "a new release ends the hold after a rollback" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
-check "Keycloak v2 over a v1 schema: R3 is current, as deployed" is "$(current)" "$R3"
+check "an upgrade, its backup failing: refused" refused
+check "  ... saying it's an upgrade, backed up first" said "Keycloak v1 to v2: its schema is backed up first"
+check "  ... and why it stopped" said "the backup of Keycloak's schema failed, so no owner run"
+check "  ... after the migrations and the backup, nothing" added_is "migrate v2 $DUMP" "backup keycloak v1: failed"
+check "  ... Keycloak still running, the same container" is "$(keycloak)" "$kc_before"
+check "  ... its schema still v1" is "$(kc_schema)" v1
+check "  ... R1 still current" is "$(current)" "$R1"
+check "  ... its heartbeat says it failed" beat 0
+check "  ... keycloak_up 1: Keycloak untouched" up 1
+backup_mode timeout
+mark
+check "an upgrade, its backup running out of time: refused" refused
+check "  ... saying why" said "didn't finish in 600 s"
+check "  ... no owner run" added_is "migrate v2 $DUMP" "backup keycloak v1: timed out"
+check "  ... Keycloak still running, the same container" is "$(keycloak)" "$kc_before"
+check "  ... and R1 still current" is "$(current)" "$R1"
 
-R4="$(release A "$C4" release keycloak=v1-2 keycloak-config=v1-2)"
+# Production's state before #206: an older deployer deployed R3 holding
+# Keycloak back at v1. A repair (here, of the rendered files) restores what
+# ran; it never upgrades.
+d3="$WORK/state/records/${R3##*@sha256:}" d1="$WORK/state/records/${R1##*@sha256:}"
+grep -v '^keycloak \|^keycloak-config ' "$d3/images" > "$d3/deploying"
+grep '^keycloak \|^keycloak-config ' "$d1/deploying" >> "$d3/deploying"
+rm -f "$d3/plan.json" "$d3/resolved.json"
+echo "$R3" > "$WORK/state/current"
+backup_mode ok
 mark
-check "Keycloak rebuilt at v1: deployed" ok
-check "Keycloak rebuilt at v1: owner run, Keycloak, then its realm" \
-  added_is "migrate v2 $DUMP" "keycloak-owner v1" "keycloak v1" "keycloak-config v1"
-check "Keycloak rebuilt at v1: R4 is current" is "$(current)" "$R4"
+check "R3 held by an older deployer, then repaired: runs" ok
+check "  ... keeping Keycloak at v1, saying so" said "a repair restores only what ran: keeping Keycloak"
+check "  ... no backup, no owner run; whoami moves to R3's v2" \
+  added_is "keycloak-config v1" "whoami v2 secret=$SECRET setting=from-settings"
+check "  ... Keycloak still running, the same container" is "$(keycloak)" "$kc_before"
+mark
+check "then a deploy of the running record: upgrades" ok deploy "$R3"
+check "  ... saying it backs up first" said "backing up Keycloak's schema before its upgrade"
+check "  ... migrations, the backup of the v1 schema, owner run, Keycloak v2, its realm" \
+  added_is "migrate v2 $DUMP" "backup keycloak v1" "keycloak-owner v2" "keycloak v2" "keycloak-config v2"
+check "  ... its schema now v2" is "$(kc_schema)" v2
+check "  ... keycloak_up 1" up 1
+check "a new release ends the hold after a rollback" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
+mark
+check "after the upgrade: up to date" ok
+check "  ... nothing ran" added_is ""
+
+# Keycloak can't go back: v1 over a v2 schema is kept at v2, as it runs.
+R4A="$(release A "$C4" release keycloak=v1-2 keycloak-config=v1-2)"
+kc_before="$(keycloak)"
+mark
+check "Keycloak v1 over a v2 schema: the rest deploys" ok
+check "  ... keeping Keycloak, saying why" said "Keycloak v1 is older than its schema, at v2: keeping Keycloak"
+check "  ... no backup, no owner run; the realm stays v2" added_is "migrate v2 $DUMP" "keycloak-config v2"
+check "  ... R4A is current, as deployed" is "$(current)" "$R4A"
+mark
+check "a deploy of the running record, Keycloak kept: runs" ok deploy "$R4A"
+check "  ... still keeping Keycloak at v2: same container, realm v2" added_is "migrate v2 $DUMP" "keycloak-config v2"
+check "  ... Keycloak still running, the same container" is "$(keycloak)" "$kc_before"
+check "  ... keycloak_up 1" up 1
+
+R4="$(release A "$C7" release keycloak=v2-2 keycloak-config=v2-2)"
+mark
+check "Keycloak rebuilt at v2, its schema's version: deployed" ok
+check "  ... owner run with no backup, Keycloak, then its realm" \
+  added_is "migrate v2 $DUMP" "keycloak-owner v2" "keycloak v2" "keycloak-config v2"
+check "  ... R4 is current" is "$(current)" "$R4"
 
 # Another key's record can't build on ours, nor ours on it: all four images.
-release B "$C5" release keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
+release B "$C5" release keycloak=v2-2 keycloak-config=v2-2 migrate=v2-1 whoami=v3-1 >/dev/null
 mark
 # Keycloak stopped, and a run that fails before it could start it again.
 docker stop "$(keycloak)" >/dev/null
@@ -268,7 +333,7 @@ check "a record signed with another key: its heartbeat says it failed" beat 0
 check "a record signed with another key, Keycloak stopped: keycloak_up 0" up 0
 check "  ... saying why" said "Keycloak isn't running"
 
-release A "$C5" privileged keycloak=v1-2 keycloak-config=v1-2 migrate=v2-1 whoami=v3-1 >/dev/null
+release A "$C5" privileged keycloak=v2-2 keycloak-config=v2-2 migrate=v2-1 whoami=v3-1 >/dev/null
 check "privileged mode: refused by the allowlist" refused
 check "privileged mode: said why" said "privileged isn't allowed"
 check "privileged mode: nothing ran" added_is ""
@@ -288,7 +353,7 @@ check "a probe that can't run: nothing ran" added_is ""
 settings 192.0.2.1 80
 check "the endpoint out of reach again: R6 deploys" ok
 check "the endpoint out of reach again: Keycloak started again, then whoami v3" \
-  added_is "migrate v2 $DUMP" "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+  added_is "migrate v2 $DUMP" "keycloak v2" "keycloak-config v2" "whoami v3 secret=$SECRET setting=from-settings"
 check "the endpoint out of reach again: keycloak_up 1" up 1
 
 # A reboot: /run is emptied, so the secrets are gone, and every container
@@ -300,7 +365,7 @@ check "after a reboot: the deployer repairs the running release" ok
 check "after a reboot: said what it lacked" \
   said "which lacks: secret dump_secret secret dump_secret.version secret whoami_secret service keycloak service whoami"
 check "after a reboot: no migrations; Keycloak, its realm, and whoami with its secret" \
-  added_is "keycloak v1" "keycloak-config v1" "whoami v3 secret=$SECRET setting=from-settings"
+  added_is "keycloak v2" "keycloak-config v2" "whoami v3 secret=$SECRET setting=from-settings"
 check "after a reboot: the secret is back" test -s "$WORK/secrets/whoami_secret"
 mark
 check "after the repair: up to date" ok
@@ -319,7 +384,7 @@ check "  ... nothing ran" added_is ""
 R6="$(current)"
 check "then a deploy of the running record: runs" ok deploy "$R6"
 check "  ... the migrations get the new value and its version; nothing else restarts" \
-  added_is "migrate v2 dump=dump-v2@2" "keycloak-config v1"
+  added_is "migrate v2 dump=dump-v2@2" "keycloak-config v2"
 check "  ... both files written, readable by the container" \
   is "$(cat "$WORK/secrets/dump_secret.version"; stat -c '%a' "$WORK/secrets/dump_secret.version")" "$(printf '2\n444')"
 check "  ... and the same record is still current" is "$(current)" "$R6"

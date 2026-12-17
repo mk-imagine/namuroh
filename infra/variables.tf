@@ -81,6 +81,12 @@ variable "backup_monthly_days" {
   default     = 365
 }
 
+variable "backup_pre_upgrade_days" {
+  description = "How long the bucket keeps each backup of Keycloak's schema taken before an upgrade, under pre-upgrade/ (ADR 0004, #206)."
+  type        = number
+  default     = 90
+}
+
 variable "identity_domain" {
   description = "The identity domain the dynamic groups live in, as policies name it."
   type        = string

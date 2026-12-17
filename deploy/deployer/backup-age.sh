@@ -9,7 +9,9 @@
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
 # principal, which may inspect the bucket (names and times) but not read a
 # dump. No dump at all posts 9999, so the alarm fires; a listing that fails
-# posts nothing, so the alarm for a silent check fires instead.
+# posts nothing, so the alarm for a silent check fires instead. Not
+# pre-upgrade/ (#206): a backup of Keycloak's schema alone, before an
+# upgrade, would hide a nightly job that stopped.
 #
 # OCI_CLI replaces Oracle's CLI in Docker, and HEARTBEAT_FILE collects what
 # would be posted, for tests (backup-age-test.sh).

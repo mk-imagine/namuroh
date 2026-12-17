@@ -24,8 +24,8 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013). A service may also name `<name>.version`: the same read's version number (#169), so the two always agree.
 5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
-6. **Holds Keycloak back** if the record's Keycloak version differs from the one its schema records (`migrate keycloak-version`): Keycloak and `keycloak-config` stay as they run, until #94's schema backup exists (ADR 0011). A rebuild at the same version deploys.
-7. **Deploys in order:** the migrations; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
+6. **Compares Keycloak's version with its schema's** (`migrate keycloak-version`), when Keycloak's image changed. None yet, or the same (a rebuild): the owner run, with no backup. Newer: an upgrade, backed up first (step 7, [Upgrading Keycloak](#upgrading-keycloak)). Older: Keycloak can't run on a newer schema, so Keycloak and `keycloak-config` stay as they run, and the rest deploys.
+7. **Deploys in order:** the migrations; for an upgrade, the backup of Keycloak's schema (`migrate pre-upgrade-backup`), which must pass; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
 A failure stops the run where it is, and the next run tries again. **Every run ends with a heartbeat** (ADR 0015): the metric `deploy_ok` in the namespace `namuroh`, 1 when the run ended well (deployed, repaired or up to date), 0 when it failed. Two alarms email the alert topic (`infra/alerts.tf`): **deploys are failing** (no run ended well for 15 minutes), and **the deployer stopped reporting** (no heartbeat for an hour: the VM, Docker or the timer is down). The same post carries `keycloak_up`, whether Keycloak is up (see [Keycloak down](#keycloak-down)). Migrations aren't undone (ADR 0003).
 
@@ -68,7 +68,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
-deploy/deployer/test.sh                                          # 86 checks
+deploy/deployer/test.sh                                          # 115 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
@@ -78,7 +78,7 @@ deploy/deployer/test.sh                                          # 86 checks
 - **A probe that can't run:** refused, like a reachable endpoint.
 - **A reboot:** every container stopped and every secret file gone. The next run repairs the running release, without its migrations.
 - **A secret's version** (#169): the migrations get a secret and its version number together. After a new version, a deploy of the running record hands both over, new, running only the migrations and the realm. A version that isn't a number is refused, the value left as it was.
-- **Keycloak:** an upgrade is held back, and a same-version rebuild is deployed.
+- **Keycloak** (#206): a first install backs up nothing. An upgrade backs up the schema after the migrations, then runs the owner run. A backup that fails or runs out of time stops the deploy before the owner run, Keycloak still running, the same container. A repair of a release an older deployer deployed with Keycloak held back restores what ran, and a deploy of that record then upgrades. A Keycloak older than its schema is kept as it runs, also across a deploy of the running record. A rebuild at the schema's version runs the owner run, with no backup.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 - **`keycloak_up`** (#175): 1 while Keycloak runs and passes its healthcheck; 0 when its healthcheck fails (its stand-in's readiness file removed), and when it's stopped and the run fails before it could start it; nothing from a pass that finds the lock taken while Keycloak is stopped, as during an owner run. The next run starts a stopped Keycloak again, and posts 1.
 
@@ -172,7 +172,7 @@ It verifies the earlier record and its images like any deploy. Then it asks the 
 - **The migrations.** They're forward-only (ADR 0003), so a rollback doesn't run them. The older runner would refuse anyway: the schema holds migrations its files don't have. The older release runs on the newer schema, so a rollback works only when it can.
   - An additive migration, such as a new table or a new column with a default, is fine.
   - A dropped or renamed column isn't: roll forward with a fix instead.
-- **Keycloak's schema.** Keycloak can't run an older version against a newer schema, so if the release rolled back from upgraded Keycloak, the deployer keeps the newer Keycloak and keycloak-config, and says so.
+- **Keycloak's schema.** Keycloak can't run an older version against a newer schema, so if the release rolled back from upgraded Keycloak, the deployer keeps the newer Keycloak and keycloak-config, and says so. To take Keycloak back too, restore its pre-upgrade backup first: [Rolling back a Keycloak upgrade](#rolling-back-a-keycloak-upgrade).
 - **Secrets.** They're read from Vault's current versions at every deploy. A rotation is undone in Vault (ADR 0013), not by a rollback. The dump password's is undone in Vault, then by an ordinary deploy, since a rollback runs no migrations (see [Rotating the dump password](#rotating-the-dump-password)).
 
 The realm does go back: keycloak-config applies the older release's realm file.
@@ -189,6 +189,41 @@ sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-
 Each Release run's summary names its record, and each record is tagged `sha-<commit>`. An ordinary deploy runs the migrations, so it can't go back past a migration; that's what `rollback` is for.
 
 **Running `rollback` twice** goes back to where it started: the record before is then the one rolled back from.
+
+## Upgrading Keycloak
+
+A Keycloak upgrade (ADR 0004) changes its schema in the owner run, and Keycloak can't run an older version on the newer schema. So before the owner run the deployer backs up Keycloak's schema (#206), and rolling back the upgrade means restoring that backup.
+
+**When:** the record's Keycloak image is newer, by its `org.opencontainers.image.version` label, than the version its schema records. A first install (no schema yet) and a rebuild at the same version back up nothing. A repair (after a reboot) never upgrades: it restores what ran, and the next deploy upgrades.
+
+**The backup** runs after the migrations, while Keycloak still runs. The release's runner (`migrate pre-upgrade-backup`) makes a one-off scheduler job owned by `db_backup`, which runs the nightly's own procedure (`migrations/_admin/033`) with:
+- Keycloak's schema and its runtime user alone (`SVC_KEYCLOAK`, `SVC_KEYCLOAK_APP`), as of one SCN, with a fingerprint of those alone;
+- encrypted and compressed with the dump password, its version beside it, as every nightly dump (ADR 0009, #169);
+- uploaded under `pre-upgrade/`, as `keycloak-<schema's version>-<time>`: `.dmp`, `.log`, `.json` (the fingerprint) and `.version`;
+- the run lock and the free-sessions check (6 free), as the nightly takes them, so it never overlaps a migration or the nightly. Not now means a failure at once, not a retry in 15 minutes: the deploy fails, and the next run, five minutes later, tries again.
+
+The runner waits up to 10 minutes for the job (about 85 s for the nightly at today's size). Then it checks: the outcome is `done`, labeled, with a fingerprint; the fingerprint holds Keycloak's schema and its two users, and nothing else; Data Pump's log, read back from the bucket, says it completed, with the users and every table the fingerprint names; the fingerprint and version read back from the bucket are the ones in `backup_log`; and the dump is there.
+
+**Any failure stops the deploy there,** before the owner run: Keycloak runs as it was, the other services too, and the migrations stay applied. The deployer says why, posts `deploy_ok` 0, and tries again at its next run. A wait that ran out leaves the job running: its outcome lands in `db_backup.backup_log` under the name the message gives.
+
+**Kept** 90 days under `pre-upgrade/` (`backup_pre_upgrade_days`, `infra/storage.tf`), well inside the dump password's year (see [Rotating the dump password](#rotating-the-dump-password)). The hourly backup check ignores `pre-upgrade/`: it watches the nightly job.
+
+**To find one:**
+```sql
+select name, started, finished, outcome, password_version from db_backup.backup_log
+ where name like 'keycloak-%' order by started desc;
+```
+
+### Rolling back a Keycloak upgrade
+
+Restore the pre-upgrade backup in place (ADR 0009, "In place, one service"), then go back to the release before. Everything Keycloak stored since the backup is lost: new users, changed passwords, sessions. Production's step-by-step runbook is #184; the outline:
+
+1. **Stop the deployer's timer and Keycloak,** so nothing starts Keycloak on a half-restored schema: `sudo systemctl stop namuroh-deployer.timer`, then `docker stop` Keycloak's container. Sign-in is down from here to step 4.
+2. **As ADMIN, drop every table `SVC_KEYCLOAK` owns** (`cascade constraints purge`). An import replaces only the tables in the dump; one the upgrade added would stay, and fail the next upgrade's owner run. The user, and its runtime user's grants on the schema, stay.
+3. **Import `SVC_KEYCLOAK` alone** from `pre-upgrade/<name>.dmp`, fetched into `DATA_PUMP_DIR` through the resource principal, with the dump password's version `<name>.version` names, and `TABLE_EXISTS_ACTION=REPLACE`. Expected: `ORA-31684` (the user exists), and on Autonomous Database `ORA-39111`. Compare the schema with `<name>.json`: `db_backup.fingerprint(null, 'SVC_KEYCLOAK,SVC_KEYCLOAK_APP')`. `migrate keycloak-version` now says the old version.
+4. **Go back to the release before** (`deployer.sh rollback`): its Keycloak matches the schema, so it runs its owner run, then Keycloak, with no backup. Then start the timer again, and revert the upgrade's PR, so `main` doesn't upgrade again.
+
+Tested on Oracle Free (#206): with a stand-in schema in `tools/migrate/backup_check.py`; and once by hand with real Keycloak, 26.8.2 backed up (92 s), upgraded to 26.8.3, then rolled back: 102 tables dropped and imported in 60 s, `ORA-31684` alone, the fingerprint matched, a user written after the backup gone, and 26.8.2 ran on it with every sign-in check passing and no index warning. Autonomous Database isn't tested yet.
 
 ## Keycloak's index check
 
