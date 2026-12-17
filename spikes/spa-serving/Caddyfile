@@ -1,0 +1,115 @@
+# The spike's front door (#194): services/proxy/Caddyfile, with the site's
+# name split by path between the gateway and the app's server. Mounted over
+# the proxy's own by spikes/spa-serving/compose.yaml. Environment:
+#   SITE_HOST  the gateway's name: namuroh.com (namuroh.test locally)
+#   AUTH_HOST  Keycloak's name: auth.namuroh.com (auth.namuroh.test locally)
+#   TLS_MODE   acme: certificates from Let's Encrypt alone (ADR 0014);
+#              local: Caddy's own CA, for the local stack
+# Plain HTTP answers only Let's Encrypt's check and redirects to HTTPS, which
+# Caddy does by itself for every site below.
+{
+	# Before handle, not reverse_proxy as in services/proxy: the site's
+	# name now routes through handle blocks, which would otherwise run first
+	# and skip the limits.
+	order rate_limit before handle
+}
+
+# Let's Encrypt alone, matching the CAA record (ADR 0014): no fallback CA.
+(tls-acme) {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+}
+
+(tls-local) {
+	tls internal
+}
+
+(headers) {
+	header {
+		# Browsers keep to HTTPS for a year (ADR 0014).
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+# The gateway (ADR 0006).
+{$SITE_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	# Per client address, which only the proxy sees (ADR 0017, #36).
+	rate_limit {
+		zone sign-in {
+			match {
+				path /login /callback
+			}
+			key {client_ip}
+			events {$RATE_SIGN_IN:20}
+			window 1m
+		}
+		zone site {
+			key {client_ip}
+			events {$RATE_SITE:600}
+			window 1m
+		}
+	}
+	# The gateway's own paths, and the services' APIs under /api/. The
+	# gateway still serves each service at /{service}/ (ADR 0006), so /api is
+	# stripped here; the ADR moves the prefix into the gateway instead.
+	@gateway path /login /callback /logout /backchannel-logout /healthz
+	handle @gateway {
+		reverse_proxy gateway:8000
+	}
+	handle_path /api/* {
+		reverse_proxy gateway:8000
+	}
+	# Everything else is the app's: pre-rendered files, the shell, assets,
+	# and its own 404s.
+	handle {
+		reverse_proxy app:8080
+	}
+}
+
+www.{$SITE_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	redir https://{$SITE_HOST}{uri} permanent
+}
+
+# Keycloak (ADR 0004, ADR 0014): the namuroh realm's sign-in pages and
+# endpoints, and nothing else (#141). The admin console, the admin API and the
+# master realm answer 404 here; admins reach the console through an SSH
+# tunnel to the VM instead (deploy/README.md, "Keycloak's admin console").
+{$AUTH_HOST} {
+	import tls-{$TLS_MODE}
+	import headers
+	# Keycloak serves no robots.txt (26.8 answers 404), so Caddy does: no
+	# crawler need index the sign-in pages.
+	handle /robots.txt {
+		respond "User-agent: *
+Disallow: /
+" 200
+	}
+	@keycloak path /realms/namuroh/* /resources/* /.well-known/*
+	handle @keycloak {
+		# The password form, per client address. The token endpoint isn't
+		# limited: every refresh and token exchange comes from the gateway,
+		# one address for all users.
+		rate_limit {
+			zone sign-in-form {
+				match {
+					path /realms/*/login-actions/*
+				}
+				key {client_ip}
+				events {$RATE_SIGN_IN:20}
+				window 1m
+			}
+		}
+		reverse_proxy keycloak:8080
+	}
+	handle {
+		respond 404
+	}
+}
