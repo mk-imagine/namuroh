@@ -9,6 +9,10 @@
     {
       "name": "whoami",
       "path": "/whoami"
+    },
+    {
+      "name": "admin",
+      "path": "/admin"
     }
   ],
   "users": [

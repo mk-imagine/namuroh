@@ -1,9 +1,7 @@
 """Production's realm is the local one minus its test-only parts (#92):
   python3 services/keycloak/realm_drift.py
 The local realm adds test users (alice, carol, bob) and the local-check
-client, which never belong in a real environment, and the admin group, which
-the app shows its admin area to (ADR 0018): production's waits on a decision
-to add it there too, and bob is its member here. Both hold the user drill, disabled
+client, which never belong in a real environment. Both hold the user drill, disabled
 and with no password, which only the restore drill enables, on its copy
 (ADR 0009). Anything else that differs is
 drift: change both files, or name the difference here. The master realm's
@@ -20,14 +18,12 @@ from pathlib import Path
 REALMS = Path(__file__).with_name("realm")
 TEST_ONLY_CLIENTS = {"local-check"}
 TEST_ONLY_USERS = {"alice", "carol", "bob"}
-TEST_ONLY_GROUPS = {"admin"}
 
 
 def production_from(local: dict) -> dict:
     r = dict(local)
     r["users"] = [u for u in r.get("users", []) if u["username"] not in TEST_ONLY_USERS]
     r["clients"] = [c for c in r["clients"] if c["clientId"] not in TEST_ONLY_CLIENTS]
-    r["groups"] = [g for g in r.get("groups", []) if g["name"] not in TEST_ONLY_GROUPS]
     return r
 
 
@@ -39,8 +35,7 @@ def main() -> int:
               f"{', '.join(sorted(TEST_ONLY_CLIENTS))}", file=sys.stderr)
         return 1
     if any(u["username"] in TEST_ONLY_USERS or u.get("enabled") or u.get("credentials")
-           for u in production.get("users", [])) or any(c["clientId"] in TEST_ONLY_CLIENTS for c in production["clients"]) \
-            or any(g["name"] in TEST_ONLY_GROUPS for g in production.get("groups", [])):
+           for u in production.get("users", [])) or any(c["clientId"] in TEST_ONLY_CLIENTS for c in production["clients"]):
         print("realm_drift.py: production's realm holds a test-only part, or a user enabled or with a password",
               file=sys.stderr)
         return 1
