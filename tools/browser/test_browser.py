@@ -102,14 +102,17 @@ def test_https_only(browser: Browser):
 
 @pytest.mark.before_restart
 def test_sign_in_and_read(browser: Browser):
-    """Signed out, /me offers a sign-in, which returns to /me through
-    Keycloak; the app's call to whoami through the gateway then carries the
-    session cookie, same origin, with no token in the browser."""
+    """Signed out, /me sends the visitor home with a notice, whose sign-in
+    returns to /me through Keycloak (decided 2026-12-17); the app's call to
+    whoami through the gateway then carries the session cookie, same origin,
+    with no token in the browser."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{SITE}/me")
-    page.wait_for_selector("#me-signed-out")
-    page.click("#me-signed-out a")  # a full page load to the gateway
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#signed-out-notice")
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fme"
+    page.click("#notice-sign-in")  # a full page load to the gateway
     at_keycloak(page, "alice")
     page.wait_for_url(f"{SITE}/me")
     page.wait_for_selector("#uid")
@@ -164,8 +167,9 @@ def test_admin_area(browser: Browser):
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{SITE}/admin/pages")
-    page.wait_for_selector("#admin-signed-out")
-    page.click("#admin-signed-out a")
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#signed-out-notice")
+    page.click("#notice-sign-in")
     at_keycloak(page, "bob")
     page.wait_for_url(f"{SITE}/admin/pages")
     page.wait_for_selector("#admin")
@@ -283,6 +287,8 @@ def test_sign_out(browser: Browser):
     assert out.value.status == 200, out.value.status
     page.wait_for_url(f"{SITE}/")
     page.wait_for_selector("#sign-in")
+    # Signing out on purpose isn't news: the home page shows no notice.
+    assert page.locator("#signed-out-notice").count() == 0
     assert fetch(page, "/api/whoami/me")["status"] == 401
     page.goto(f"{SITE}/login?return_to=%2Fme")
     assert at_keycloak_form(page), page.url
@@ -292,7 +298,8 @@ def test_sign_out(browser: Browser):
 @pytest.mark.after_restart
 def test_back_channel_logout(browser: Browser):
     """Ending alice's Keycloak sessions from Keycloak's admin API ends her
-    gateway session too (#29)."""
+    gateway session too (#29). The app, still open, finds out at its next
+    call: a move to /me lands on the home page with the notice, in place."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "alice")
@@ -313,6 +320,21 @@ def test_back_channel_logout(browser: Browser):
     # 401, not a redirect, so the gateway's session is gone. No visit to
     # /login after: the run's sign-ins use all 20 of the sign-in limit.
     assert fetch(page, "/api/whoami/me")["status"] == 401, "still signed in at the gateway"
+
+    # The app still thinks alice is signed in. Home, then /me, both inside
+    # the app: whoami's 401 sends her home with the notice, no page loaded.
+    page.wait_for_selector("#sign-out")
+    documents = []
+    page.on("request", lambda q: q.resource_type == "document" and documents.append(q.url))
+    page.click("nav >> text=Home")
+    page.wait_for_selector("#home")
+    page.click("#nav-me")
+    page.wait_for_selector("#signed-out-notice")
+    assert page.url == f"{SITE}/", page.url
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fme"
+    page.wait_for_selector("#sign-in")
+    assert page.locator("#sign-out").count() == 0
+    assert documents == [], documents
     ctx.close()
 
 

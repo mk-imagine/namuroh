@@ -125,7 +125,8 @@ def test_unknown_address_is_a_real_404(browser: Browser):
 
 def test_admin_area_is_the_shell(browser: Browser):
     """Every address under /admin/ returns the bare shell with 200, not to be
-    indexed; the app renders it, and signed out, offers a sign-in back to it."""
+    indexed; the app renders it, and signed out, sends the visitor home with
+    a notice and a sign-in back to it."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     r = page.goto(f"{SITE}/admin/users/42")
@@ -133,9 +134,41 @@ def test_admin_area_is_the_shell(browser: Browser):
     html = r.text()
     assert 'id="admin' not in html, "the shell should hold no rendered route"
     assert '<meta name="robots" content="noindex" />' in html
-    page.wait_for_selector("#admin-signed-out")
-    assert page.get_attribute("#admin-signed-out a", "href") == "/login?return_to=%2Fadmin%2Fusers%2F42"
-    assert page.title() == "Admin · namuroh"
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#signed-out-notice")
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fadmin%2Fusers%2F42"
+    assert page.title() == "Home · namuroh"
+    ctx.close()
+
+
+# Counts the documents a tab loads, across loads; one means no reload.
+COUNT_LOADS = """
+sessionStorage.setItem("loads", String(Number(sessionStorage.getItem("loads") || 0) + 1));
+"""
+
+
+def test_signed_out_goes_home_with_a_notice(browser: Browser):
+    """Signed out (decided 2026-12-17), a page that needs sign-in sends the
+    visitor to the home page in place, with no reload, and a dismissible
+    notice whose sign-in returns to that page. Home itself shows no notice, signed out."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    ctx.add_init_script(COUNT_LOADS)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    page.goto(f"{SITE}/")
+    page.wait_for_selector("#sign-in")
+    assert page.locator("#signed-out-notice").count() == 0
+    page.goto(f"{SITE}/me?tab=notes")
+    page.wait_for_url(f"{SITE}/")
+    notice = page.wait_for_selector("#signed-out-notice")
+    assert notice.inner_text().startswith("You've been signed out."), notice.inner_text()
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fme%3Ftab%3Dnotes"
+    assert page.inner_text("#home") == "namuroh"
+    assert page.title() == "Home · namuroh"
+    assert page.evaluate("sessionStorage.getItem('loads')") == "2", "the move home reloaded the page"
+    page.click("#notice-dismiss")
+    assert page.locator("#signed-out-notice").count() == 0
+    assert unexpected(errors, 401) == [], errors
     ctx.close()
 
 

@@ -1,5 +1,6 @@
 import { LocationProvider, Route, Router } from "preact-iso";
 import { Nav } from "./nav";
+import { SignedOutNotice } from "./notice";
 import { Admin } from "./pages/admin";
 import { Home } from "./pages/home";
 import { Me } from "./pages/me";
@@ -17,6 +18,7 @@ export function App() {
       <SessionProvider>
         <Nav />
         <main>
+          <SignedOutNotice />
           <Router>
             <Route path="/" component={Home} />
             <Route path="/me" component={Me} />

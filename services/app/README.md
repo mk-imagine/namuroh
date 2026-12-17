@@ -7,11 +7,13 @@ The single-page app (ADR 0018): Preact with preact-iso, in TypeScript, built by 
 | Route | What it shows | Its file |
 |---|---|---|
 | `/` | The home page, a placeholder until the pages service (Stage 2) | Pre-rendered |
-| `/me` | The signed-in user, from whoami (`/api/whoami/me`); signed out, a sign-in link; outside whoami's group, whoami's refusal | Pre-rendered, loading |
-| `/admin`, `/admin/*` | The admin area, shown to the `admin` group, from `/api/session`; to others, a sign-in link or a refusal | The bare shell, for every address, not indexed |
+| `/me` | The signed-in user, from whoami (`/api/whoami/me`); outside whoami's group, whoami's refusal | Pre-rendered, loading |
+| `/admin`, `/admin/*` | The admin area, shown to the `admin` group, from `/api/session`; to others signed in, a refusal | The bare shell, for every address, not indexed |
 | anything else | The not-found page | Pre-rendered, served with 404 |
 
 The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, or **sign-out**, a POST to `/logout`, then a fresh load of `/`. The gateway's paths (`/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz`, `/api/…`) are reserved: no route uses them, and the router leaves links to them to the browser.
+
+**Signed out** (decided 2026-12-17): on a 401 from `/api/` for a page that needs sign-in, `/me` or `/admin`, the app goes to `/` in place, replacing the history entry, and shows a dismissible notice, "You've been signed out.", with a sign-in back to that page. A direct visit signed out, a session that expired, and one ended elsewhere (sign-out in another tab, back-channel logout) all land there. The home page's own `/api/session` 401 shows no notice; nor does the nav's sign-out. The not-found page is unchanged.
 
 **The admin area is a hint, not a guard.** `GET /api/session` gives the user's `namuroh_uid` and groups; each service the area calls still checks the group itself (ADR 0007).
 
@@ -19,7 +21,7 @@ The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, 
 
 ## Files
 
-- `src/app.tsx`: the routes. `src/nav.tsx`, `src/session.tsx` (`/api/session`, and who sees the admin area), `src/api.ts` (calls through the gateway; a body is cast to its contract's type, not checked, ADR 0008 rule 3), `src/pages/`.
+- `src/app.tsx`: the routes. `src/nav.tsx`, `src/session.tsx` (`/api/session`, who sees the admin area, and the move home when signed out), `src/notice.tsx` (the signed-out notice), `src/api.ts` (calls through the gateway; a body is cast to its contract's type, not checked, ADR 0008 rule 3), `src/pages/`.
 - `src/prerender.tsx`, `prerender.mjs`: at build time, the same components render each route in `routes` to a complete HTML file, with its own title and description, plus `404.html` and `_shell.html`. Pages' publish-time files are #195's.
 - `Caddyfile`, the app's server: a pre-rendered file for the address, the shell for `/admin/*`, or the not-found page with 404; `/404.html` and `/_shell.html` aren't addresses of their own. HTML `no-cache`; Vite's hashed assets a year, `immutable`. A CSP of `default-src 'self'` (Vite emits no inline script), `nosniff`. TLS, HSTS and the rate limits are the front door's.
 - `Dockerfile`: `deps`; `gen`, each contract's types (json-schema-to-typescript, ADR 0008's settings) into `src/contract/`, never committed; `test`, `tsc`; `build`, after the type check: Vite, its server-side bundle, then the pre-render; and the runtime.

@@ -1,25 +1,25 @@
+import { useEffect } from "preact/hooks";
 import { useLocation } from "preact-iso";
-import { signInHref } from "../api";
-import { ADMIN_GROUP, useSession } from "../session";
+import { ADMIN_GROUP, useSession, useSignedOut } from "../session";
 import { useTitle } from "../title";
 
 // The admin area: shown to the admin group, from the gateway's /api/session.
 // A hint only: each service it calls checks the group itself (ADR 0007).
 // No file per address: the app's server returns the shell for every path
-// under /admin/. A placeholder until Stage 2's editing.
+// under /admin/. Signed out, the visitor goes home with a notice. A
+// placeholder until Stage 2's editing.
 export function Admin() {
   useTitle("Admin");
   const session = useSession();
   const { path, url } = useLocation();
+  const signedOut = useSignedOut();
+  useEffect(() => {
+    if (session.kind === "signed-out") signedOut(url);
+  }, [session.kind]);
   switch (session.kind) {
     case "loading":
-      return <p id="admin-loading">Loading…</p>;
     case "signed-out":
-      return (
-        <p id="admin-signed-out">
-          Not signed in. <a href={signInHref(url)}>Sign in</a>
-        </p>
-      );
+      return <p id="admin-loading">Loading…</p>;
     case "failed":
       return <p id="admin-error">The session check answered {session.status || "nothing"}.</p>;
     case "signed-in":
