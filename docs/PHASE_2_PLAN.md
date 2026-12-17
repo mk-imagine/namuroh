@@ -81,7 +81,16 @@ The public shell at `namuroh.com`, sign-in through Keycloak (email and password,
 The owner's CV, resume, research and experience, as Markdown in the pages service's own schema, edited in the admin area.
 - **A thin slice first:** one read-only page end to end, then editing, then pre-rendering. The slice is TypeScript's proof of concept: its token checks, contract server, pool, budget line, CI, backups and drill.
 - **Pre-rendered when published.** Publishing a page renders it to a complete HTML file: its content, its own title and description, and link-preview (Open Graph) tags. The app's server returns that file for the page's address, then the app takes over. The renderer is TypeScript and shares the app's Markdown components, so the two can't drift. The database stays the source of truth: the files are a cache, rebuilt on publish and at each deploy. Without it, link previews (LinkedIn, Slack, email) show only the site's generic title, search engines see an empty shell, and a missing page returns 200.
-- **Later,** pages can show the demonstrations: an app component on a page calls a demonstration's contract. The demonstrations stay services of their own, with their own schemas.
+- **How a visit is served** (decided 2026-12-17). The single-page app shows everything; each service gives it data through the gateway; only the pages service's content is pre-rendered.
+
+  | Visit | Shown first | Then |
+  |---|---|---|
+  | A direct visit to a page, such as `/cv` | the pre-rendered page, from the app's server | the app loads in the background and takes over |
+  | A direct visit to a demonstration, such as `/quakes` | its pre-rendered shell: title, description, notice and a loading indicator, in HTML and CSS | the app loads, fetches from that service and renders; if the service is down or slow, it says so, with the data's "as of" time |
+  | Any move once the app is running | nothing new from the server | the app fetches from the right service (pages, quake watch, the lottery) and renders in the browser |
+  | A link-preview bot or a search engine | the pre-rendered page or shell | its own title and description |
+
+- **Demonstrations embedded in pages:** a page's Markdown can hold a placeholder for a demonstration. The pages service stores only the placeholder, and its pre-rendered file has an empty slot with a loading indicator. In the browser, the app puts the demonstration's component there, which calls that service directly. The pages service never calls the demonstrations: they stay services of their own, with their own schemas, and a failing demonstration can't take a page down.
 
 ### Stage 3 — Quake watch (Rust, its first service)
 
@@ -91,6 +100,7 @@ A demonstration of USGS's public earthquake feed (public domain, no key, GeoJSON
 - **Signed-in writes:** a user saves a place and a radius, keyed by `namuroh_uid`, and sees the quakes near it.
 - **It exercises** Rust's beta Oracle driver (reads, batch upserts and deletes), outbound HTTPS, a scheduled job, token checks, a contract with lists, optional fields and coordinates, and its session cap under the job and requests at once.
 - **The notice:** for demonstration and entertainment purposes only, not for safety decisions; saved places are not considered secure in any way.
+- **Shown** on a screen of its own (`/quakes`), with a pre-rendered shell, and embeddable in pages.
 
 ### Stage 4 — The lottery calculator (Python, its first service)
 
@@ -101,6 +111,7 @@ A demonstration of why playing the lottery is a net loss: each California Lotter
 - **It exercises** relational data (games, draws, tiers, tickets), constraints and joins, validation against each game's rules in the contract and the database, a job writing derived results for many users, and real computation.
 - **Tickets are visible only to their owner,** never public and not in the admin area, and the owner can delete them.
 - **The notice:** for demonstration and entertainment purposes only, not advice; ticket numbers and saved choices are not considered secure in any way. The page presents the math of a net loss, not a ticket tracker.
+- **Shown** on a screen of its own (`/lottery`), with a pre-rendered shell, and embeddable in pages.
 
 ### Stage 5 — Accounts (Python)
 
