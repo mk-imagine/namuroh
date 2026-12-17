@@ -1,8 +1,47 @@
 # namuroh
 
-v2 of the namuroh.com platform: services in several languages behind one gateway, single sign-on through Keycloak, and Oracle Autonomous Database with one schema per service.
+v2 of namuroh.com: the owner's personal site, and services in several languages behind one gateway, with single sign-on through Keycloak and Oracle Autonomous Database, one schema per service.
 
-**Status:** Phase 1, a walking skeleton. Start with [the Phase 1 plan](docs/PHASE_1_SKELETON.md); [the Phase 2 plan](docs/PHASE_2_PLAN.md) comes next. Decisions are in [`docs/adr/`](docs/adr/README.md); Phase 0's spikes are in [`docs/PHASE_0_SPIKES.md`](docs/PHASE_0_SPIKES.md).
+**Status:**
+- **Phase 1, the walking skeleton, is done** apart from one cost check on 2026-12-21 (#78). Production runs the whole platform end to end with one small service, `whoami`.
+- **Phase 2 is next:** the personal site first, then a small service in each other language. See [the Phase 2 plan](docs/PHASE_2_PLAN.md).
+
+## Documents
+
+- **Plans:**
+  - [Phase 0, the spikes](docs/PHASE_0_SPIKES.md);
+  - [Phase 1, the walking skeleton](docs/PHASE_1_SKELETON.md);
+  - [Phase 2, the personal site and a service in each language](docs/PHASE_2_PLAN.md).
+- **Decisions:** [`docs/adr/`](docs/adr/README.md), ADRs 0001–0017.
+- **Running production:** [`deploy/README.md`](deploy/README.md) and [`infra/README.md`](infra/README.md), covering:
+  - the deployer and rolling back;
+  - backups, the restore drill and the dump password;
+  - Keycloak's checks, keys and console;
+  - the VM's setup, rebuilding it, and admin access.
+- **Work:** GitHub issues, by milestone (`Phase 2`, `Later`). Each PR follows the PR template, which a required check enforces.
+
+## What runs in production
+
+One Always Free VM in OCI (ADR 0001) runs these containers:
+
+| Container | What it does |
+|---|---|
+| `proxy` | Caddy: HTTPS for `namuroh.com` and `auth.namuroh.com`, with rate limits (ADRs 0014, 0017) |
+| `gateway` | Rust: sign-in, sessions, one exchanged token per service (ADR 0006) |
+| `redis` | the gateway's sessions |
+| `keycloak` | sign-in, with its data in Oracle; its realm is applied from a file by `keycloak-config` (ADR 0004) |
+| `whoami` | Go: the platform's canary service (ADRs 0007, 0008, 0010) |
+
+Beside the VM:
+- **Oracle Autonomous Database,** Always Free, with a nightly backup to Object Storage and a monthly restore drill (ADR 0009);
+- **OCI Vault** for secrets (ADR 0013);
+- **alarms** that email on every failure (ADR 0015).
+
+**How a change reaches production** (ADR 0011):
+1. A merge to `main` builds the changed images and signs a release record with cosign.
+2. The deployer on the VM checks for a new release every few minutes. It verifies the record's signature, runs the migrations and Keycloak's steps, and restarts what changed.
+
+Terraform in OCI Resource Manager builds the infrastructure (`infra/`).
 
 ## Layout
 
@@ -10,25 +49,32 @@ One repository holds everything ([ADR 0012](docs/adr/0012-repository-layout.md))
 
 ```
 contracts/     each service's API: contract.json and openapi.yaml
-services/      one folder per container image: gateway, keycloak, whoami
+services/      one folder per container image: gateway, keycloak, keycloak-config, proxy, redis, whoami
 libs/          a shared helper package per language, once needed
 migrations/    one folder per schema, plus _admin
-tools/         the migration runner, the contract generators and their check
+tools/         the migration runner, contract and conformance checks, browser tests, release tools
 infra/         Terraform, and the VM's setup scripts
-deploy/        production's compose file, the deployer's settings, the release public key
+deploy/        production's compose file, the deployer, the release public key
 compose.yaml   the local stack
 docs/          plans and decisions
-spikes/        Phase 0's spikes; their code is under archive/* tags
-.github/       CI workflows, the PR template and its check
+spikes/        spikes' notes; Phase 0's code is under archive/* tags
+.github/       CI, Dependabot, the PR template and its check
 ```
 
 ## The local stack
 
 ```sh
-tools/stack.sh up      # from empty: Oracle Free, then the migrations
+tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, Caddy, Redis, the gateway
 tools/stack.sh down    # stop it and delete everything it held
 ```
 
-It needs only Docker, and runs the same on a laptop, on the agent server and in CI (#84). `up` writes random passwords to `.env` (gitignored) the first time, and each as a file in `.env.d/`, which containers read as production's do (ADR 0013); it prints the database's port on this machine. Keycloak, Redis, the gateway and whoami join the stack during Phase 1.
+- **It needs only Docker,** and runs the same on a laptop, on the agent server and in CI (#84).
+- **`up` writes random passwords** to `.env` (gitignored) the first time, and each as a file in `.env.d/`, which containers read as production's do (ADR 0013). It prints the database's port on this machine.
+- **The site answers as `namuroh.test`** and `auth.namuroh.test` inside the stack's network, behind Caddy with a local certificate. The browser tests (`tools/browser/`) sign in through it.
+- **Keycloak's admin console** is at `http://localhost:8081/admin/` (`services/keycloak/README.md`).
 
-Changes go through a pull request to `main`; the PR template says what each one needs.
+## Rules
+
+- Everything runs in Docker; nothing is installed on the host.
+- No production credential is on the agent server, and the agent server is on no production allow list (ADR 0001).
+- Changes go through a pull request to `main`; the PR template says what each one needs.
