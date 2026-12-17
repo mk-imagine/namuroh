@@ -52,7 +52,7 @@ What it taught, each now fixed and checked:
 | The session budget for Phase 2's services is settled in Stage 0, by measurement | 2026-12-16 |
 | Invites stay: by email, to students and others, and per service | 2026-12-16 |
 | Both demonstrations (quake watch, the lottery calculator) carry an explicit notice: for demonstration and entertainment purposes only, and what users save in them is not considered secure in any way | 2026-12-17 |
-| Out of Phase 2: v1's roster system (shelved for a redesign), the travel proxy (its standalone successor, `namu-shadowproxy`, keeps running as it is), and the blog until the end | 2026-12-16 |
+| Out of Phase 2: v1's roster system (shelved for a redesign), the travel proxy (v1's, and its standalone successor `namu-shadowproxy`, are both taken down), and the blog until the end | 2026-12-16 |
 
 ---
 
@@ -144,5 +144,5 @@ These stay in the `Later` milestone unless a stage needs them:
 ## Out of scope
 
 - **v1's roster system,** including discussion-session assignment, attendance and section settings: shelved, for a full redesign later.
-- **The travel proxy:** `namu-shadowproxy` keeps running on its own.
+- **The travel proxy:** v1's, and its standalone successor `namu-shadowproxy`, are both taken down. If it comes back, it would be a Go service (sing-box is Go).
 - **A kill switch per service,** and a service-health page: alarms cover health; a kill switch would be the gateway's, if ever needed.
