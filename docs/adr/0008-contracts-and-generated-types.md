@@ -1,6 +1,6 @@
 # ADR 0008: Contract format and generated types
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript as a server, and its runtime validator (#44, #48).
 **Spike:** S4. Results in `spikes/s4/README.md`. Its code, `rust/gen/` and `check-generated.sh` included, is under the tag `archive/spike-s4`.
 
 ## Context
@@ -32,6 +32,8 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 - **Each generator's whole toolchain is locked,** because formatters shape the output: prettier, black and isort, and rustfmt. The locks are an npm lockfile, frozen pip requirements, the generator's `Cargo.lock`, rustfmt from the pinned Rust image, and `go install …@version`.
 - **Every image a generator runs in is pinned by digest,** as ADR 0004 pins Keycloak, since the formatters come from them and a re-pushed tag could change the generated code. The contracts check fails on an image pinned by tag alone.
 
+**TypeScript as a server** (revision 2026-12-17, #44): Node's own `node:http`, no framework. Node runs the `.ts` files directly; `tsc` only checks them, in the build. The runtime dependencies are the validator (Ajv and ajv-formats), the token library (ADR 0007) and the driver (ADR 0002). The validator is a deliberate exception to S4's criterion: it is the one way TypeScript checks what it receives, and it reads the contract rather than generated code.
+
 **Committed copies.** The generated code is committed, for editors and review. Builds never use it. CI runs `tools/contracts/check.sh`, which validates every contract, regenerates each service's types and fails on any difference. A service generates types when its Dockerfile has a `gen-out` stage, from `contracts/<service>`.
 
 **Compatibility.**
@@ -41,7 +43,7 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 **Rules per language,** for the per-service checklist beside ADR 0007's auth items:
 1. **Go services that produce contract types run exhaustruct on them,** so a new required field fails the lint instead of going out as a zero value. exhaustruct 4.0.0 is rebuilt with `golang.org/x/tools` 0.54.0, since the 0.35.0 it pins can't read Go 1.27's package data. Its command also ignores `-i` and `-e`: it compiles the patterns before parsing the flags, so it checks every struct literal, not only the contract's. A service's lint stage builds a small `main` that passes the pattern through the analyzer's `Config` instead (`services/whoami/Dockerfile`).
 2. **Go handlers refuse a body of `null` themselves.** Not built in S4; built in Go's helper package as `DecodeJSON` (#38).
-3. **TypeScript treats incoming JSON as unchecked.** `await response.json() as Manifest` is a cast, not a check.
+3. **TypeScript services validate every request body at runtime** against the contract's JSON Schema, with Ajv (`Ajv2020`, strict, with ajv-formats), before giving it a generated type. The schema is `contract.json` itself, loaded at start, so the check and the types can't drift. Ajv neither coerces types, fills defaults nor removes fields, so schemas stay open. `null`, an empty body, two values and text that isn't JSON are refused before it, as Go's `DecodeJSON` does. A response from another service is unchecked JSON too: `await response.json() as Manifest` is a cast, not a check.
 
 **Where the rules live** (proposed after S4; the first two built in Phase 1):
 - **One conformance suite for every service,** whatever its language. It's a black-box HTTP test run in CI, and covers S4's body checks (`null`, missing fields, out-of-range values) and ADR 0007's token checks. It is the one place the rules are checked across languages, and it sits outside the request path. *Built* (`tools/conformance/`, #37): it reads each service's contract and, for every operation that takes a body, sends `null`, an array, each required field missing or `null`, each field of the wrong type, each length or range limit broken by one, a body that isn't JSON, two JSON values and an empty body, each expecting 400 with the error shape; and a valid body with an unknown field, which must be accepted. Every success, for a new user with no data, must match the contract, which catches an empty list sent as `null` instead of `[]`.
@@ -81,13 +83,15 @@ Also checked:
 - `--capitalization`, tried on whoami's contract 2026-12-12: `namuroh_uid` became `NamurohUID` and `id` became `ID`, and nothing else changed. In a test schema, `service_id`, `build_url` and `uid_list` became `ServiceID`, `BuildURL` and `UIDList`, while `identity`, `valid`, `fluid`, `ids` and `urls` kept their default names.
 - With open schemas, every reader ignored a field it didn't know (a newer service's `owner_team`). With `additionalProperties: false`, only Rust refused the newer manifest: typify added `deny_unknown_fields`, go-jsonschema generated identical code for open and closed schemas, datamodel-code-generator didn't make msgspec forbid unknown fields, and TypeScript can't check. Closed schemas would make every new field a breaking change for Rust readers only.
 
+**TypeScript as a server** (spike `spikes/ts-service`, 2026-12-17): whoami's contract served by Node 26 passed the conformance suite, 85 of 85, the 12 body checks included. With the validator removed, 7 failed: `{"text": 5}` was saved and answered 201 with `"text": 5`, breaking the contract; the others reached the database and got 500s (`ORA-01400`, `ORA-12899`).
+
 **The conformance suite against whoami** (#37, 2026-12-13): every check passed. Broken on purpose, whoami failed it when it sent an empty list as `null` (5 failures). It still passed when it let a `null` body through: whoami's `NewNote` refuses `null` anyway, because the generated decoder turns it into an empty `text`, which `minLength` refuses. A contract like that can't show whether the service refuses `null` on purpose; the service's own unit tests have to.
 
 ## Consequences
 
 - **Go** checks what it decodes, but its generated decoder parses each message twice: into a map for the required-field checks, then into the struct. exhaustruct requires every field in each contract struct literal, optional ones too.
 - **Rust** checks what it decodes (serde), but formats and checks its own UUIDs, dates, times and URIs, or adds chrono where it needs real times.
-- **TypeScript** gets compile-time checks only. Runtime checks would need a validator, which is a runtime dependency.
+- **TypeScript** checks what it receives with Ajv against the contract (rule 3). That is a runtime dependency, about 1 MB with its four dependencies.
 - **Python** checks what it decodes (msgspec).
 - **Upgrading a generator or formatter** changes the generated code, so the committed copies are regenerated with it (`tools/contracts/check.sh --write`).
 - **Sizes.** Tool images are for builds only. Their times are from scratch with download caches warm, so mostly compile time:
@@ -103,7 +107,7 @@ Also checked:
 
 - **Several schema files,** such as one per service, with `$ref` between them. Not tried.
 - **Unions (`oneOf`), nullable fields, maps and recursive types.** Not tried.
-- **Rust or TypeScript as a server.** In S4 both ran only as callers.
+- **Rust or TypeScript as a server.** In S4 both ran only as callers. *TypeScript's is done (revision 2026-12-17, #44).* Rust's waits for Stage 3.
 - **Rolling out a breaking change across services that deploy separately:** versioning (`Manifest.version`), and running old and new side by side.
 - **Reporting the null-body behavior** to go-jsonschema.
-- **Whether a TypeScript service at a trust boundary needs a runtime validator.**
+- **Whether a TypeScript service at a trust boundary needs a runtime validator.** *Decided (revision 2026-12-17, #48):* yes, rule 3.
