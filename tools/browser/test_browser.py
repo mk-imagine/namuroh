@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
-from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
+from playwright.sync_api import Browser, BrowserContext, Page, expect, sync_playwright
 
 SITE = os.environ["SITE"]
 KEYCLOAK = os.environ["KEYCLOAK"]
@@ -61,18 +61,20 @@ def body_json(page: Page):
     return json.loads(page.inner_text("body"))
 
 
-def fetch(page: Page, path: str, method: str = "GET", body=None) -> dict:
+def fetch(page: Page, path: str, method: str = "GET", body=None, headers: dict | None = None) -> dict:
     """fetch() from the page, as the app does: same origin, with the cookie.
     Redirects aren't followed, so one would show as an opaque redirect."""
     return page.evaluate(
-        """async ([url, method, body]) => {
-            const opts = { method, redirect: "manual", headers: {} };
-            if (body !== null) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+        """async ([url, method, body, headers]) => {
+            const opts = { method, redirect: "manual", headers };
+            if (body !== null) { opts.body = typeof body === "string" ? body : JSON.stringify(body);
+                                 opts.headers["Content-Type"] = "application/json"; }
             const r = await fetch(url, opts);
             const text = r.type === "opaqueredirect" ? "" : await r.text();
-            return { status: r.status, type: r.type, contentType: r.headers.get("content-type"), text };
+            return { status: r.status, type: r.type, contentType: r.headers.get("content-type"),
+                     etag: r.headers.get("etag"), text };
         }""",
-        [f"{SITE}{path}", method, body],
+        [f"{SITE}{path}", method, body, headers or {}],
     )
 
 
@@ -164,7 +166,10 @@ def test_session(browser: Browser):
 @pytest.mark.before_restart
 def test_admin_area(browser: Browser):
     """The admin area shows to the admin group alone: bob, in it, sees it
-    and its link; alice, in whoami's group only, is told she isn't in it."""
+    and its link, and edits pages there (Stage 2's second slice); alice, in
+    whoami's group only, is told she isn't in it, and the pages service
+    refuses her writes itself. One sign-in each, as the sign-in limit has
+    no margin (#213)."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{SITE}/admin/pages")
@@ -173,19 +178,21 @@ def test_admin_area(browser: Browser):
     page.click("#notice-sign-in")
     at_keycloak(page, "bob")
     page.wait_for_url(f"{SITE}/admin/pages")
-    page.wait_for_selector("#admin")
-    assert page.inner_text("#admin-path") == "/admin/pages"
+    page.wait_for_selector("#admin #pages-list")
     assert page.locator("#nav-admin").count() == 1
     session = json.loads(fetch(page, "/api/session")["text"])
     assert session["groups"] == ["admin"], session
     # whoami still decides for itself: bob isn't in its group.
     assert fetch(page, "/api/whoami/me")["status"] == 403
     # The pages service's admin list, through the gateway's exchanged token
-    # for the pages audience: bob is in the admin group.
+    # for the pages audience: bob is in the admin group. The app lists it.
     listed = fetch(page, "/api/pages/all")
     assert listed["status"] == 200, listed
     assert {"slug": "about", "published": True} in [
         {"slug": p["slug"], "published": p["published"]} for p in json.loads(listed["text"])["pages"]], listed
+    assert page.inner_text('#pages-list tr[data-slug="about"] .status') == "Published"
+
+    edit_pages(browser, page)
     ctx.close()
 
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
@@ -193,11 +200,128 @@ def test_admin_area(browser: Browser):
     page.goto(f"{SITE}/admin")
     page.wait_for_selector("#admin-refused")
     assert page.locator("#admin, #nav-admin").count() == 0
-    # The pages service decides for itself too: alice isn't an admin. Its
+    # The pages service decides for itself too: alice isn't an admin, so she
+    # can't list, read a draft, write or delete, whatever she sends. Its
     # public read is still hers, signed in, with no token sent.
     assert fetch(page, "/api/pages/all")["status"] == 403
+    assert fetch(page, "/api/pages/all/about")["status"] == 403
+    for method, headers in (("PUT", {"If-None-Match": "*"}), ("PUT", {"If-Match": '"1"'}), ("PUT", {})):
+        r = fetch(page, "/api/pages/all/alice-was-here", method, PAGE, headers)
+        assert r["status"] == 403 and json.loads(r["text"]) == {"error": "not allowed"}, (headers, r)
+    assert fetch(page, "/api/pages/all/about", "DELETE", None, {"If-Match": '"1"'})["status"] == 403
     assert fetch(page, "/api/pages/published/about")["status"] == 200
+    assert fetch(page, "/api/pages/published/alice-was-here")["status"] == 404
     ctx.close()
+
+
+PAGE = {"title": "A page", "description": "Written in a browser.", "markdown": "Some text.", "published": False}
+SLUG = "browser-test"
+
+
+def public(browser: Browser, slug: str) -> int:
+    """GET /api/pages/published/{slug}, signed out, from a context of its own."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    status = ctx.request.get(f"{SITE}/api/pages/published/{slug}", max_redirects=0).status
+    ctx.close()
+    return status
+
+
+def edit_pages(browser: Browser, page: Page) -> None:
+    """bob, signed in, creates a page in the admin area, with the live
+    preview; publishes it, and the public read shows it; edits it again,
+    while a second tab's stale save is refused; unpublishes it (404); and
+    deletes it, after confirming. The API's errors show in the editor."""
+    # A new page: the preview renders the Markdown as it's typed, with the
+    # public page's components (title h1, headings from h2).
+    page.click("#new-page")
+    page.wait_for_url(f"{SITE}/admin/pages/new")
+    page.fill("#page-slug", "admin")  # the right shape, but reserved
+    page.fill("#page-title", "Written here")
+    page.fill("#page-description", "A page written in the browser test.")
+    page.fill("#page-markdown", "First words.\n\n# A section\n\nWith **bold** text.")
+    assert page.inner_text("#preview-page h1") == "Written here"
+    assert page.inner_text("#preview-page h2") == "A section"
+    assert page.inner_text("#preview-page strong") == "bold"
+    # 400 from the service, shown.
+    page.click("#save")
+    page.wait_for_selector("#editor-error")
+    assert "refused it: not a page's address" in page.inner_text("#editor-error"), page.inner_text("#editor-error")
+    page.fill("#page-slug", SLUG)
+    page.click("#save")
+    page.wait_for_url(f"{SITE}/admin/pages/edit/{SLUG}")
+    page.wait_for_selector("#page-status")
+    assert page.inner_text("#page-status") == "Draft"
+    assert public(browser, SLUG) == 404, "a draft was served"
+
+    # Published: the public read and the app's page show it, signed out.
+    page.fill("#page-markdown", "Published words.\n\n# A section")
+    page.click("#publish")
+    page.wait_for_selector("#editor-saved")
+    assert page.inner_text("#editor-saved") == "Published."
+    assert page.inner_text("#page-status") == "Published"
+    assert public(browser, SLUG) == 200
+    reader = browser.new_context(ignore_https_errors=True)
+    rp = reader.new_page()
+    rp.goto(f"{SITE}/{SLUG}")
+    rp.wait_for_selector("#page")
+    assert rp.inner_text("#page h1") == "Written here"
+    assert rp.inner_text("#page p") == "Published words."
+    reader.close()
+    listed = fetch(page, "/api/pages/all")
+    assert {"slug": SLUG, "published": True} in [
+        {"slug": p["slug"], "published": p["published"]} for p in json.loads(listed["text"])["pages"]], listed
+
+    # Two tabs: the second saves first; the first, still on the version it
+    # loaded, is refused (412) and nothing is lost; it loads the change.
+    other = page.context.new_page()
+    other.goto(f"{SITE}/admin/pages/edit/{SLUG}")
+    other.wait_for_selector("#page-title")
+    other.fill("#page-title", "Changed in another tab")
+    other.click("#save")
+    other.wait_for_selector("#editor-saved")
+    page.fill("#page-title", "Changed in the first tab")
+    page.click("#save")
+    page.wait_for_selector("#editor-error")
+    assert "changed since it was loaded" in page.inner_text("#editor-error"), page.inner_text("#editor-error")
+    r = fetch(page, f"/api/pages/all/{SLUG}")
+    assert json.loads(r["text"])["title"] == "Changed in another tab", r
+    page.click("#reload")
+    # (expect, not wait_for_function: the app's CSP refuses eval.)
+    expect(page.locator("#page-title")).to_have_value("Changed in another tab")
+    other.close()
+
+    # The service's own refusals through the gateway: no condition (428),
+    # a stale version (412), a body too large (413), and one that breaks
+    # the contract (400). Nothing changes.
+    etag = r["etag"]
+    assert etag and etag.startswith('"'), r
+    assert fetch(page, f"/api/pages/all/{SLUG}", "PUT", PAGE)["status"] == 428
+    assert fetch(page, f"/api/pages/all/{SLUG}", "DELETE")["status"] == 428
+    assert fetch(page, f"/api/pages/all/{SLUG}", "PUT", PAGE, {"If-Match": '"0"'})["status"] == 412
+    big = fetch(page, f"/api/pages/all/{SLUG}", "PUT", {**PAGE, "markdown": "a" * (3 << 20)}, {"If-Match": etag})
+    assert big["status"] == 413 and "error" in json.loads(big["text"]), big
+    assert fetch(page, f"/api/pages/all/{SLUG}", "PUT", {**PAGE, "title": ""}, {"If-Match": etag})["status"] == 400
+    assert fetch(page, f"/api/pages/all/{SLUG}")["etag"] == etag, "a refused write changed the page"
+
+    # Unpublished: a draft again, and the public read answers 404.
+    page.click("#unpublish")
+    expect(page.locator("#page-status")).to_have_text("Draft")
+    assert page.inner_text("#editor-saved") == "Unpublished: it's a draft now."
+    assert public(browser, SLUG) == 404
+
+    # Deleted, after a confirmation; a cancel first deletes nothing.
+    page.click("#delete")
+    page.wait_for_selector("#confirm-delete")
+    page.click("#confirm-delete-no")
+    assert page.locator("#confirm-delete").count() == 0
+    assert fetch(page, f"/api/pages/all/{SLUG}")["status"] == 200
+    page.click("#delete")
+    page.click("#confirm-delete-yes")
+    page.wait_for_url(f"{SITE}/admin/pages")
+    page.wait_for_selector("#pages-list")
+    assert page.locator(f'#pages-list tr[data-slug="{SLUG}"]').count() == 0
+    assert fetch(page, f"/api/pages/all/{SLUG}")["status"] == 404
+    assert public(browser, SLUG) == 404
 
 
 @pytest.mark.before_restart
