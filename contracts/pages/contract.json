@@ -46,6 +46,30 @@
         "pages": { "type": "array", "items": { "$ref": "#/$defs/PageSummary" }, "maxItems": 200 }
       }
     },
+    "PageInput": {
+      "description": "A page as PUT /all/{slug} takes it, for the admin group: all but its slug, which is the path's, and its time, which the service sets.",
+      "type": "object",
+      "required": ["title", "description", "markdown", "published"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300, "description": "One or two sentences, for link previews and search engines." },
+        "markdown": { "type": "string", "minLength": 1, "maxLength": 200000 },
+        "published": { "type": "boolean", "description": "Whether anyone can read it. A draft answers 404 to GET /published/{slug}." }
+      }
+    },
+    "PageRecord": {
+      "description": "A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match.",
+      "type": "object",
+      "required": ["slug", "title", "description", "markdown", "published", "updated_at"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "markdown": { "type": "string", "minLength": 1, "maxLength": 200000 },
+        "published": { "type": "boolean" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "When the page last changed." }
+      }
+    },
     "Error": {
       "description": "Why a request was refused or failed. Never holds the token.",
       "type": "object",

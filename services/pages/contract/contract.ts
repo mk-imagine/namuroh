@@ -66,6 +66,41 @@ export interface PageList {
   pages: PageSummary[];
 }
 /**
+ * A page as PUT /all/{slug} takes it, for the admin group: all but its slug, which is the path's, and its time, which the service sets.
+ *
+ * This interface was referenced by `Pages`'s JSON-Schema
+ * via the `definition` "PageInput".
+ */
+export interface PageInput {
+  title: string;
+  /**
+   * One or two sentences, for link previews and search engines.
+   */
+  description: string;
+  markdown: string;
+  /**
+   * Whether anyone can read it. A draft answers 404 to GET /published/{slug}.
+   */
+  published: boolean;
+}
+/**
+ * A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match.
+ *
+ * This interface was referenced by `Pages`'s JSON-Schema
+ * via the `definition` "PageRecord".
+ */
+export interface PageRecord {
+  slug: Slug;
+  title: string;
+  description: string;
+  markdown: string;
+  published: boolean;
+  /**
+   * When the page last changed.
+   */
+  updated_at: string;
+}
+/**
  * Why a request was refused or failed. Never holds the token.
  *
  * This interface was referenced by `Pages`'s JSON-Schema
