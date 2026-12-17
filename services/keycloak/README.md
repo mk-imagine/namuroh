@@ -46,9 +46,10 @@ Admin tokens carry the issuer `http://localhost:8081/realms/master` wherever the
 
 ## The local realm
 
-- Group `whoami`; the gateway's client, with PKCE and standard token exchange; whoami's audience-only client.
+- Groups `whoami`, and `admin`, which the app shows its admin area to (ADR 0018). Production's realm has `admin` too, with no members: people are added to it by hand (ADR 0005).
+- The gateway's client, with PKCE and standard token exchange; whoami's audience-only client.
 - `local-check`, a direct-grant client for the checks. **Local only:** never in a real environment's realm file (ADR 0004).
-- Test users: `alice`, in `whoami`; `carol`, in no group (new users get no groups, ADR 0005). Their password, and the clients' secrets, are placeholders filled from `.env`.
+- Test users: `alice`, in `whoami`; `carol`, in no group (new users get no groups, ADR 0005); `bob`, in `admin`. Their password, and the clients' secrets, are placeholders filled from `.env`.
 
 ## Checks
 

@@ -1,8 +1,10 @@
-"""The browser test (#34): a real browser signs in through the gateway, uses
-whoami, and signs out. Run by test.sh in two parts around a restart of the
-gateway and Redis: `-m before_restart`, then `-m after_restart`.
+"""The browser test (#34): a real browser signs in from the app through the
+gateway, uses whoami and the admin area, and signs out (ADR 0018). Run by
+test.sh in two parts around a restart of the gateway and Redis:
+`-m before_restart`, then `-m after_restart`. test_app.py holds the app's
+signed-out checks.
 
-Environment: GATEWAY (https://namuroh.test), KEYCLOAK (https://auth.namuroh.test),
+Environment: SITE (https://namuroh.test), KEYCLOAK (https://auth.namuroh.test),
 both through Caddy, whose certificates come from its own local CA (the
 browser accepts them: ignore_https_errors); KEYCLOAK_DIRECT
 (http://keycloak:8080), inside the network, for the admin API, which Caddy
@@ -16,11 +18,12 @@ import os
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
-GATEWAY = os.environ["GATEWAY"]
+SITE = os.environ["SITE"]
 KEYCLOAK = os.environ["KEYCLOAK"]
 KEYCLOAK_DIRECT = os.environ["KEYCLOAK_DIRECT"]
 PASSWORD = os.environ["KC_LOCAL_TEST_PASSWORD"]
@@ -37,15 +40,20 @@ def browser():
         b.close()
 
 
-def sign_in(page: Page, username: str, path: str = "/whoami/me") -> None:
-    """Opens a gateway path while signed out: the gateway sends the browser
-    to Keycloak, which shows its form, then back to the path."""
-    page.goto(f"{GATEWAY}{path}")
+def sign_in(page: Page, username: str, path: str = "/me") -> None:
+    """Signs in through the gateway, as the app's sign-in links do: /login,
+    Keycloak's form, then back to the path."""
+    page.goto(f"{SITE}/login?return_to={quote(path, safe='')}")
+    at_keycloak(page, username)
+    page.wait_for_url(f"{SITE}{path}")
+
+
+def at_keycloak(page: Page, username: str) -> None:
+    """Fills in Keycloak's form."""
     assert page.url.startswith(f"{KEYCLOAK}/realms/namuroh/"), f"not at Keycloak's form: {page.url}"
     page.fill("#username", username)
     page.fill("#password", PASSWORD)
     page.click("#kc-login")
-    page.wait_for_url(f"{GATEWAY}{path}")
 
 
 def body_json(page: Page):
@@ -53,8 +61,8 @@ def body_json(page: Page):
 
 
 def fetch(page: Page, path: str, method: str = "GET", body=None) -> dict:
-    """fetch() from the page, as the site's own scripts would: same origin,
-    with the cookie, and no redirects followed."""
+    """fetch() from the page, as the app does: same origin, with the cookie.
+    Redirects aren't followed, so one would show as an opaque redirect."""
     return page.evaluate(
         """async ([url, method, body]) => {
             const opts = { method, redirect: "manual", headers: {} };
@@ -63,7 +71,7 @@ def fetch(page: Page, path: str, method: str = "GET", body=None) -> dict:
             const text = r.type === "opaqueredirect" ? "" : await r.text();
             return { status: r.status, type: r.type, contentType: r.headers.get("content-type"), text };
         }""",
-        [f"{GATEWAY}{path}", method, body],
+        [f"{SITE}{path}", method, body],
     )
 
 
@@ -79,12 +87,12 @@ def test_https_only(browser: Browser):
     """Caddy (#35): plain HTTP and www redirect to the HTTPS name, and every
     answer carries HSTS."""
     ctx = browser.new_context(ignore_https_errors=True)
-    host = GATEWAY.removeprefix("https://")
-    for start in (f"http://{host}/whoami/me", f"https://www.{host}/whoami/me"):
+    host = SITE.removeprefix("https://")
+    for start in (f"http://{host}/me", f"https://www.{host}/me"):
         r = ctx.request.get(start, max_redirects=0)
         assert r.status in (301, 308), (start, r.status)
-        assert r.headers["location"] == f"{GATEWAY}/whoami/me", (start, r.headers["location"])
-    r = ctx.request.get(f"{GATEWAY}/login", max_redirects=0)
+        assert r.headers["location"] == f"{SITE}/me", (start, r.headers["location"])
+    r = ctx.request.get(f"{SITE}/healthz", max_redirects=0)
     assert r.headers.get("strict-transport-security", "").startswith("max-age="), r.headers
     r = ctx.request.get(f"{KEYCLOAK}/realms/namuroh/.well-known/openid-configuration")
     assert r.ok and r.json()["issuer"] == f"{KEYCLOAK}/realms/namuroh", r.text()
@@ -94,13 +102,29 @@ def test_https_only(browser: Browser):
 
 @pytest.mark.before_restart
 def test_sign_in_and_read(browser: Browser):
+    """Signed out, /me sends the visitor home with a notice, whose sign-in
+    returns to /me through Keycloak (decided 2026-12-17); the app's call to
+    whoami through the gateway then carries the session cookie, same origin,
+    with no token in the browser."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
-    sign_in(page, "alice")
-    me = body_json(page)
+    page.goto(f"{SITE}/me")
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#signed-out-notice")
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fme"
+    page.click("#notice-sign-in")  # a full page load to the gateway
+    at_keycloak(page, "alice")
+    page.wait_for_url(f"{SITE}/me")
+    page.wait_for_selector("#uid")
+    me = json.loads(fetch(page, "/api/whoami/me")["text"])
     assert UUID.match(me["namuroh_uid"]), me
     assert me["groups"] == ["whoami"], me
-    cookies = {c["name"]: c for c in ctx.cookies(GATEWAY)}
+    assert page.inner_text("#uid") == me["namuroh_uid"]
+    assert page.inner_text("#groups") == "whoami"
+    # The nav: a sign-out, and no admin area for alice.
+    page.wait_for_selector("#sign-out")
+    assert page.locator("#nav-admin").count() == 0
+    cookies = {c["name"]: c for c in ctx.cookies(SITE)}
     # Over HTTPS: the __Host- prefix and Secure (#35).
     session = cookies["__Host-namuroh_session"]
     assert session["httpOnly"] and session["secure"] and session["sameSite"] == "Lax", session
@@ -109,6 +133,59 @@ def test_sign_in_and_read(browser: Browser):
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "alice-uid").write_text(me["namuroh_uid"])
     ctx.storage_state(path=ALICE)
+
+    # A direct visit to a pre-rendered page, then a move inside the app: no
+    # new document from the server, only the call to whoami.
+    page.goto(f"{SITE}/")
+    page.wait_for_selector("#sign-out")
+    requests = []
+    page.on("request", lambda q: requests.append((q.resource_type, q.url)))
+    page.click("#nav-me")
+    page.wait_for_url(f"{SITE}/me")
+    page.wait_for_selector("#uid")
+    assert page.inner_text("#uid") == me["namuroh_uid"]
+    assert [u for t, u in requests if t == "document"] == [], requests
+    assert ("fetch", f"{SITE}/api/whoami/me") in requests, requests
+    ctx.close()
+
+
+@pytest.mark.before_restart
+def test_session(browser: Browser):
+    """/api/session names the signed-in user and groups, from the gateway's
+    own token, uncached."""
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
+    r = ctx.request.get(f"{SITE}/api/session", max_redirects=0)
+    assert r.status == 200 and r.headers["cache-control"] == "no-store", (r.status, r.headers)
+    assert r.json() == {"namuroh_uid": (STATE / "alice-uid").read_text(), "groups": ["whoami"]}, r.text()
+    ctx.close()
+
+
+@pytest.mark.before_restart
+def test_admin_area(browser: Browser):
+    """The admin area shows to the admin group alone: bob, in it, sees it
+    and its link; alice, in whoami's group only, is told she isn't in it."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    page.goto(f"{SITE}/admin/pages")
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#signed-out-notice")
+    page.click("#notice-sign-in")
+    at_keycloak(page, "bob")
+    page.wait_for_url(f"{SITE}/admin/pages")
+    page.wait_for_selector("#admin")
+    assert page.inner_text("#admin-path") == "/admin/pages"
+    assert page.locator("#nav-admin").count() == 1
+    session = json.loads(fetch(page, "/api/session")["text"])
+    assert session["groups"] == ["admin"], session
+    # whoami still decides for itself: bob isn't in its group.
+    assert fetch(page, "/api/whoami/me")["status"] == 403
+    ctx.close()
+
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
+    page = ctx.new_page()
+    page.goto(f"{SITE}/admin")
+    page.wait_for_selector("#admin-refused")
+    assert page.locator("#admin, #nav-admin").count() == 0
     ctx.close()
 
 
@@ -116,11 +193,11 @@ def test_sign_in_and_read(browser: Browser):
 def test_write_and_read_a_note(browser: Browser):
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
-    page.goto(f"{GATEWAY}/whoami/me")
-    created = fetch(page, "/whoami/notes", "POST", {"text": "written from a browser"})
+    page.goto(f"{SITE}/me")
+    created = fetch(page, "/api/whoami/notes", "POST", {"text": "written from a browser"})
     assert created["status"] == 201, created
     note = json.loads(created["text"])
-    listed = fetch(page, "/whoami/notes")
+    listed = fetch(page, "/api/whoami/notes")
     assert listed["status"] == 200, listed
     assert json.loads(listed["text"])["notes"][0]["id"] == note["id"], listed
     ctx.close()
@@ -131,7 +208,7 @@ def test_cross_site_writes_refused(browser: Browser):
     """A write needs Origin equal to the gateway's own (#31)."""
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     for headers in ({"Origin": "http://evil.example"}, {}):
-        r = ctx.request.post(f"{GATEWAY}/whoami/notes", data='{"text":"x"}',
+        r = ctx.request.post(f"{SITE}/api/whoami/notes", data='{"text":"x"}',
                              headers={"Content-Type": "application/json", **headers}, max_redirects=0)
         assert r.status == 403, (headers, r.status, r.text())
     ctx.close()
@@ -139,11 +216,17 @@ def test_cross_site_writes_refused(browser: Browser):
 
 @pytest.mark.before_restart
 def test_outside_the_group(browser: Browser):
-    """carol is in no group: she signs in, and whoami refuses her."""
+    """carol is in no group: she signs in, whoami refuses her, and the app
+    shows it; the service decides, not the app. No admin area either."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "carol")
-    assert body_json(page) == {"error": "not allowed"}
+    page.wait_for_selector("#me-refused")
+    r = fetch(page, "/api/whoami/me")
+    assert r["status"] == 403 and json.loads(r["text"]) == {"error": "not allowed"}, r
+    assert json.loads(fetch(page, "/api/session")["text"])["groups"] == []
+    page.goto(f"{SITE}/admin")
+    page.wait_for_selector("#admin-refused")
     ctx.close()
 
 
@@ -154,7 +237,7 @@ def test_concurrent_refresh(browser: Browser):
     on, a second refresh with the same token would end the session (#32)."""
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
-    page.goto(f"{GATEWAY}/whoami/me")
+    page.goto(f"{SITE}/me")
     lifespan = int(os.environ["TOKEN_LIFESPAN"])
     time.sleep(max(lifespan - 30, 0) + 3)  # past the gateway's 30 s refresh margin
     # A distinct URL each, and no cache: Chromium's HTTP cache would otherwise
@@ -164,7 +247,7 @@ def test_concurrent_refresh(browser: Browser):
         """async (url) => Promise.all(Array.from({ length: 20 }, (_, i) =>
             fetch(`${url}?n=${i}`, { redirect: "manual", cache: "no-store" })
               .then(r => ({ status: r.status, type: r.type }))))""",
-        f"{GATEWAY}/whoami/me",
+        f"{SITE}/api/whoami/me",
     )
     assert all(r == {"status": 200, "type": "basic"} for r in results), results
     ctx.storage_state(path=ALICE)
@@ -183,8 +266,8 @@ def test_session_survives_restart(browser: Browser):
     # in without a password; so no request may reach Keycloak at all.
     to_keycloak = []
     page.on("request", lambda r: r.url.startswith(KEYCLOAK) and to_keycloak.append(r.url))
-    page.goto(f"{GATEWAY}/whoami/me")
-    assert page.url == f"{GATEWAY}/whoami/me", page.url
+    page.goto(f"{SITE}/api/whoami/me")
+    assert page.url == f"{SITE}/api/whoami/me", page.url
     assert not to_keycloak, f"the session was lost and remade through Keycloak: {to_keycloak}"
     assert body_json(page)["namuroh_uid"] == (STATE / "alice-uid").read_text()
     ctx.close()
@@ -192,14 +275,22 @@ def test_session_survives_restart(browser: Browser):
 
 @pytest.mark.after_restart
 def test_sign_out(browser: Browser):
-    """Signing out ends the gateway's session and Keycloak's: the next visit
+    """The app's sign-out ends the gateway's session and Keycloak's: the app
+    offers a sign-in again, whoami's call gets 401, and the next sign-in
     shows Keycloak's password form."""
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
     page = ctx.new_page()
-    page.goto(f"{GATEWAY}/whoami/me")
-    out = fetch(page, "/logout", "POST", None)
-    assert out["status"] == 200, out
-    page.goto(f"{GATEWAY}/whoami/me")
+    page.goto(f"{SITE}/me")
+    page.wait_for_selector("#uid")
+    with page.expect_response(f"{SITE}/logout") as out:
+        page.click("#sign-out")
+    assert out.value.status == 200, out.value.status
+    page.wait_for_url(f"{SITE}/")
+    page.wait_for_selector("#sign-in")
+    # Signing out on purpose isn't news: the home page shows no notice.
+    assert page.locator("#signed-out-notice").count() == 0
+    assert fetch(page, "/api/whoami/me")["status"] == 401
+    page.goto(f"{SITE}/login?return_to=%2Fme")
     assert at_keycloak_form(page), page.url
     ctx.close()
 
@@ -207,7 +298,8 @@ def test_sign_out(browser: Browser):
 @pytest.mark.after_restart
 def test_back_channel_logout(browser: Browser):
     """Ending alice's Keycloak sessions from Keycloak's admin API ends her
-    gateway session too (#29)."""
+    gateway session too (#29). The app, still open, finds out at its next
+    call: a move to /me lands on the home page with the notice, in place."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     sign_in(page, "alice")
@@ -216,17 +308,33 @@ def test_back_channel_logout(browser: Browser):
         "username": "bootstrap-admin", "password": os.environ["KC_BOOTSTRAP_ADMIN_PASSWORD"],
     }).json()["access_token"]
     auth = {"Authorization": f"Bearer {admin}"}
-    uid = body_json(page)["namuroh_uid"]
+    uid = json.loads(fetch(page, "/api/whoami/me")["text"])["namuroh_uid"]
     r = ctx.request.post(f"{KEYCLOAK_DIRECT}/admin/realms/namuroh/users/{uid}/logout", headers=auth)
     assert r.status == 204, (r.status, r.text())
     # Keycloak calls the gateway on its own schedule: wait until the gateway
-    # sends a request to sign in, for up to 10 s.
+    # answers 401, for up to 10 s.
     for _ in range(40):
-        if fetch(page, "/whoami/me")["type"] == "opaqueredirect":
+        if fetch(page, "/api/whoami/me")["status"] == 401:
             break
         time.sleep(0.25)
-    page.goto(f"{GATEWAY}/whoami/me")
-    assert at_keycloak_form(page), f"still signed in at the gateway: {page.url}"
+    # 401, not a redirect, so the gateway's session is gone. No visit to
+    # /login after: the run's sign-ins use all 20 of the sign-in limit.
+    assert fetch(page, "/api/whoami/me")["status"] == 401, "still signed in at the gateway"
+
+    # The app still thinks alice is signed in. Home, then /me, both inside
+    # the app: whoami's 401 sends her home with the notice, no page loaded.
+    page.wait_for_selector("#sign-out")
+    documents = []
+    page.on("request", lambda q: q.resource_type == "document" and documents.append(q.url))
+    page.click("nav >> text=Home")
+    page.wait_for_selector("#home")
+    page.click("#nav-me")
+    page.wait_for_selector("#signed-out-notice")
+    assert page.url == f"{SITE}/", page.url
+    assert page.get_attribute("#notice-sign-in", "href") == "/login?return_to=%2Fme"
+    page.wait_for_selector("#sign-in")
+    assert page.locator("#sign-out").count() == 0
+    assert documents == [], documents
     ctx.close()
 
 
@@ -237,7 +345,7 @@ def test_back_channel_logout(browser: Browser):
 # sign-in again at /login; with a Keycloak session it finishes at once. These
 # tests stay few in sign-ins: /login and /callback allow 20 a minute (#36).
 
-CALLBACK = re.compile(re.escape(GATEWAY) + r"/callback\?")
+CALLBACK = re.compile(re.escape(SITE) + r"/callback\?")
 
 
 def answer(r) -> tuple:
@@ -257,8 +365,8 @@ def callbacks(page: Page) -> list:
 
 def signed_in(page: Page) -> None:
     """The gateway has a session: whoami answers without a trip to Keycloak."""
-    page.goto(f"{GATEWAY}/whoami/me")
-    assert page.url == f"{GATEWAY}/whoami/me", page.url
+    page.goto(f"{SITE}/api/whoami/me")
+    assert page.url == f"{SITE}/api/whoami/me", page.url
     assert UUID.match(body_json(page)["namuroh_uid"])
 
 
@@ -276,7 +384,7 @@ def test_unknown_state_starts_again(browser: Browser):
     page.on("request", lambda r: CALLBACK.match(r.url) and requested.append(r.url))
 
     # The gateway's sign-in, with a state it never kept, as one that expired.
-    start = ctx.request.get(f"{GATEWAY}/login", max_redirects=0)
+    start = ctx.request.get(f"{SITE}/login", max_redirects=0)
     assert start.status == 303, start.status
     forged = re.sub(r"([?&]state=)[^&]*", r"\1expired-state", start.headers["location"])
     page.goto(forged)
@@ -286,7 +394,7 @@ def test_unknown_state_starts_again(browser: Browser):
     with page.expect_response(CALLBACK) as first:
         page.click("#kc-login")
     assert answer(first.value) == (303, "/login")
-    page.wait_for_url(f"{GATEWAY}/")  # return_to is lost with the state
+    page.wait_for_url(f"{SITE}/")  # return_to is lost with the state
     assert len(seen) == 2 and seen[1][0] == 303, seen
     signed_in(page)
     used = requested[-1]
@@ -308,13 +416,15 @@ def test_form_submitted_twice_starts_again(browser: Browser):
     authentication_expired, and the gateway starts the sign-in again."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
-    page.goto(f"{GATEWAY}/whoami/me")
+    # Back to a gateway path, not the app's: the app's CSP (form-action
+    # 'self') would refuse the form below, which posts to Keycloak.
+    page.goto(f"{SITE}/login?return_to=%2Fapi%2Fwhoami%2Fme")
     assert at_keycloak_form(page), page.url
     action = page.get_attribute("#kc-form-login", "action")
     page.fill("#username", "alice")
     page.fill("#password", PASSWORD)
     page.click("#kc-login")
-    page.wait_for_url(f"{GATEWAY}/whoami/me")
+    page.wait_for_url(f"{SITE}/api/whoami/me")
 
     with page.expect_response(CALLBACK) as first:
         page.evaluate(
@@ -331,6 +441,6 @@ def test_form_submitted_twice_starts_again(browser: Browser):
     url = first.value.url
     assert "error=temporarily_unavailable" in url and "error_description=authentication_expired" in url, url
     assert answer(first.value) == (303, "/login")
-    page.wait_for_url(f"{GATEWAY}/")
+    page.wait_for_url(f"{SITE}/")
     signed_in(page)
     ctx.close()

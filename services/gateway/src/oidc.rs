@@ -378,12 +378,18 @@ pub fn check_logout_token(
         .ok_or_else(|| "logout token: no sid".into())
 }
 
+/// A JWT's payload, unchecked: only for a token whose signature was already
+/// checked, or one the gateway took from the issuer itself.
+pub fn unchecked_claims<T: serde::de::DeserializeOwned>(jwt: &str) -> Option<T> {
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// One string claim from a JWT's payload, unchecked: only for a token whose
 /// signature was already checked.
 fn claim_str(jwt: &str, name: &str) -> Option<String> {
-    let payload = jwt.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD.decode(payload).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let v: serde_json::Value = unchecked_claims(jwt)?;
     v.get(name)?.as_str().map(str::to_string)
 }
 

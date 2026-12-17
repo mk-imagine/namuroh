@@ -5,10 +5,16 @@
 //!   sign-in it no longer knows starts again at `/login` (#155).
 //! - `POST /logout`: ends the session here and at Keycloak.
 //! - `POST /backchannel-logout`: Keycloak ending a session elsewhere (#29).
-//! - `/{service}/{path}`, any method: forwarded with a token for that service
-//!   alone. Methods that change things need an `Origin` equal to the
-//!   gateway's own (#31).
+//! - `/api/{service}/{path}`, any method: forwarded with a token for that
+//!   service alone (ADR 0018). Methods that change things need an `Origin`
+//!   equal to the gateway's own (#31).
+//! - `GET /api/session`: the signed-in user's `namuroh_uid` and groups, for
+//!   the app (ADR 0018).
 //! - `GET /healthz`: 200 while Redis answers.
+//!
+//! Signed out, everything under `/api/` gets 401 with the error shape, never
+//! a redirect: a `fetch` that followed one would end at Keycloak's origin and
+//! fail without a status. The app sends the browser to `/login` itself.
 
 use std::{sync::Arc, time::Duration};
 
@@ -17,18 +23,18 @@ use axum::{
     body::Body,
     extract::{Form, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Json, Redirect, Response},
     routing::{any, get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::TryStreamExt;
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::{
     config::{Config, Service},
-    oidc::{Issuer, RefreshError, now},
+    oidc::{Issuer, RefreshError, now, unchecked_claims},
     refresh::{self, EARLY, NoSession, Refresher, Sessions},
     store::{self, PendingLogin, SESSION_TTL, Session, Store, Token},
 };
@@ -53,7 +59,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/callback", get(callback))
         .route("/logout", post(logout))
         .route("/backchannel-logout", post(backchannel_logout))
-        .route("/{svc}/{*rest}", any(forward))
+        .route("/api/session", get(session))
+        .route("/api/{svc}/{*rest}", any(forward))
+        .fallback(not_found)
         .layer(RequestBodyLimitLayer::new(MAX_BODY))
         .with_state(app)
 }
@@ -65,6 +73,23 @@ fn error(status: StatusCode, message: &str) -> Response {
         serde_json::json!({ "error": message }).to_string(),
     )
         .into_response()
+}
+
+/// Signed out, or the session ended: 401 under `/api/`, never a redirect
+/// (ADR 0018).
+fn not_signed_in() -> Response {
+    error(StatusCode::UNAUTHORIZED, "not signed in")
+}
+
+fn unavailable() -> Response {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "sign-in is unavailable; try again shortly",
+    )
+}
+
+async fn not_found() -> Response {
+    error(StatusCode::NOT_FOUND, "not found")
 }
 
 fn cookie_name(app: &App) -> &'static str {
@@ -408,6 +433,58 @@ impl App {
     }
 }
 
+/// `GET /api/session`'s answer (ADR 0018).
+#[derive(Debug, PartialEq, Serialize)]
+pub struct SessionBody {
+    namuroh_uid: String,
+    groups: Vec<String>,
+}
+
+/// The user's `namuroh_uid` and groups (ADR 0005), read from the session's
+/// own access token without checking it again: the gateway took it from the
+/// issuer's token endpoint itself, over TLS, at sign-in or a refresh, and no
+/// browser ever holds it. `None` when it names no user. No `groups` claim
+/// is no groups.
+pub fn session_body(access: &str) -> Option<SessionBody> {
+    #[derive(Deserialize)]
+    struct Claims {
+        namuroh_uid: Option<String>,
+        #[serde(default)]
+        groups: Vec<String>,
+    }
+    let c: Claims = unchecked_claims(access)?;
+    Some(SessionBody {
+        namuroh_uid: c.namuroh_uid.filter(|u| !u.is_empty())?,
+        groups: c.groups,
+    })
+}
+
+/// Who is signed in, so the app can show the admin area to the admin group.
+/// A hint, not a guard: each service checks its own token's group (ADR 0007).
+/// The session is refreshed first if need be, as for a forwarded request.
+async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Some(id) = session_id(&headers, cookie_name(&app)) else {
+        return not_signed_in();
+    };
+    let s = match app.current(&id).await {
+        Ok(s) => s,
+        Err(NoSession::SignIn) => return not_signed_in(),
+        Err(NoSession::Unavailable) => return unavailable(),
+    };
+    match session_body(&s.access.value) {
+        Some(body) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(body),
+        )
+            .into_response(),
+        None => {
+            tracing::error!("the session's access token names no user");
+            error(StatusCode::BAD_GATEWAY, "the session names no user")
+        }
+    }
+}
+
 /// Forwards a request to a service, with a token for that service alone and
 /// nothing else from the browser: no cookies, no other headers (ADR 0006).
 /// `Content-Type` and `Accept` go along so bodies keep their meaning (#31).
@@ -430,32 +507,17 @@ async fn forward(
         .query()
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
-    let sign_in = || {
-        if parts.method == Method::GET || parts.method == Method::HEAD {
-            let here = format!("/{svc}/{rest}{query}");
-            let return_to: String = url::form_urlencoded::byte_serialize(here.as_bytes()).collect();
-            Redirect::to(&format!("/login?return_to={return_to}")).into_response()
-        } else {
-            error(StatusCode::UNAUTHORIZED, "not signed in")
-        }
-    };
     let Some(id) = session_id(&parts.headers, cookie_name(&app)) else {
-        return sign_in();
-    };
-    let unavailable = || {
-        error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "sign-in is unavailable; try again shortly",
-        )
+        return not_signed_in();
     };
     let session = match app.current(&id).await {
         Ok(s) => s,
-        Err(NoSession::SignIn) => return sign_in(),
+        Err(NoSession::SignIn) => return not_signed_in(),
         Err(NoSession::Unavailable) => return unavailable(),
     };
     let token = match app.service_token(&id, &session, service).await {
         Ok(t) => t,
-        Err(NoSession::SignIn) => return sign_in(),
+        Err(NoSession::SignIn) => return not_signed_in(),
         Err(NoSession::Unavailable) => return unavailable(),
     };
 
@@ -500,7 +562,7 @@ mod tests {
 
     #[test]
     fn local_paths_only() {
-        assert_eq!(local_path("/whoami/me?x=1"), "/whoami/me?x=1");
+        assert_eq!(local_path("/me?x=1"), "/me?x=1");
         for bad in [
             "https://evil.example/",
             "//evil.example/",
@@ -537,7 +599,7 @@ mod tests {
         PendingLogin {
             verifier: "v".into(),
             nonce: "n".into(),
-            return_to: "/whoami/me".into(),
+            return_to: "/me".into(),
         }
     }
 
@@ -605,6 +667,84 @@ mod tests {
             session_id(&h, "namuroh_session"),
             None,
             "an ID that isn't 256 bits"
+        );
+    }
+
+    async fn body(r: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn signed_out_is_401_never_a_redirect() {
+        // ADR 0018: a fetch that followed a redirect would end at Keycloak's
+        // origin and fail without a status.
+        let r = not_signed_in();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        assert!(r.headers().get(header::LOCATION).is_none());
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(
+            body(r).await,
+            serde_json::json!({ "error": "not signed in" })
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_paths_get_the_error_shape() {
+        let r = not_found().await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body(r).await, serde_json::json!({ "error": "not found" }));
+    }
+
+    fn jwt(claims: serde_json::Value) -> String {
+        let part = |v: &serde_json::Value| URL_SAFE_NO_PAD.encode(v.to_string());
+        format!(
+            "{}.{}.signature",
+            part(&serde_json::json!({ "alg": "RS256" })),
+            part(&claims)
+        )
+    }
+
+    #[test]
+    fn session_from_the_access_token() {
+        let uid = "0b7c1d9e-3f42-4a8e-9c1d-2e5f6a7b8c9d";
+        assert_eq!(
+            session_body(&jwt(serde_json::json!({
+                "namuroh_uid": uid, "groups": ["whoami", "admin"], "sub": uid, "email": "x@example.invalid",
+            }))),
+            Some(SessionBody {
+                namuroh_uid: uid.into(),
+                groups: vec!["whoami".into(), "admin".into()],
+            })
+        );
+        // In no group: Keycloak may leave the claim out.
+        assert_eq!(
+            session_body(&jwt(serde_json::json!({ "namuroh_uid": uid }))),
+            Some(SessionBody {
+                namuroh_uid: uid.into(),
+                groups: vec![]
+            })
+        );
+        for bad in [
+            jwt(serde_json::json!({ "groups": ["admin"] })),
+            jwt(serde_json::json!({ "namuroh_uid": "", "groups": [] })),
+            jwt(serde_json::json!({ "namuroh_uid": uid, "groups": "admin" })),
+            "not a token".to_string(),
+            "a.!!!.c".to_string(),
+        ] {
+            assert_eq!(session_body(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn session_body_shape() {
+        let b = SessionBody {
+            namuroh_uid: "u".into(),
+            groups: vec!["admin".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&b).unwrap(),
+            serde_json::json!({ "namuroh_uid": "u", "groups": ["admin"] })
         );
     }
 }

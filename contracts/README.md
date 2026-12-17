@@ -1,6 +1,6 @@
 # contracts
 
-Each service's API, in `contracts/<service>/`: `contract.json` (the shapes, JSON Schema 2020-12) and `openapi.yaml` (the endpoints). Services generate their types from these at build time (ADR 0008). Layout: ADR 0012.
+Each service's API, in `contracts/<service>/`: `contract.json` (the shapes, JSON Schema 2020-12) and `openapi.yaml` (the endpoints). Services generate their types from these at build time (ADR 0008), and so does the app (`services/app/`) for each contract it calls, as a named build context, `contract-<service>`, without committing them (ADR 0018); a change to a contract rebuilds the app too. Layout: ADR 0012.
 
 ## Changing a contract
 

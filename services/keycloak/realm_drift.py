@@ -1,7 +1,7 @@
 """Production's realm is the local one minus its test-only parts (#92):
   python3 services/keycloak/realm_drift.py
-The local realm adds test users (alice, carol) and the local-check client,
-which never belong in a real environment. Both hold the user drill, disabled
+The local realm adds test users (alice, carol, bob) and the local-check
+client, which never belong in a real environment. Both hold the user drill, disabled
 and with no password, which only the restore drill enables, on its copy
 (ADR 0009). Anything else that differs is
 drift: change both files, or name the difference here. The master realm's
@@ -17,7 +17,7 @@ from pathlib import Path
 
 REALMS = Path(__file__).with_name("realm")
 TEST_ONLY_CLIENTS = {"local-check"}
-TEST_ONLY_USERS = {"alice", "carol"}
+TEST_ONLY_USERS = {"alice", "carol", "bob"}
 
 
 def production_from(local: dict) -> dict:

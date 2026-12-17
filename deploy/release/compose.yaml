@@ -155,10 +155,23 @@ services:
       timeout: 3s
       retries: 30
 
+  # The single-page app's server (ADR 0018): Caddy's stock image serving the
+  # built and pre-rendered files, on the project's network only. The front
+  # door sends it every path but the gateway's.
+  app:
+    image: ${IMAGE_APP:?}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # The front door (ADR 0017): Caddy, the only thing on ports 80 and 443,
   # with certificates from Let's Encrypt alone (ADR 0014), kept in its
   # volume. Inside the network the public names point at it, so the gateway
-  # reaches Keycloak's issuer as a browser does.
+  # reaches Keycloak's issuer as a browser does. The site's name is split by
+  # path between the gateway and the app (ADR 0018).
   proxy:
     image: ${IMAGE_PROXY:?}
     restart: unless-stopped

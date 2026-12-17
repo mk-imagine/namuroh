@@ -88,9 +88,11 @@ def groups():
     return sorted(g["name"] for g in admin_get("/groups"))
 
 
-# A setting the realm file names, and its value there (test.sh mounts the
-# local realm file at /realm.json).
-FILE_LIFESPAN = json.loads(Path("/realm.json").read_text())["accessTokenLifespan"]
+# A setting the realm file names, and its value there, and its groups
+# (test.sh mounts the local realm file at /realm.json).
+FILE = json.loads(Path("/realm.json").read_text())
+FILE_LIFESPAN = FILE["accessTokenLifespan"]
+FILE_GROUPS = sorted(g["name"] for g in FILE["groups"])
 # A key provider added by hand, as the signing key's rotation adds one
 # (deploy/README.md, "Rotating Keycloak's signing key"). The file names no keys.
 KEY_PROVIDER = "rotation-check"
@@ -107,10 +109,10 @@ if phase == "start":
     check(status == 200, f"alice signs in: {status}")
     (STATE / "refresh").write_text(body["refresh_token"])
     (STATE / "gateway-id").write_text(gateway_id())
-    check(groups() == ["whoami"], f"groups before: {groups()}")
+    check(groups() == FILE_GROUPS, f"groups before: {groups()}, want {FILE_GROUPS}")
 elif phase in ("changed", "restored"):
     changed = phase == "changed"
-    want_groups = ["notes", "whoami"] if changed else ["whoami"]
+    want_groups = sorted(FILE_GROUPS + ["notes"]) if changed else FILE_GROUPS
     want_name = "namuroh (changed)" if changed else "namuroh"
     check(groups() == want_groups, f"groups: {groups()}, want {want_groups}")
     name = admin_get("").get("displayName")

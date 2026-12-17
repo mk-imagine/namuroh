@@ -174,7 +174,7 @@ Always Free's Arm allowance is used up by the one VM, so a new VM can't be built
    - **Reboot** if `base.sh` asked. The deployer's next run repairs what the reboot empties: the secrets in `/run`, and the services.
 7. **Check:**
    - the deployer's journal: `running <record>`, migrations "nothing to apply";
-   - `/login` answers 303, Keycloak's discovery 200, the admin console 404, `/whoami/me` 303;
+   - `/login` answers 303, Keycloak's discovery 200, the admin console 404, `/` 200 (the app) and `/api/whoami/me` 401 (the gateway, signed out);
    - a session from before the loss still works, if there was one;
    - one run each of `namuroh-keepalive` and `namuroh-backup-check` passes, the check's drill age counting from the last pass before the loss, not from the rebuild;
    - every alarm is OK again.

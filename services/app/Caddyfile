@@ -1,0 +1,40 @@
+# The app's own server (ADR 0018): static files only, behind the front door
+# (services/proxy), which has TLS, HSTS and the rate limits. No admin API.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	root * /srv
+	header -Server
+	# Vite emits no inline script, so nothing but the site's own files runs.
+	header Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+	header X-Content-Type-Options nosniff
+	header Referrer-Policy same-origin
+
+	# Vite's files carry a hash in their names: cached a year. Everything else
+	# is HTML, checked each visit, so a new release shows at once.
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@html not path /assets/*
+	header @html Cache-Control "no-cache"
+
+	# The admin area has no file per address: every path under it is the
+	# bare shell, and the app renders it.
+	@admin path /admin /admin/*
+	rewrite @admin /_shell.html
+
+	# A pre-rendered file for the address, or a real 404.
+	try_files {path} {path}/index.html
+	# The shell and the not-found page are only ever rewritten to.
+	@internal expression `{http.request.orig_uri.path} in ["/_shell.html", "/404.html"]`
+	error @internal 404
+	file_server
+
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+}

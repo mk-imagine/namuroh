@@ -112,7 +112,8 @@ pub fn origin(url: &str) -> Result<String, String> {
 
 /// `SERVICES`: `name=audience@url`, comma-separated, such as
 /// `whoami=whoami@http://whoami:8080`. Names are lowercase words with hyphens,
-/// since they're the first segment of every path the gateway forwards.
+/// since each is the segment after `/api/` in the paths the gateway forwards;
+/// `session` is the gateway's own `/api/session` (ADR 0018).
 pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
     let mut out = HashMap::new();
     for entry in s.split(',').map(str::trim).filter(|e| !e.is_empty()) {
@@ -126,10 +127,7 @@ pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
             && name
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            && !matches!(
-                name,
-                "login" | "callback" | "logout" | "backchannel-logout" | "healthz"
-            );
+            && name != "session";
         if !valid_name {
             return Err(format!("SERVICES: {name:?} isn't a usable service name"));
         }
@@ -219,7 +217,7 @@ mod tests {
             "whoami",
             "whoami=whoami",
             "Whoami=whoami@http://x",
-            "login=x@http://x",
+            "session=x@http://x",
             "a=@http://x",
             "a=b@not a url",
             "a=b@http://x,a=c@http://y",

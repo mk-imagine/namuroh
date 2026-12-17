@@ -3,7 +3,7 @@
 #
 #   tools/stack.sh up         start it from empty: the database, the migrations,
 #                             Keycloak's owner run, Keycloak and its realm,
-#                             then whoami, Caddy, Redis and the gateway
+#                             then whoami, the app, Caddy, Redis and the gateway
 #   tools/stack.sh down       stop it and delete everything it held
 #   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
 #                             *_SECRET compose.yaml uses and FILE lacks, and
@@ -55,12 +55,12 @@ case "${1:-}" in
     compose up -d --wait keycloak
     compose --profile deploy run --rm keycloak-config
     compose up -d whoami
-    compose up -d --wait proxy
+    compose up -d --wait app proxy
     compose --profile deploy run --rm proxy-ca
     compose up -d --wait redis gateway
     echo "Oracle Free: 127.0.0.1:$(compose port db 1521 | cut -d: -f2), service FREEPDB1"
     echo "  (SYSTEM's password is ORACLE_PASSWORD in .env)"
-    echo "Inside the stack's network, through Caddy: https://namuroh.test (the gateway) and" \
+    echo "Inside the stack's network, through Caddy: https://namuroh.test (the app and the gateway) and" \
       "https://auth.namuroh.test (Keycloak), certificates from Caddy's own CA" ;;
   down)
     compose --profile deploy down --volumes --remove-orphans ;;
