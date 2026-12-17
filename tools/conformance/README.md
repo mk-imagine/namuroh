@@ -19,6 +19,13 @@ The checks come from the service's contract (`contracts/<name>/`), so a new oper
 - **A key rotation** (item 9): a token under a key the issuer has only just published is accepted, with no restart. It is the suite's only unknown key ID, since a service may refresh for one only once a minute.
 - **The response matches the contract,** for a new user with no data. This catches an empty list sent as `null` instead of `[]`.
 
+Every public operation (`security: []`) gets:
+- **An answer with no token,** 2xx and matching the contract.
+
+A path parameter (`/pages/{slug}`) takes its value from the parameter's `example` (or its schema's `examples`), and must have one. Every operation with one gets, with a valid token if it's secured:
+- **400 with the error shape,** if the operation lists 400, for each value that breaks the parameter's schema by one rule: its pattern, its length limits, and each value of a `not: {enum}` (reserved words).
+- **404 with the error shape,** if it lists 404, for a valid value that names nothing.
+
 Every operation that takes a body gets, with a valid token (ADR 0008):
 - **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one; also for a body that isn't JSON, two JSON values, and an empty body.
 - **Accepted:** a valid body with a field the service doesn't know, since schemas stay open.
@@ -29,7 +36,7 @@ Afterward, `run.sh` checks that the service's log holds none of the tokens the s
 
 ## Adding a service
 
-Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Paths with parameters (`/notes/{id}`) need example values, which the suite doesn't support yet; it stops with a message when it meets one.
+Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Give each path parameter an `example` that names something the service has when the suite runs, such as a seeded row; the suite stops with a message when one has none.
 
 ## Mutation checks, 2026-12-13
 

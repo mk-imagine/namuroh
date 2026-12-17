@@ -28,6 +28,7 @@ ENV = os.environ
 CONTRACT = Contract(Path(ENV["CONTRACT_DIR"]))
 OPERATIONS = CONTRACT.operations()
 SECURED = [op for op in OPERATIONS if op.secured]
+PUBLIC = [op for op in OPERATIONS if not op.secured]
 WITH_BODY = [op for op in SECURED if op.request is not None]
 # Every token the suite sends, for run.sh's check that the service never logs one.
 SENT = Path(ENV.get("SENT_TOKENS", str(issuer.KEYS_DIR / "sent-tokens.txt")))
@@ -43,16 +44,18 @@ class Response:
         return json.loads(self.raw)
 
 
-def call(op, token: str | None = None, body=..., header: str | None = None) -> Response:
+def call(op, token: str | None = None, body=..., header: str | None = None,
+         params: dict | None = None) -> Response:
     """Sends one request for an operation. body=... sends a valid body when the
-    operation takes one; a token is sent as a bearer token unless header says how."""
+    operation takes one; a token is sent as a bearer token unless header says how.
+    Path parameters are the contract's examples, unless params gives others."""
     if body is ...:
         body = valid_value(CONTRACT, op.request) if op.request else None
         send = op.request is not None
     else:
         send = True
     data = json.dumps(body).encode() if send else None
-    req = urllib.request.Request(ENV["TARGET_URL"] + op.path, data=data, method=op.method.upper())
+    req = urllib.request.Request(ENV["TARGET_URL"] + op.concrete(**(params or {})), data=data, method=op.method.upper())
     if data is not None:
         req.add_header("Content-Type", "application/json")
     if header is not None:
