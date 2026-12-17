@@ -1,6 +1,6 @@
 # ADR 0018: The single-page app, and how it is served
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out.
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out. **Revised 2026-12-17 by ADR 0020:** a service's declared public reads pass the gateway with no sign-in.
 **Spike:** spa-serving. Results in `spikes/spa-serving/README.md`.
 
 ## Context
@@ -30,7 +30,7 @@ The Phase 2 plan makes the public site a single-page app, served as a service of
 - These paths are reserved: no app route or page uses them.
 
 **The gateway serves the services under `/api/{service}/`** (revises ADR 0006, item 4).
-- Signed out, a call under `/api/` gets 401 with the error shape, never a redirect. A redirect followed by `fetch` ends at Keycloak's origin and fails without a status.
+- Signed out, a call under `/api/` gets 401 with the error shape, never a redirect, except a service's declared public reads (revision 2026-12-17, ADR 0020), such as a published page at `/api/pages/published/{slug}`. A redirect followed by `fetch` ends at Keycloak's origin and fails without a status.
 - The app sends the user to `/login?return_to=<its path>` as a full page load.
 - Sign-out is a POST from a form, not a link (ADR 0006, item 6); the app sends it with `fetch`, then loads `/` (revision 2026-12-17).
 - On a 401 from the API, or a signed-out visit to a page that needs sign-in, the app goes to the home page with a signed-out notice and a sign-in link back to that page (decided 2026-12-17).

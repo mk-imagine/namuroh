@@ -1,6 +1,6 @@
 # ADR 0019: Pre-rendering published pages
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17.
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0020:** the pages service's paths.
 **Spike:** prerender. Results in `spikes/prerender/README.md`.
 **Revises:** ADR 0018's Open section, "Pre-rendering at publish time" (#195).
 
@@ -13,7 +13,7 @@ The Phase 2 plan pre-renders pages, and later blog posts, when they are publishe
 **A renderer, `app-render`, built from the app's own source** (`services/app/`, its Dockerfile's `render` target).
 - It shares the build stage with the app's server image, so both come from one commit and are released together (`tools/release/images.json`: same context and paths). They agree on components, template and asset names by construction.
 - Node (`node:26-trixie-slim`, pinned by digest) runs `render/server.ts` and the server-side bundle, built with `ssr.noExternal` so it needs no `node_modules`.
-- **It is the only writer of the published files, and holds no page data.** `POST /render/{slug}` reads `GET /pages/{slug}` from the pages service and writes the file, or removes it on 404. `POST /rebuild` writes every published page and removes files for any other address. Requests run one at a time, in order, so a rebuild's older copy never overwrites a newer publish.
+- **It is the only writer of the published files, and holds no page data.** `POST /render/{slug}` reads `GET /published/{slug}` from the pages service and writes the file, or removes it on 404. `POST /rebuild` writes every published page and removes files for any other address. Requests run one at a time, in order, so a rebuild's older copy never overwrites a newer publish.
 - Internal only: no route through Caddy. A caller can only ask it to bring a file up to date, so it checks no token. It reads only the pages service's public reads: no database session.
 - It rebuilds at start (each deploy, and an empty volume after a VM rebuild or restore), retrying until the pages service answers, and every 10 minutes.
 - **Why not the others:**
@@ -34,7 +34,7 @@ The Phase 2 plan pre-renders pages, and later blog posts, when they are publishe
 **The page's data travels in its file.**
 - Each page's file carries the page as `<script type="application/json" id="page-data">`, with `<` written `<`. It isn't run, so the CSP allows it. The not-found file carries `<script type="application/json" id="page-missing">`.
 - The app's first render uses it, with no fetch.
-- **Once running, the app fetches a page's Markdown** (`GET /api/pages/pages/{slug}`) and renders it with the same components as the renderer, so the two can't drift. This costs marked in the browser: the script is 27 kB gzipped, against 8.6 kB without it.
+- **Once running, the app fetches a page's Markdown** (`GET /api/pages/published/{slug}`) and renders it with the same components as the renderer, so the two can't drift. This costs marked in the browser: the script is 27 kB gzipped, against 8.6 kB without it.
 - **Why not pre-rendered fragments:** two render paths in the browser (injected HTML, and demonstrations mounted into it by query), and a service's HTML put straight into the page.
 
 **Markdown is rendered to Preact elements.**
