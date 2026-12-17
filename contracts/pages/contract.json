@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pages",
+  "description": "The shapes the pages service sends and receives (ADR 0008, ADR 0019). Every type is under $defs. Schemas stay open: readers ignore fields they don't know.",
+  "$defs": {
+    "Slug": {
+      "description": "A page's address, one path segment: /{slug} on the site. Reserved, so no page can take their address (ADR 0019): the app's own routes (admin, me, quakes, lottery), the gateway's paths (api, login, callback, logout, backchannel-logout, healthz) and the app's server's own (assets). The app's build fails unless this list covers its routes (check-reserved).",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "admin", "api", "assets", "backchannel-logout", "callback", "healthz",
+          "login", "logout", "lottery", "me", "quakes"
+        ]
+      }
+    },
+    "Page": {
+      "description": "A published page, as GET /pages/{slug} answers it to anyone. Its title is the page's h1; its Markdown's headings start at h2 (ADR 0019).",
+      "type": "object",
+      "required": ["slug", "title", "description", "markdown", "updated_at"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300, "description": "One or two sentences, for link previews and search engines." },
+        "markdown": { "type": "string", "minLength": 1, "maxLength": 200000 },
+        "updated_at": { "type": "string", "format": "date-time", "description": "When the page last changed." }
+      }
+    },
+    "PageSummary": {
+      "description": "A page in the admin area's list, published or not.",
+      "type": "object",
+      "required": ["slug", "title", "published", "updated_at"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "published": { "type": "boolean", "description": "Whether anyone can read it. A draft answers 404 to GET /pages/{slug}." },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "PageList": {
+      "description": "Every page, published or not, by slug, at most 200. From GET /pages, for the admin group.",
+      "type": "object",
+      "required": ["pages"],
+      "properties": {
+        "pages": { "type": "array", "items": { "$ref": "#/$defs/PageSummary" }, "maxItems": 200 }
+      }
+    },
+    "Error": {
+      "description": "Why a request was refused or failed. Never holds the token.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "type": "string" }
+      }
+    }
+  }
+}
