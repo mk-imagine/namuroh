@@ -1,6 +1,6 @@
 # ADR 0018: The single-page app, and how it is served
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17.
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195).
 **Spike:** spa-serving. Results in `spikes/spa-serving/README.md`.
 
 ## Context
@@ -76,13 +76,7 @@ The spike left the gateway unchanged: Caddy stripped `/api`, and the app held ba
 
 ## Open
 
-- **Pre-rendering at publish time** (#195):
-  - **Asset hashes.** Each file names `/assets/index-<hash>.js`, so files rendered for one release point at assets the next no longer has. Re-render before the new image serves, or keep old assets. The renderer also needs the release's `index.html` template and server-side bundle, which ties it to the app's image.
-  - **Page data inside the file.** Hydration needs the client's first render to match the HTML, so a page's data travels in the file (for example `<script type="application/json">`, which the CSP allows), not from a fetch.
-  - **Where the files live.** On a volume, Caddy can mount it beside the image's files (say `/srv/published`) and add `/published{path}/index.html` to `try_files`.
-  - **Reserved slugs.** Pages share the root with the app's routes (`/me`, `/admin`, `/quakes`) and the gateway's paths (`/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz`, `/api`); the pages service refuses them.
-  - **Trailing slashes.** `/hello/` also answers 200 with the same page: a canonical link or a redirect.
-  - **Deleted pages.** A deleted page's file goes, and a rebuild of the cache drops stale files, so a missing page falls through to 404.
+- **Pre-rendering at publish time:** *Decided in ADR 0019* (#195).
 - **`/api/session`'s shape,** decided with the admin area in Stage 1.
 - **The contracts check** (`tools/contracts/check.sh`) assumes one contract per service folder; the app consumes several.
 - **Whether `/backchannel-logout` stays reachable through Caddy:** only Keycloak, inside the network, calls it.

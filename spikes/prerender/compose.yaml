@@ -1,0 +1,61 @@
+# The spike (#195), a Compose project of its own: the pages stand-in, the
+# renderer and the app's server, which share the published volume. RELEASE
+# picks the app's build (v1, v2) for the redeploy check; KEEP_ASSETS=0 is a
+# mutation.
+services:
+  pages:
+    build:
+      context: pages
+      additional_contexts:
+        contract: contract
+    environment:
+      RENDER_URL: http://render:8080
+    healthcheck: &node-health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  render:
+    build:
+      context: app
+      target: render
+      additional_contexts:
+        contract: contract
+      args:
+        RELEASE: ${RELEASE:-v1}
+    image: prerender-spike-render:${RELEASE:-v1}
+    environment:
+      PAGES_URL: http://pages:8080
+      SITE_ORIGIN: https://namuroh.test
+      KEEP_ASSETS: ${KEEP_ASSETS:-1}
+    volumes:
+      - published:/published
+    depends_on:
+      pages:
+        condition: service_healthy
+    healthcheck: *node-health
+
+  app:
+    build:
+      context: app
+      additional_contexts:
+        contract: contract
+      args:
+        RELEASE: ${RELEASE:-v1}
+    image: prerender-spike-app:${RELEASE:-v1}
+    volumes:
+      - published:/srv/_published:ro
+    # Not "app" to the browser: .app is on Chromium's HSTS preload list, so
+    # http://app:8080 is forced to HTTPS.
+    networks:
+      default:
+        aliases: [namuroh.test]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  published:

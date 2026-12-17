@@ -23,4 +23,5 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
 | [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-14 |
 | [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-14 |
-| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted |
+| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-17 |
+| [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted |
