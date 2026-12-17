@@ -1,0 +1,36 @@
+# app
+
+The single-page app (ADR 0018): Preact with preact-iso, in TypeScript, built by Vite. Its routes known at build time are pre-rendered; Caddy's stock image, pinned by digest, serves the files. The front door (`services/proxy/`) sends it every path on the site's name but the gateway's. It calls the services through the gateway at `/api/{service}/`, on the same origin, so the browser sends the session cookie itself; the app holds no token.
+
+## Routes
+
+| Route | What it shows | Its file |
+|---|---|---|
+| `/` | The home page, a placeholder until the pages service (Stage 2) | Pre-rendered |
+| `/me` | The signed-in user, from whoami (`/api/whoami/me`); signed out, a sign-in link; outside whoami's group, whoami's refusal | Pre-rendered, loading |
+| `/admin`, `/admin/*` | The admin area, shown to the `admin` group, from `/api/session`; to others, a sign-in link or a refusal | The bare shell, for every address, not indexed |
+| anything else | The not-found page | Pre-rendered, served with 404 |
+
+The nav offers **sign-in**, a full page load to `/login?return_to=<this page>`, or **sign-out**, a POST to `/logout`, then a fresh load of `/`. The gateway's paths (`/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz`, `/api/…`) are reserved: no route uses them, and the router leaves links to them to the browser.
+
+**The admin area is a hint, not a guard.** `GET /api/session` gives the user's `namuroh_uid` and groups; each service the area calls still checks the group itself (ADR 0007).
+
+**Hydration.** A pre-rendered file carries preact-iso's `isodata` marker, and the app hydrates it in place; the shell has none, so the app renders into it. Anything that depends on the user, such as the nav's sign-in or the session, starts as "loading" on both sides and loads in the browser, so the first render matches the file.
+
+## Files
+
+- `src/app.tsx`: the routes. `src/nav.tsx`, `src/session.tsx` (`/api/session`, and who sees the admin area), `src/api.ts` (calls through the gateway; a body is cast to its contract's type, not checked, ADR 0008 rule 3), `src/pages/`.
+- `src/prerender.tsx`, `prerender.mjs`: at build time, the same components render each route in `routes` to a complete HTML file, with its own title and description, plus `404.html` and `_shell.html`. Pages' publish-time files are #195's.
+- `Caddyfile`, the app's server: a pre-rendered file for the address, the shell for `/admin/*`, or the not-found page with 404; `/404.html` and `/_shell.html` aren't addresses of their own. HTML `no-cache`; Vite's hashed assets a year, `immutable`. A CSP of `default-src 'self'` (Vite emits no inline script), `nosniff`. TLS, HSTS and the rate limits are the front door's.
+- `Dockerfile`: `deps`; `gen`, each contract's types (json-schema-to-typescript, ADR 0008's settings) into `src/contract/`, never committed; `test`, `tsc`; `build`, after the type check: Vite, its server-side bundle, then the pre-render; and the runtime.
+
+Each contract it calls is a named build context, `contract-<service>`: `--build-context contract-whoami=contracts/whoami`. A new one goes in this Dockerfile's `gen` stage, `compose.yaml`, `tools/release/images.json` (its `build_contexts` and `paths`) and CI's `app` path filter.
+
+## Tests
+
+```sh
+docker build --target test --build-context contract-whoami=contracts/whoami services/app   # tsc
+tools/browser/test.sh   # the app in the local stack, through Caddy: test_app.py, and test_browser.py's sign-ins
+```
+
+`package-lock.json` is made in the build's Node image: `docker run --rm -v "$PWD/services/app:/app" -w /app node:26-trixie-slim@sha256:… npm install --package-lock-only --ignore-scripts`.
