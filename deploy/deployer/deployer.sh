@@ -26,11 +26,12 @@
 #      in-memory folder (ADR 0013); NAME.version, NAME's Vault version
 #      number, from the same read (#169);
 #   4. refuses to go on if a container can reach the metadata endpoint;
-#   5. holds Keycloak back if its version differs from its schema's, until
-#      #94's schema backup exists;
-#   6. runs the migrations, then Keycloak's owner run, Keycloak and its realm,
-#      then each other service, one at a time, each stopped before its new
-#      version starts (ADR 0010).
+#   5. compares Keycloak's version with its schema's: newer is an upgrade;
+#      older can't run on it, so Keycloak is held as it runs;
+#   6. runs the migrations; for an upgrade, a backup of Keycloak's schema
+#      (ADR 0004, #206), which must pass; then Keycloak's owner run,
+#      Keycloak and its realm, then each other service, one at a time, each
+#      stopped before its new version starts (ADR 0010).
 #
 # Settings: DEPLOYER_ENV (default /etc/namuroh/deployer.env), written by the
 # VM's setup script (#126); see deploy/README.md.
@@ -177,6 +178,8 @@ print(json.dumps({"images": dict(line.split() for line in open(sys.argv[1]) if l
   say "rendered the compose file; the allowlist passed"
 }
 
+# newer A B: whether version A sorts after version B (26.10.0 after 26.9.1).
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
 plan() { python3 -I -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$RECORD/plan.json" "$1"; }
 image_of() { sed -n "s/^$1 //p" "$2"; }
 running_record() { cat "$STATE_DIR/current" 2>/dev/null || true; }
@@ -188,6 +191,11 @@ deploy() {
   digest="${record##*@sha256:}"
   RECORD="$STATE_DIR/records/$digest"
   say "deploying $record"
+  # What runs now, read before this deploy rewrites its own record's files,
+  # as a repair or a redeploy of the running record does.
+  previous="$(running_record)"
+  previous_images="$STATE_DIR/records/${previous##*@sha256:}/deploying"
+  if [ -n "$previous" ] && [ -f "$previous_images" ]; then cp "$previous_images" "$WORK/running"; else : > "$WORK/running"; fi
 
   # 1. The record, then each image, from main and signed by our key.
   "$RELEASE_TOOLS/verify.sh" "$PUBLIC_KEY" "$record" >/dev/null 2>"$WORK/err" ||
@@ -257,23 +265,34 @@ deploy() {
     fi
   fi
 
-  # 5. Keycloak's version against its schema's (ADR 0011): an upgrade waits
-  #    for a backup of the schema (#94).
-  keycloak_changed=no
-  previous="$(running_record)"
-  previous_images="$STATE_DIR/records/${previous##*@sha256:}/deploying"
+  # 5. Keycloak's version against its schema's (ADR 0004, ADR 0011): an
+  #    upgrade backs up the schema first (#206); an older Keycloak can't run
+  #    on a newer schema, so the running one is kept.
+  keycloak_changed=no keycloak_backup=no
   if has_service keycloak && has_step keycloak-owner; then
     new="$(image_of keycloak "$RECORD/deploying")"
-    old=""; [ -n "$previous" ] && [ -f "$previous_images" ] && old="$(image_of keycloak "$previous_images")"
+    old="$(image_of keycloak "$WORK/running")"
     if [ "$new" != "$old" ]; then
       want="$(docker image inspect "$new" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
-      have="$(compose --profile deploy run --rm -T --no-deps migrate keycloak-version | tail -1)"
+      [ -n "$want" ] || die "Keycloak's image has no version label; nothing deployed: $new"
+      have="$(compose --profile deploy run --rm -T --no-deps migrate keycloak-version)" ||
+        die "can't read the version Keycloak's schema records; nothing deployed"
+      have="$(printf '%s\n' "$have" | tail -1)"
       if [ "$have" = none ] || [ "$have" = "$want" ]; then
         keycloak_changed=yes
+      elif newer "$want" "$have" && [ "${SKIP_MIGRATIONS:-}" != repair ]; then
+        say "Keycloak $have to $want: its schema is backed up first, after the migrations, then the owner run"
+        keycloak_changed=yes keycloak_backup=yes
+        has_step migrate || die "the record has no migrate step, which backs up Keycloak's schema; nothing deployed"
       elif [ -n "$old" ]; then
-        say "Keycloak $want doesn't match its schema, at $have: keeping Keycloak and keycloak-config as they run (an upgrade waits for a backup of its schema, #94; Keycloak can't go back to an older version)"
+        # A repair restores what ran; an upgrade waits for a deploy.
+        if newer "$want" "$have"; then
+          say "Keycloak $want is newer than its schema, at $have, and a repair restores only what ran: keeping Keycloak and keycloak-config as they run; a deploy of the record upgrades it"
+        else
+          say "Keycloak $want is older than its schema, at $have: keeping Keycloak and keycloak-config as they run (Keycloak can't go back to an older version; going back means restoring the pre-upgrade backup, deploy/README.md)"
+        fi
         grep -v '^keycloak \|^keycloak-config ' "$RECORD/images" > "$RECORD/deploying"
-        grep '^keycloak \|^keycloak-config ' "$previous_images" > "$WORK/kept"
+        grep '^keycloak \|^keycloak-config ' "$WORK/running" > "$WORK/kept"
         cat "$WORK/kept" >> "$RECORD/deploying"
         while read -r name ref; do
           "$RELEASE_TOOLS/verify.sh" "$PUBLIC_KEY" "$ref" >/dev/null 2>"$WORK/err" ||
@@ -281,7 +300,7 @@ deploy() {
         done < "$WORK/kept"
         render "$RECORD/deploying"
       else
-        die "Keycloak's schema is at $have and the record has $want, with no Keycloak running to keep: an upgrade needs #94's schema backup"
+        die "Keycloak's schema is at $have and the record has $want, with no Keycloak running to keep: Keycloak can't go back to an older version"
       fi
     fi
   fi
@@ -294,6 +313,14 @@ deploy() {
   elif has_step migrate; then
     say "migrations"
     compose --profile deploy run --rm -T --no-deps migrate || die "the migrations failed; services left as they were"
+  fi
+  # The pre-upgrade backup (ADR 0004, #206), after the migrations, which
+  # make its procedure, and before anything touches Keycloak. The runner
+  # waits for it, up to 10 minutes, and checks it; a failure stops here.
+  if [ "$keycloak_backup" = yes ]; then
+    say "backing up Keycloak's schema before its upgrade"
+    compose --profile deploy run --rm -T --no-deps migrate pre-upgrade-backup ||
+      die "the backup of Keycloak's schema failed, so no owner run: Keycloak is left as it runs, the services as they were. The next run tries again"
   fi
   if [ "$keycloak_changed" = yes ]; then
     say "Keycloak's owner run"

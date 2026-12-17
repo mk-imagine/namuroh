@@ -18,6 +18,17 @@ case "$1" in
     [ -z "${DUMP_FILE:-}" ] || extra=" dump=$(cat "$DUMP_FILE")@$(cat "$DUMP_VERSION_FILE")"
     echo "$2 $V$extra" >> /events/log ;;
   keycloak-version) cat /events/kc-schema 2>/dev/null || echo none ;;
+  # The pre-upgrade backup of Keycloak's schema (#206): it passes, fails, or
+  # runs out of time, as /events/backup-mode says (ok by default).
+  pre-upgrade-backup)
+    at="$(cat /events/kc-schema)"
+    case "$(cat /events/backup-mode 2>/dev/null || echo ok)" in
+      ok) echo "backup keycloak $at" >> /events/log; echo "backed up: pre-upgrade/keycloak-$at.dmp" ;;
+      fail) echo "backup keycloak $at: failed" >> /events/log
+        echo "error: the pre-upgrade backup keycloak-$at: failed: a migration or another backup holds the run lock" >&2; exit 1 ;;
+      timeout) echo "backup keycloak $at: timed out" >> /events/log
+        echo "error: the backup didn't finish in 600 s; its job may still be running" >&2; exit 1 ;;
+    esac ;;
   # The migrations the schema has and these files don't, as the real
   # runner's `ahead` lists them.
   ahead)
@@ -25,6 +36,11 @@ case "$1" in
     [ "$(printf '%s\n%s\n' "$at" "$V" | sort | tail -1)" = "$V" ] || echo "svc_test/$at.sql" ;;
   owner) echo "$V" > /events/kc-schema; echo "keycloak-owner $V" >> /events/log ;;
   serve)
+    # Keycloak validates its schema, as the real one does: another
+    # version's schema stops it.
+    if [ "$2" = keycloak ] && [ -f /events/kc-schema ] && [ "$(cat /events/kc-schema)" != "$V" ]; then
+      echo "keycloak $V: refused, its schema is at $(cat /events/kc-schema)" >> /events/log; exit 1
+    fi
     extra=""
     [ -z "${SECRET_FILE:-}" ] || extra=" secret=$(cat "$SECRET_FILE") setting=${SETTING:-}"
     echo "$2 $V$extra" >> /events/log
