@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://namuroh.com/contracts/pages-spike/contract.json",
+  "description": "Stands in for contracts/pages (Stage 2): only the shapes the pre-render spike (#195) needs.",
+  "$defs": {
+    "Slug": {
+      "description": "A page's address, one path segment. Reserved: the app's own routes, the gateway's paths and the app's server's own paths (ADR 0018). The app's build checks this list covers its routes.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "admin", "api", "assets", "backchannel-logout", "callback", "healthz",
+          "login", "logout", "lottery", "me", "quakes"
+        ]
+      }
+    },
+    "Page": {
+      "description": "A published page, as GET /pages/{slug} answers it.",
+      "type": "object",
+      "required": ["slug", "title", "description", "markdown"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 300 },
+        "markdown": { "type": "string", "maxLength": 200000 }
+      }
+    }
+  }
+}
