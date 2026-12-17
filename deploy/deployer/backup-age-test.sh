@@ -1,7 +1,8 @@
 #!/bin/sh
 # shellcheck disable=SC2329,SC2016 # helpers run through check; $1 and $2 are the inner shell's
 # Tests backup-age.sh with a stand-in for Oracle's CLI, offline: the newest
-# dump's age across nightly/ and monthly/, logs ignored; 9999 with no dump;
+# dump's age across nightly/ and monthly/, logs and pre-upgrade/ ignored
+# (#206); 9999 with no dump;
 # nothing posted, and a failure, when the listing fails; a refusal of a
 # BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, and the
 # keep-alive's, in hours, each since its last pass or, before one, its
@@ -70,6 +71,11 @@ cat > "$WORK/l/monthly.json" <<JSON
 {"data": [{"name": "monthly/namuroh-a.dmp", "time-created": "$(ago 300)"}]}
 JSON
 run; check "the newest dump across both folders, 5 hours old; a newer log ignored" near 5
+cat > "$WORK/l/pre-upgrade.json" <<JSON
+{"data": [{"name": "pre-upgrade/keycloak-26.8.2-a.dmp", "time-created": "$(ago 1)"}]}
+JSON
+run; check "a newer pre-upgrade backup of Keycloak's schema alone: ignored" near 5
+rm "$WORK/l/pre-upgrade.json"
 rm "$WORK/l/nightly.json"
 run; check "only a monthly dump, 300 hours old" near 300
 rm "$WORK/l/monthly.json"

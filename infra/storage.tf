@@ -39,7 +39,9 @@ resource "oci_objectstorage_bucket" "backups" {
 }
 
 # Two tiers (ADR 0009, #49): each night's dump under nightly/, and the first
-# good one of each month under monthly/ too, each folder with its own rule.
+# good one of each month under monthly/ too; and the backup of Keycloak's
+# schema before each upgrade, under pre-upgrade/ (ADR 0004, #206). Each
+# folder has its own rule.
 resource "oci_objectstorage_object_lifecycle_policy" "backups" {
   namespace = data.oci_objectstorage_namespace.ns.namespace
   bucket    = oci_objectstorage_bucket.backups.name
@@ -65,6 +67,18 @@ resource "oci_objectstorage_object_lifecycle_policy" "backups" {
     target      = "objects"
     object_name_filter {
       inclusion_prefixes = ["monthly/"]
+    }
+  }
+
+  rules {
+    name        = "delete-old-pre-upgrade-backups"
+    action      = "DELETE"
+    is_enabled  = true
+    time_amount = var.backup_pre_upgrade_days
+    time_unit   = "DAYS"
+    target      = "objects"
+    object_name_filter {
+      inclusion_prefixes = ["pre-upgrade/"]
     }
   }
 }
