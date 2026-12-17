@@ -18,10 +18,17 @@ It checks, through one run as the nightly job runs it:
   and backup_log's password_version, both MIG_BACKUP_DUMP_VERSION;
 - its header says compressed and encrypted, metadata and data;
 - fetched back, it can't be read without the dump password, and can with it;
-- the database can't overwrite or delete a backup (#49).
+- the database can't overwrite or delete a backup (#49);
+- the pre-upgrade backup of Keycloak's schema (#206), through the runner as
+  the deployer runs it, which checks what it uploaded itself: under
+  pre-upgrade/ alone, with its .log, .json and .version, no local copies;
+  encrypted, and with the dump password, Keycloak's users and no other.
+  It needs Keycloak's schema, as namuroh-dev's owner run left it.
 """
 
 import os
+import re
+import subprocess
 import sys
 import time
 
@@ -189,6 +196,37 @@ with oracledb.connect(user=os.environ["ADMIN_USER"], password=os.environ["ADMIN_
             check(True, f"a delete of a backup is refused: {str(e).splitlines()[0][:60]}")
     finally:
         delete_local(cur, local, "check-nopw.sql", "check-pw.sql")
+
+    # The pre-upgrade backup (#206), as the deployer runs it.
+    t0 = time.time()
+    got = subprocess.run([sys.executable, "/app/migrate.py", "pre-upgrade-backup"], capture_output=True, text=True,
+                         timeout=900)
+    found = re.search(r"backed up: pre-upgrade/(keycloak-\S+)\.dmp", got.stdout)
+    check(got.returncode == 0 and found is not None,
+          f"a pre-upgrade backup, in {time.time() - t0:.0f} s, its own checks passed: {got.stdout.strip()} {got.stderr.strip()}")
+    if found:
+        pre = found.group(1)
+        cur.execute("""select object_name from dbms_cloud.list_objects('OCI$RESOURCE_PRINCIPAL', :b)
+                        where object_name like '%/' || :n || '.%' order by 1""", b=BUCKET, n=pre)
+        names = [r[0] for r in cur.fetchall()]
+        check(names == [f"pre-upgrade/{pre}.{x}" for x in ("dmp", "json", "log", "version")],
+              f"  ... under pre-upgrade/ alone, with its log, fingerprint and version: {names}")
+        cur.execute("select count(*) from table(dbms_cloud.list_files('DATA_PUMP_DIR')) where object_name like :n || '%'",
+                    n=pre)
+        check(cur.fetchone()[0] == 0, "  ... no local copies left")
+        local = f"check-{pre}.dmp"
+        cur.execute("""begin dbms_cloud.get_object(credential_name => 'OCI$RESOURCE_PRINCIPAL', object_uri => :u,
+                         directory_name => 'DATA_PUMP_DIR', file_name => :f); end;""",
+                    u=f"{BUCKET}pre-upgrade/{pre}.dmp", f=local)
+        try:
+            refused = sqlfile(cur, local, "check-pre-nopw.sql", None)
+            check("ORA-39174" in refused, "  ... unreadable without the dump password")
+            state = sqlfile(cur, local, "check-pre-pw.sql", DUMP_PW)
+            ddl = read_file(cur, "check-pre-pw.sql") if state == "COMPLETED" else ""
+            check(state == "COMPLETED" and 'CREATE USER "SVC_KEYCLOAK"' in ddl and 'CREATE USER "SVC_KEYCLOAK_APP"' in ddl
+                  and '"SVC_WHOAMI"' not in ddl, f"  ... readable with it: Keycloak's users, and no other: {state.splitlines()[-1]}")
+        finally:
+            delete_local(cur, local, "check-pre-nopw.sql", "check-pre-pw.sql")
 
 print("ALL PASS" if not failures else f"{len(failures)} FAILED")
 sys.exit(1 if failures else 0)
