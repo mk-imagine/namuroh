@@ -1,6 +1,6 @@
 # namuroh — Phase 2: The personal site, and a service in each language
 
-**Status:** Draft, 2026-12-17. Not yet accepted.
+**Status:** Accepted, 2026-12-17. Proposed 2026-12-16.
 **Goal:** Put the owner's personal site up first, then prove each remaining main language (TypeScript, Rust, Python) with a small service whose failure costs nothing, against the single-page app, sign-in and the platform Phase 1 built. Each new language arrives with everything a service in it needs: token checks, a contract server, a pool within its session cap, its migrations, its place in backups and the drill, and the conformance suite passing.
 
 ---

@@ -2,7 +2,7 @@
 
 v2 of the namuroh.com platform: services in several languages behind one gateway, single sign-on through Keycloak, and Oracle Autonomous Database with one schema per service.
 
-**Status:** Phase 1, a walking skeleton. Start with [the Phase 1 plan](docs/PHASE_1_SKELETON.md). Decisions are in [`docs/adr/`](docs/adr/README.md); Phase 0's spikes are in [`docs/PHASE_0_SPIKES.md`](docs/PHASE_0_SPIKES.md).
+**Status:** Phase 1, a walking skeleton. Start with [the Phase 1 plan](docs/PHASE_1_SKELETON.md); [the Phase 2 plan](docs/PHASE_2_PLAN.md) comes next. Decisions are in [`docs/adr/`](docs/adr/README.md); Phase 0's spikes are in [`docs/PHASE_0_SPIKES.md`](docs/PHASE_0_SPIKES.md).
 
 ## Layout
 

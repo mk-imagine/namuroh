@@ -137,7 +137,7 @@ Everything runs locally and in CI; nothing is deployed yet.
 - CI checks every PR's migrations, contracts, token checks, session budget and text.
 - No production credential is on namurim, and namurim is on no production allow list (ADR 0001).
 - The tenancy's spending stays at $0: the budget alert never fires.
-- A Phase 2 plan, drafted from what Phase 1 learned.
+- A Phase 2 plan, drafted from what Phase 1 learned. *Done 2026-12-17:* `docs/PHASE_2_PLAN.md`.
 
 ---
 
