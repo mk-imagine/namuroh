@@ -64,7 +64,7 @@ Each stage ends in production, with the platform's checks covering it: backups, 
 
 ### Stage 0 — Decisions and spikes
 
-- **The session budget** (decided 2026-12-16: by measurement). Python's and Node's pools keep idle sessions, where Rust's and Go's hand them back. A spike measures what one Python and one Node pool hold against Oracle Free, idle and busy. Then the budget is planned for every Phase 2 service with Keycloak, the runner and the backup. If it doesn't fit: pooled sessions (ADR 0010's DRCP option) or a second database, decided before Stage 2.
+- **The session budget** (decided 2026-12-16: by measurement). Over DRCP, Python's and Node's pools kept idle sessions, where Rust's and Go's handed them back. A spike measures what one Python and one Node pool hold against Oracle Free, idle and busy. Then the budget is planned for every Phase 2 service with Keycloak, the runner and the backup. If it doesn't fit: pooled sessions (ADR 0010's DRCP option) or a second database, decided before Stage 2. *Done 2026-12-17:* with an idle timeout set, Python's and Node's pools hand idle sessions back too; Python's default (0) keeps them. The services' caps add up to 12 of 22, and everything at once peaks at 25 of 30, so it fits without DRCP or a second database (#193, `spikes/pool-sessions/README.md`, ADR 0010 revised).
 - **TypeScript and Rust token libraries** (#39), and whether TypeScript at a trust boundary needs a runtime validator (#48).
 - **Contract servers in Rust and TypeScript** (#44).
 - **The app:** its framework, how the gateway serves it beside the API, and its browser tests.

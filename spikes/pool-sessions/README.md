@@ -103,7 +103,7 @@ Caps are each runtime user's profile (`svc_app_N`); a service with a scheduled j
 | Oracle's own jobs (SYS) | | 2, kept free | | 0–1 | 2 |
 | Keycloak | Java | 5, pinned (`svc_keycloak`) | 5/5/5 | 5 | 5 |
 | whoami | Go | 2 (`svc_app_2`) | `SetMaxOpenConns(2)`, 60 s idle | 0 | 2 |
-| Pages | TypeScript | 2 (`svc_app_2`) | `poolMin: 0, poolMax: 2, poolIncrement: 1, poolTimeout: 60` | 0 | 2 |
+| Pages | TypeScript | 2 (`svc_app_2`) | `poolMin: 0, poolMax: 2, poolIncrement: 1, poolTimeout: 60, queueTimeout: 5000` | 0 | 2 |
 | Quake watch: its job, every 15 min, and requests | Rust | 3 (`svc_app_3`) | `set_min_connections(0)`, `set_max_connections(3)` | 0 (idle timeout untested, ADR 0010) | 3 |
 | The lottery calculator: its daily fetch, its post-draw job, and requests | Python | 3 (`svc_app_3`) | `create_pool(min=0, max=3, increment=1, timeout=60, getmode=TIMEDWAIT)` | 0 | 3 |
 | Accounts | Python | 2 (`svc_app_2`) | `create_pool(min=0, max=2, increment=1, timeout=60, getmode=TIMEDWAIT)` | 0 | 2 |
