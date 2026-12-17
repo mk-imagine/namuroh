@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "marked": "18.4.2",
     "preact": "11.3.0",
     "preact-iso": "2.12.2",
     "preact-render-to-string": "6.8.4"
