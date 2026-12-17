@@ -1,0 +1,28 @@
+# The spike against the local stack's Keycloak, added to the root compose.yaml
+# by keycloak-check.sh; paths from the repository's root. The service trusts
+# Keycloak as whoami does in compose.yaml.
+services:
+  ts-service:
+    build:
+      context: spikes/ts-service
+      additional_contexts:
+        contract: contracts/whoami
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      TOKEN_ISSUER: https://${AUTH_HOST:-auth.namuroh.test}/realms/namuroh
+      TOKEN_KEYS_URL: http://keycloak:8080/realms/namuroh/protocol/openid-connect/certs
+      TOKEN_AUDIENCE: whoami
+      TOKEN_GROUP: whoami
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_whoami_app
+      DB_PASSWORD_FILE: /run/secrets/svc_whoami_app_password
+      DB_SCHEMA: svc_whoami
+    secrets: [svc_whoami_app_password]
+
+  kc-check:
+    image: python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+    profiles: [tools]
+    volumes: ["./spikes/ts-service/keycloak_check.py:/check.py:ro"]
+    entrypoint: ["python", "/check.py"]
+    secrets: [kc_local_check_secret, kc_local_test_password]

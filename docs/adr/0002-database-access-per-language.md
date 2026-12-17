@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44).
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -29,7 +29,7 @@ Services don't retry a sign-in that waiting won't fix: a wrong password (`ORA-01
 | Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps`. `BuildJDBC` can't read an easy-connect string (`host:port/service`), which is one more reason every environment uses a full descriptor |
 | Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.6`) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs` |
 | Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check |
-| TypeScript | node-oracledb, thin mode (6.10.0) | Connected to Always Free and ran queries in the DRCP spike. Not yet run as a service (issue #12) |
+| TypeScript | node-oracledb, thin mode (26.1.0) | Connected to Always Free and ran queries in the DRCP spike; ran as a service against Oracle Free in the TypeScript service spike (conformance suite, 2026-12-17). Bind variables can't be named `:uid`, which Oracle reserves (`ORA-01745`) |
 
 **Shared conventions:**
 - Every component takes one `DB_DSN`, a full connect descriptor: plain TCP to the local container, TLS to the cloud.
