@@ -68,7 +68,7 @@ Each stage ends in production, with the platform's checks covering it: backups, 
 - **TypeScript and Rust token libraries** (#39), and whether TypeScript at a trust boundary needs a runtime validator (#48). *TypeScript's done (2026-12-17):* jose with a key cache of its own (ADR 0007), and Ajv against the contract (ADR 0008, rule 3). Rust's waits for Stage 3.
 - **Contract servers in Rust and TypeScript** (#44). *TypeScript's done (2026-12-17):* `node:http`, 85 of 85 conformance checks (ADR 0008; `spikes/ts-service`). Rust's waits for Stage 3.
 - **The app:** its framework, how the gateway serves it beside the API, and its browser tests. *Decided (2026-12-17, #194):* ADR 0018.
-- **Pre-rendering:** where the pre-rendered files live and how the app's server returns them.
+- **Pre-rendering:** where the pre-rendered files live and how the app's server returns them. *Decided (2026-12-17, #195):* ADR 0019.
 - **Outbound fetches from the VM:** the first services to call the internet from production. Each fetch has a timeout, retries with backoff, and a stored snapshot shown "as of" its time, so an outage or a changed page makes the data stale, never the page broken. The rules proposed on #196 (research 2026-12-17) become an ADR with quake watch:
   - timeouts, and at most 3 attempts with backoff;
   - an honest user agent naming no person;
