@@ -1,6 +1,6 @@
 # gateway
 
-The gateway (ADR 0006), in Rust with axum: the only part of the platform that runs the full browser sign-in. It keeps sessions in Redis, never gives a token to the browser, and forwards each request with a token for its service alone. Services check that token themselves (ADR 0007).
+The gateway (ADR 0006), in Rust with axum: the only part of the platform that runs the full browser sign-in. It keeps sessions in Redis, never gives a token to the browser, and forwards each request under `/api/` with a token for its service alone. Services check that token themselves (ADR 0007). It serves no pages: Caddy sends it only its own paths, and everything else to the app (`services/app/`, ADR 0018).
 
 ## Routes
 
@@ -10,14 +10,15 @@ The gateway (ADR 0006), in Rust with axum: the only part of the platform that ru
 | `GET /callback` | Takes the state once, exchanges the code, checks the ID token, and starts a session: a new 256-bit ID in an `HttpOnly; SameSite=Lax` cookie (`__Host-` and `Secure` over HTTPS) |
 | `POST /logout` | Ends the session here and Keycloak's, server to server |
 | `POST /backchannel-logout` | Keycloak ending a session elsewhere (#29): every gateway session under it ends |
-| `/{service}/{path}`, any method | Forwarded to the service with a token for its audience alone, exchanged per session and cached until 30 s before it expires |
+| `/api/{service}/{path}`, any method | Forwarded to the service, as `/{path}`, with a token for its audience alone, exchanged per session and cached until 30 s before it expires (ADR 0018) |
+| `GET /api/session` | The signed-in user, for the app: `{"namuroh_uid": "…", "groups": ["…"]}`, `Cache-Control: no-store`. Read from the session's own access token, which the gateway took from Keycloak itself; refreshed first if need be. A hint for what the app shows, such as the admin area; services still check their own tokens (ADR 0007) |
 | `GET /healthz` | 200 while Redis answers |
 
 **What's forwarded:** the method, the path after the service's name, the query, the body (streamed, up to 10 MiB), `Content-Type` and `Accept`, and the bearer token. Never the browser's cookies or other headers. Back come the status, the body (streamed), `Content-Type` and `Cache-Control`.
 
 **Cross-site writes** (#31): every method but GET, HEAD and OPTIONS needs `Origin` equal to the gateway's own. `SameSite=Lax` already keeps the cookie off cross-site POSTs; this is the second layer, and it also refuses writes that send no `Origin`.
 
-**Not signed in:** a GET or HEAD is sent to sign in, and returns to the same path after; any other method gets 401.
+**Not signed in:** everything under `/api/` gets 401, `{"error": "not signed in"}`, never a redirect (ADR 0018): a `fetch` that followed one would end at Keycloak's origin and fail without a status. The app sends the browser to `/login?return_to=…` itself. A path the gateway doesn't serve gets 404 with the same shape.
 
 **A sign-in the gateway no longer knows** (#155): Keycloak's form accepts a password for 30 minutes, but the state lives 10, so a slow sign-in, an old tab or a replayed callback reaches `/callback` with a state that's expired, used or never issued. The gateway logs it and redirects (303) to `/login`; the new sign-in returns to `/`, since `return_to` was lost with the state. With a Keycloak session the new sign-in finishes at once; without one it stops at Keycloak's form, so it can't repeat on its own. The same goes for Keycloak's `already_logged_in` (a form submitted again after it signed in), which reaches the gateway as `error=temporarily_unavailable` with `error_description=authentication_expired`. Every other error from Keycloak still gets 401.
 
@@ -43,7 +44,7 @@ Redis's own setup (persistence, password, memory) is in `services/redis/`.
 | `PUBLIC_URL` | Where browsers reach the gateway; its origin is what `Origin` must equal |
 | `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm. `CLIENT_SECRET_FILE` instead names a file holding the secret, as production hands it over (ADR 0013) |
 | `REDIS_URL`, `REDIS_PASSWORD` | `redis://gateway@redis:6379`, and the `gateway` user's password, which goes into the URL; or `REDIS_PASSWORD_FILE`, a file holding it (ADR 0013). A password inside `REDIS_URL` still works, but not with `REDIS_PASSWORD` too |
-| `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080` |
+| `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080`, served at `/api/whoami/`. `session` isn't a usable name |
 | `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
 | `EXTRA_CA_FILE` | One more CA to trust, in PEM. The local stack sets it to Caddy's own CA (`services/proxy/`); production leaves it unset |
 
@@ -54,4 +55,4 @@ docker build --target test services/gateway   # rustfmt, clippy (warnings are er
 tools/browser/test.sh                         # a real browser through the whole stack, behind Caddy over HTTPS (#34, #35)
 ```
 
-The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
+The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, the signed-out 401, `/api/session`'s reading of the access token, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
