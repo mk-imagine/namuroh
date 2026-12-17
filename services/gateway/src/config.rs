@@ -1,5 +1,6 @@
 //! The gateway's configuration, from the environment (ADR 0006): the issuer,
-//! its own public URL, its client, Redis, and the map of services.
+//! its own public URL, its client, Redis, the map of services, and the reads
+//! each service serves to anyone.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -9,6 +10,58 @@ pub struct Service {
     pub audience: String,
     /// The service's base URL inside the network, with no trailing slash.
     pub url: String,
+    /// The paths, on the service, that GET and HEAD reach with no token and no
+    /// session (`PUBLIC_READS`).
+    pub public_reads: Vec<Pattern>,
+}
+
+/// A path pattern from `PUBLIC_READS`, such as `/pages/*`: segments that are
+/// literals or `*`, one non-empty segment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pattern(Vec<Segment>);
+
+#[derive(Clone, Debug, PartialEq)]
+enum Segment {
+    Literal(String),
+    Any,
+}
+
+impl Pattern {
+    /// Whether a path's segments, percent-encoded as they're sent, match.
+    pub fn matches<'a>(&self, segments: impl Iterator<Item = &'a str>) -> bool {
+        let mut segments = segments;
+        for want in &self.0 {
+            match (want, segments.next()) {
+                (Segment::Literal(l), Some(got)) if got == l => {}
+                (Segment::Any, Some(got)) if !got.is_empty() => {}
+                _ => return false,
+            }
+        }
+        segments.next().is_none()
+    }
+}
+
+/// One pattern: an absolute path of literals (`[A-Za-z0-9._~-]`, not `.` or
+/// `..`) and `*`, with no empty segment.
+pub fn parse_pattern(p: &str) -> Result<Pattern, String> {
+    let rest = p
+        .strip_prefix('/')
+        .ok_or(format!("PUBLIC_READS: {p:?} isn't an absolute path"))?;
+    let mut out = Vec::new();
+    for seg in rest.split('/') {
+        let literal = !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._~-".contains(c));
+        out.push(match seg {
+            "*" => Segment::Any,
+            _ if literal => Segment::Literal(seg.into()),
+            _ => return Err(format!("PUBLIC_READS: {p:?} has a bad segment {seg:?}")),
+        });
+    }
+    Ok(Pattern(out))
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +94,11 @@ impl Config {
             ),
             Err(_) => Duration::from_secs(60),
         };
+        let mut services = parse_services(&var("SERVICES")?)?;
+        parse_public_reads(
+            &std::env::var("PUBLIC_READS").unwrap_or_default(),
+            &mut services,
+        )?;
         Ok(Config {
             issuer: var("ISSUER")?.trim_end_matches('/').to_string(),
             public_origin: origin(&public_url)?,
@@ -49,7 +107,7 @@ impl Config {
             client_secret: secret("CLIENT_SECRET")?
                 .ok_or("CLIENT_SECRET or CLIENT_SECRET_FILE is not set")?,
             redis_url: redis_url(&var("REDIS_URL")?, secret("REDIS_PASSWORD")?)?,
-            services: parse_services(&var("SERVICES")?)?,
+            services,
             min_key_refresh,
         })
     }
@@ -139,6 +197,7 @@ pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
             name: name.into(),
             audience: audience.into(),
             url: url.trim_end_matches('/').into(),
+            public_reads: Vec::new(),
         };
         if out.insert(name.to_string(), svc).is_some() {
             return Err(format!("SERVICES: {name} appears twice"));
@@ -148,6 +207,29 @@ pub fn parse_services(s: &str) -> Result<HashMap<String, Service>, String> {
         return Err("SERVICES names no service".into());
     }
     Ok(out)
+}
+
+/// `PUBLIC_READS`: `service=/pattern`, comma-separated, such as
+/// `pages=/pages/*`; a service may have several. Each service must be in
+/// `SERVICES`, with a URL that has no path, since patterns match the whole
+/// path sent to it. Empty is none.
+pub fn parse_public_reads(s: &str, services: &mut HashMap<String, Service>) -> Result<(), String> {
+    for entry in s.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let (name, pattern) = entry
+            .split_once('=')
+            .ok_or(format!("PUBLIC_READS {entry:?}: want service=/pattern"))?;
+        let svc = services
+            .get_mut(name)
+            .ok_or(format!("PUBLIC_READS: {name:?} isn't in SERVICES"))?;
+        let base = url::Url::parse(&svc.url).map_err(|e| format!("SERVICES: {name}: {e}"))?;
+        if base.path() != "/" {
+            return Err(format!(
+                "PUBLIC_READS: {name}'s URL has a path, so its public reads can't be matched"
+            ));
+        }
+        svc.public_reads.push(parse_pattern(pattern)?);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -224,6 +306,53 @@ mod tests {
         ] {
             assert!(parse_services(bad).is_err(), "{bad:?} was accepted");
         }
+    }
+
+    fn with_reads(reads: &str) -> Result<HashMap<String, Service>, String> {
+        let mut s =
+            parse_services("pages=pages@http://pages:8080, whoami=whoami@http://whoami:8080")?;
+        parse_public_reads(reads, &mut s)?;
+        Ok(s)
+    }
+
+    #[test]
+    fn public_reads_parse() {
+        let s = with_reads("pages=/pages/*, pages=/v1/x.y_z~-/*/raw").unwrap();
+        assert_eq!(
+            s["pages"].public_reads,
+            vec![
+                parse_pattern("/pages/*").unwrap(),
+                parse_pattern("/v1/x.y_z~-/*/raw").unwrap()
+            ]
+        );
+        assert!(s["whoami"].public_reads.is_empty());
+        assert!(with_reads("").unwrap()["pages"].public_reads.is_empty());
+        assert!(with_reads(" , ").unwrap()["pages"].public_reads.is_empty());
+    }
+
+    #[test]
+    fn public_reads_refused() {
+        for bad in [
+            "notes=/pages/*",
+            "pages",
+            "/pages/*",
+            "pages=pages/*",
+            "pages=",
+            "pages=/",
+            "pages=/pages//x",
+            "pages=/pages/",
+            "pages=/pages/..",
+            "pages=/./pages",
+            "pages=/pages/a%2e",
+            "pages=/pages/a b",
+            "pages=/pages/**",
+            "pages=/pages/a*",
+            "pages=/pages/*, notes=/x",
+        ] {
+            assert!(with_reads(bad).is_err(), "{bad:?} was accepted");
+        }
+        let mut s = parse_services("pages=pages@http://pages:8080/base").unwrap();
+        assert!(parse_public_reads("pages=/pages/*", &mut s).is_err());
     }
 
     #[test]

@@ -20,6 +20,8 @@ The gateway (ADR 0006), in Rust with axum: the only part of the platform that ru
 
 **Not signed in:** everything under `/api/` gets 401, `{"error": "not signed in"}`, never a redirect (ADR 0018): a `fetch` that followed one would end at Keycloak's origin and fail without a status. The app sends the browser to `/login?return_to=…` itself. A path the gateway doesn't serve gets 404 with the same shape.
 
+**Public reads:** a service's declared public reads (`PUBLIC_READS`) are the exception. A GET or HEAD whose path on the service, once normalized (dot segments, `%2e`), matches one of its patterns is forwarded with no token, signed in or not: no session is read, no token exchanged, and only `Accept` goes along, so the answer never depends on who asks. The URL matched is the URL sent. Everything else, and every other method, is unchanged. The service treats the same routes as public and checks a token on all others.
+
 **A sign-in the gateway no longer knows** (#155): Keycloak's form accepts a password for 30 minutes, but the state lives 10, so a slow sign-in, an old tab or a replayed callback reaches `/callback` with a state that's expired, used or never issued. The gateway logs it and redirects (303) to `/login`; the new sign-in returns to `/`, since `return_to` was lost with the state. With a Keycloak session the new sign-in finishes at once; without one it stops at Keycloak's form, so it can't repeat on its own. The same goes for Keycloak's `already_logged_in` (a form submitted again after it signed in), which reaches the gateway as `error=temporarily_unavailable` with `error_description=authentication_expired`. Every other error from Keycloak still gets 401.
 
 ## Sessions in Redis
@@ -45,6 +47,7 @@ Redis's own setup (persistence, password, memory) is in `services/redis/`.
 | `CLIENT_ID`, `CLIENT_SECRET` | The gateway's client in the realm. `CLIENT_SECRET_FILE` instead names a file holding the secret, as production hands it over (ADR 0013) |
 | `REDIS_URL`, `REDIS_PASSWORD` | `redis://gateway@redis:6379`, and the `gateway` user's password, which goes into the URL; or `REDIS_PASSWORD_FILE`, a file holding it (ADR 0013). A password inside `REDIS_URL` still works, but not with `REDIS_PASSWORD` too |
 | `SERVICES` | `name=audience@url`, comma-separated: `whoami=whoami@http://whoami:8080`, served at `/api/whoami/`. `session` isn't a usable name |
+| `PUBLIC_READS` | `service=/pattern`, comma-separated, several per service: `pages=/pages/*`. A pattern is an absolute path of literal segments (`[A-Za-z0-9._~-]`, not `.` or `..`) and `*`, exactly one non-empty segment. The service must be in `SERVICES`, with a URL that has no path. Unset or empty: none |
 | `KEY_REFRESH_MIN_SECONDS` | Least time between fetches of the issuer's keys for an unknown key ID; 60 by default |
 | `EXTRA_CA_FILE` | One more CA to trust, in PEM. The local stack sets it to Caddy's own CA (`services/proxy/`); production leaves it unset |
 
@@ -55,4 +58,4 @@ docker build --target test services/gateway   # rustfmt, clippy (warnings are er
 tools/browser/test.sh                         # a real browser through the whole stack, behind Caddy over HTTPS (#34, #35)
 ```
 
-The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, the signed-out 401, `/api/session`'s reading of the access token, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
+The unit tests cover the configuration, the local-redirect rule, the `Origin` check, the session cookie, the signed-out 401, `PUBLIC_READS` and its matching (GET and HEAD only; dot segments, raw or `%2e`, normalized before matching, so none escapes a pattern), `/api/session`'s reading of the access token, and the back-channel logout token: accepted when valid, refused for another issuer or audience, expiry, no `iat` or one in the future, no `sid`, no or another event, a nonce, another key, and HS256 keyed with the public key. jsonwebtoken doesn't enforce `iat` itself, so the gateway does; a test caught that.
