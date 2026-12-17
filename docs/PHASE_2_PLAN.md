@@ -67,7 +67,7 @@ Each stage ends in production, with the platform's checks covering it: backups, 
 - **The session budget** (decided 2026-12-16: by measurement). Python's and Node's pools keep idle sessions, where Rust's and Go's hand them back. A spike measures what one Python and one Node pool hold against Oracle Free, idle and busy. Then the budget is planned for every Phase 2 service with Keycloak, the runner and the backup. If it doesn't fit: pooled sessions (ADR 0010's DRCP option) or a second database, decided before Stage 2.
 - **TypeScript and Rust token libraries** (#39), and whether TypeScript at a trust boundary needs a runtime validator (#48).
 - **Contract servers in Rust and TypeScript** (#44).
-- **The app:** its framework, how the gateway serves it beside the API, and its browser tests.
+- **The app:** its framework, how the gateway serves it beside the API, and its browser tests. *Decided (2026-12-17, #194):* ADR 0018.
 - **Pre-rendering:** where the pre-rendered files live and how the app's server returns them.
 - **Outbound fetches from the VM:** the first services to call the internet from production. Each fetch has a timeout, retries with backoff, and a stored snapshot shown "as of" its time, so an outage or a changed page makes the data stale, never the page broken. The rules proposed on #196 (research 2026-12-17) become an ADR with quake watch:
   - timeouts, and at most 3 attempts with backoff;

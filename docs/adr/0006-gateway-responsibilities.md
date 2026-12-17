@@ -1,6 +1,6 @@
 # ADR 0006: Gateway responsibilities
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34). **Revised 2026-12-14** (proposed and accepted the same day): TLS in front and rate limiting, through Caddy (#35, #36). **Revised 2026-12-15** (proposed and accepted the same day): a sign-in the gateway no longer knows starts again (#155).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): built (#87), with back-channel logout (#29), Redis's setup (#30), methods other than GET with an `Origin` check (#31), refresh-token rotation with one refresh per session at a time (#32), and a real browser's test (#33, #34). **Revised 2026-12-14** (proposed and accepted the same day): TLS in front and rate limiting, through Caddy (#35, #36). **Revised 2026-12-15** (proposed and accepted the same day): a sign-in the gateway no longer knows starts again (#155). **Revised 2026-12-17 by ADR 0018:** services are served under `/api/{service}/`, and a signed-out call there gets 401, not a redirect.
 **Spike:** S3. Results in `spikes/s3/README.md`; the spike's gateway was `spikes/s3/gateway/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -23,6 +23,7 @@ The plan decides that the gateway handles browser sign-in, and that services onl
    - **Only a sign-in and a refresh write a session** (revision 2026-12-13). Per-service tokens have keys of their own (`token:{id}:{service}`), so a slow request can't write back a refresh token that was rotated away.
    - **Redis** (revision 2026-12-13, #30): an append-only file synced every second, so a restart of Redis, the gateway or the VM keeps everyone signed in; 128 MB, and since every key has a TTL, pressure drops the keys nearest expiry first (`volatile-ttl`); the default user off, and one ACL user for the gateway, limited to its key prefixes and without dangerous or admin commands. No port is published.
 4. **Forwarding, with one token per service** (plan, decisions table).
+   - **Under `/api/{service}/`, and 401 when signed out** (revision 2026-12-17, ADR 0018).
    - For each service, the gateway exchanges the user's access token for one with that service's audience alone (standard token exchange, RFC 8693). It caches the result per session and service until 30 s before it expires.
    - It forwards the bearer token, and from the browser only `Content-Type` and `Accept`, so bodies keep their meaning (revision 2026-12-13; before, the bearer token alone). Never the browser's cookies or other headers. Back come the status, `Content-Type`, `Cache-Control` and the body.
    - **Every method,** with bodies streamed both ways, up to 10 MiB (revision 2026-12-13, #31).
