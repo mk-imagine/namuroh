@@ -1,6 +1,6 @@
 # ADR 0011: CI and releases
 
-**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91). **Revised again 2026-12-14** (proposed and accepted the same day): how the deployer learns of a release, and where its deploy files come from (#92). **Revised once more 2026-12-14** (proposed and accepted the same day): the deployer as built (#92). **And again 2026-12-14** (proposed and accepted the same day): a rollback skips the migrations and names any it would run against (#93), and the deployer repairs the running release after a reboot (#126).
+**Status:** Accepted (2026-12-11). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the release workflow built (#91). **Revised again 2026-12-14** (proposed and accepted the same day): how the deployer learns of a release, and where its deploy files come from (#92). **Revised once more 2026-12-14** (proposed and accepted the same day): the deployer as built (#92). **And again 2026-12-14** (proposed and accepted the same day): a rollback skips the migrations and names any it would run against (#93), and the deployer repairs the running release after a reboot (#126). **Revised 2026-12-17** (proposed and accepted the same day): Keycloak upgrades back up the schema first, and the hold is removed (#206).
 **Spike:** the CI spike (#67). Results in `spikes/ci/README.md`.
 
 ## Context
@@ -50,15 +50,16 @@ The repository is private and owned by a personal account on the Pro plan, with 
   - **The deployer itself,** the part that reads Vault and runs commands, is installed on the VM by its setup script (#126), with the public key and the timer. A change to it means running the setup script again.
   - **Before using a record's compose file, the deployer checks it against an allowlist** of ordinary container settings, and refuses the release otherwise. Refused: privileged mode, host folders, the host's network or process namespaces, added capabilities, devices and the Docker socket. Each image must be named by the record's digest. The one host folder a container gets is its own secret files (ADR 0013), mounted read-only by the deployer itself, never by the record. So the signing key chooses images and their ordinary settings, as before, and nothing more.
   - **Widening the allowlist,** for a service that needs more of the VM, is a change to the deployer, made deliberately.
-- **Keycloak upgrades wait for the schema backup** (decided 2026-12-14). ADR 0004 needs a backup of Keycloak's schema before an upgrade's owner run, and the dump (ADR 0009, #94) isn't built yet. Until it is:
-  - The deployer installs Keycloak into an empty schema.
-  - It deploys a new Keycloak image whose version matches the one Keycloak's schema records. A rebuild at the same version, such as a new base image or driver, changes no tables.
-  - It refuses one whose version differs, with a message naming #94. It keeps Keycloak, and `keycloak-config`, which follows Keycloak's version, at their running digests, and deploys the rest.
-  - The check asks the database for the version Keycloak recorded in its own tables, not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install.
+- **Keycloak upgrades back up the schema first** (decided 2026-12-14; built 2026-12-17, #206). The deployer compares the record's Keycloak version (its image's `org.opencontainers.image.version` label) with the version Keycloak's schema records (`migrate keycloak-version`), not the VM's own records, so a rebuilt VM can't mistake an upgrade for a first install:
+  - None yet, or the same (a rebuild): the owner run, with no backup.
+  - Newer: an upgrade. After the migrations, `migrate pre-upgrade-backup` (ADR 0009), which must pass; then the owner run. A failure stops the deploy before the owner run, Keycloak running as it was; the next run tries again.
+  - Older: Keycloak can't run on a newer schema. The deployer keeps Keycloak and `keycloak-config` at their running digests and deploys the rest; with no Keycloak running, it refuses.
+  - A repair never upgrades: it restores what ran, and a deploy of the record upgrades.
+  - The running Keycloak is read before a deploy rewrites its record's files. Before this, a repair or redeploy of a held release started the record's newer Keycloak on the older schema, which stopped it.
 
 **The deployer, as built** (revision 2026-12-14, #92; `deploy/deployer/`):
 - **It renders each record's compose file in a sandbox:** a container with no network that sees only the record. So `env_file`, `include` and `extends` can't read the VM's files, and interpolation sees only the images, `SECRETS_DIR` and production's settings file. The allowlist checks that rendered file, and every later step deploys from it, never from the record's own.
-- **The images it checks against are the ones it deploys:** the record's, or with Keycloak held back. A held image is verified again before it's kept.
+- **The images it checks against are the ones it deploys:** the record's, or with Keycloak kept as it runs. The running image is verified again before it's kept.
 - **Keycloak's two versions:** the schema's comes from `migrate keycloak-version`, which reads Keycloak's own `MIGRATION_MODEL` table; the image's, from its `org.opencontainers.image.version` label.
 - **The metadata check is a bare TCP connect** from a container on each of the project's networks. The endpoint answers a request without Oracle's header with 401, which an HTTP check would mistake for out of reach.
 - **After a rollback,** the timer holds while `main` is still the release rolled back from, and deploys the next newer one.
@@ -85,7 +86,7 @@ The CI spike, 2026-12-11, on this repository:
 - a first deploy runs in order, with the secret as a file; the next run finds nothing to do;
 - a changed service restarts alone;
 - a rollback holds while `main` is still the release rolled back from;
-- a Keycloak upgrade is held back, and a same-version rebuild is deployed;
+- a Keycloak upgrade backs up its schema, then runs the owner run; a failed or timed-out backup stops it, Keycloak running as it was; a Keycloak older than its schema is kept; a same-version rebuild deploys with no backup (#206: 115 checks);
 - a record signed with another key, privileged mode, and a reachable metadata endpoint are each refused, with nothing changed.
 
 `migrate keycloak-version` reads `none`, then the image's own version, around a real owner run (`services/keycloak/test.sh`).
@@ -101,8 +102,7 @@ The CI spike, 2026-12-11, on this repository:
 - **The VM's token reads more than namuroh.** A classic `read:packages` token reads every container package of the account. Today the only private one is namuroh's. It can't push, or read code. If other private images appear, the alternative is Oracle's registry in the `namuroh` tenancy: the VM pulls through its instance principal with no stored token, and CI holds a push-only credential for that tenancy.
 - **Any workflow on `main` can use the `release` environment,** so changes to workflows go through PRs, under `main`'s ruleset.
 - **What the signing key can do stays where it was** (revision 2026-12-14): choose which images run, with ordinary container settings. Production's data was already within its reach, since the migration runner's image is given the database's admin password at each deploy. It can't reach the VM itself, because the deployer refuses a compose file that would hand a container the VM.
-- **A change to the deployer's code needs the setup script run again,** over WireGuard. That's rare and deliberate: when #94 adds Keycloak's backup step, or the allowlist widens.
-- **Keycloak can't be upgraded in production until #94's dump exists.** Security fixes to Keycloak wait too.
+- **A change to the deployer's code needs the setup script run again,** over WireGuard. That's rare and deliberate: as for #206's Keycloak backup step, or when the allowlist widens.
 - **Public-log checks are off by design.** Verification skips the transparency log (`--insecure-ignore-tlog=true`), and cosign warns about it each time. The public key is the trust.
 
 ## Alternatives considered
