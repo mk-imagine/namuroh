@@ -1,0 +1,8 @@
+{"t": 0.0, "driver": "python", "phase": "versions", "oracledb": "26.2.0", "python": "3.15.3", "thin": true}
+{"t": 0.1, "driver": "python", "exp": "drcp", "phase": "pool", "info": [["SYS_DEFAULT_CONNECTION_POOL", "ACTIVE", 4, 40, 300]]}
+{"t": 0.1, "driver": "python", "exp": "drcp", "phase": "before", "sessions": 2}
+{"t": 0.3, "driver": "python", "exp": "drcp", "phase": "load", "max": 4, "peak": 2, "ok": 0, "errors": {"ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/": 8}, "after": 2, "opened": 0}
+{"t": 0.3, "driver": "python", "exp": "drcp", "phase": "v$session by server", "rows": [["POOLED", "INACTIVE", 2]]}
+{"t": 30.3, "driver": "python", "exp": "drcp", "phase": "idle", "samples": [[0, 2, 0], [5, 2, 0], [10, 2, 0], [15, 2, 0], [20, 2, 0], [25, 2, 0]]}
+{"t": 31.8, "driver": "python", "exp": "drcp", "phase": "after one acquire", "sessions": 2, "opened": 0, "error": "ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/"}
+{"t": 34.5, "driver": "python", "exp": "drcp", "phase": "PDB full of dedicated sessions", "limit": 9, "results": [["dedicated refused after", 8, "DPY-4011: the database or network closed the connection / [Errno 104] Connection reset by peer"], ["pooled sign-in", "DPY-6005: cannot connect to database. / DPY-6000: Listener refused connection. (Similar to ORA-12523)"], ["pooled sign-in", "DPY-6005: cannot connect to database. / DPY-6000: Listener refused connection. (Similar to ORA-12523)"]], "user_sessions": 2}

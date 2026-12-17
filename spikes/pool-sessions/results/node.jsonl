@@ -1,0 +1,36 @@
+{"t":0,"driver":"node","phase":"versions","oracledb":"26.1.0","node":"v24.24.0","thin":true}
+{"t":0.2,"driver":"node","exp":"node-no-timeout","settings":{"poolMin":0,"poolMax":2,"poolIncrement":1,"poolTimeout":0},"before":0}
+{"t":2.2,"driver":"node","exp":"node-no-timeout","phase":"start","sessions":0,"opened":0}
+{"t":14.5,"driver":"node","exp":"node-no-timeout","phase":"load","workers":8,"peak":2,"ok":24,"errors":{},"seconds":12.285,"after":2,"opened":2}
+{"t":194.6,"driver":"node","exp":"node-no-timeout","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,2,2],[35,2,2],[40,2,2],[45,2,2],[50,2,2],[55,2,2],[60,2,2],[65,2,2],[70,2,2],[75,2,2],[80,2,2],[85,2,2],[90,2,2],[95,2,2],[100,2,2],[105,2,2],[110,2,2],[115,2,2],[120,2,2],[125,2,2],[130,2,2],[135,2,2],[140,2,2],[145,2,2],[150,2,2],[155,2,2],[160,2,2],[165,2,2],[170,2,2],[175,2,2]]}
+{"t":195.6,"driver":"node","exp":"node-no-timeout","phase":"after one acquire","sessions":2,"opened":2,"error":null}
+{"t":255.7,"driver":"node","exp":"node-no-timeout","phase":"idle 60 s more","sessions":2,"opened":2}
+{"t":256.7,"driver":"node","exp":"node-no-timeout","phase":"closed","sessions":0}
+{"t":256.8,"driver":"node","exp":"node-default","settings":{"poolMin":0,"poolMax":2,"poolIncrement":1},"before":0}
+{"t":258.8,"driver":"node","exp":"node-default","phase":"start","sessions":0,"opened":0}
+{"t":271,"driver":"node","exp":"node-default","phase":"load","workers":8,"peak":2,"ok":24,"errors":{},"seconds":12.277,"after":2,"opened":2}
+{"t":451.2,"driver":"node","exp":"node-default","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,2,2],[35,2,2],[40,2,2],[45,2,2],[50,2,2],[55,2,2],[60,2,2],[65,2,2],[70,2,2],[75,2,2],[80,2,2],[85,2,2],[90,2,2],[95,2,2],[100,2,2],[105,2,2],[110,0,0],[115,0,0],[120,0,0],[125,0,0],[130,0,0],[135,0,0],[140,0,0],[145,0,0],[150,0,0],[155,0,0],[160,0,0],[165,0,0],[170,0,0],[175,0,0]]}
+{"t":452.2,"driver":"node","exp":"node-default","phase":"after one acquire","sessions":1,"opened":1,"error":null}
+{"t":512.3,"driver":"node","exp":"node-default","phase":"idle 60 s more","sessions":0,"opened":0}
+{"t":513.3,"driver":"node","exp":"node-default","phase":"closed","sessions":0}
+{"t":513.3,"driver":"node","exp":"node-timeout","settings":{"poolMin":0,"poolMax":2,"poolIncrement":1,"poolTimeout":20},"before":0}
+{"t":515.3,"driver":"node","exp":"node-timeout","phase":"start","sessions":0,"opened":0}
+{"t":527.6,"driver":"node","exp":"node-timeout","phase":"load","workers":8,"peak":2,"ok":24,"errors":{},"seconds":12.276,"after":2,"opened":2}
+{"t":707.7,"driver":"node","exp":"node-timeout","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,0,0],[35,0,0],[40,0,0],[45,0,0],[50,0,0],[55,0,0],[60,0,0],[65,0,0],[70,0,0],[75,0,0],[80,0,0],[85,0,0],[90,0,0],[95,0,0],[100,0,0],[105,0,0],[110,0,0],[115,0,0],[120,0,0],[125,0,0],[130,0,0],[135,0,0],[140,0,0],[145,0,0],[150,0,0],[155,0,0],[160,0,0],[165,0,0],[170,0,0],[175,0,0]]}
+{"t":708.8,"driver":"node","exp":"node-timeout","phase":"after one acquire","sessions":1,"opened":1,"error":null}
+{"t":768.8,"driver":"node","exp":"node-timeout","phase":"idle 60 s more","sessions":0,"opened":0}
+{"t":769.8,"driver":"node","exp":"node-timeout","phase":"closed","sessions":0}
+{"t":769.9,"driver":"node","exp":"node-min1","settings":{"poolMin":1,"poolMax":2,"poolIncrement":1,"poolTimeout":20},"before":0}
+{"t":771.9,"driver":"node","exp":"node-min1","phase":"start","sessions":1,"opened":1}
+{"t":783.9,"driver":"node","exp":"node-min1","phase":"load","workers":8,"peak":2,"ok":24,"errors":{},"seconds":12.069,"after":2,"opened":2}
+{"t":964.1,"driver":"node","exp":"node-min1","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,1,1],[35,1,1],[40,1,1],[45,1,1],[50,1,1],[55,1,1],[60,1,1],[65,1,1],[70,1,1],[75,1,1],[80,1,1],[85,1,1],[90,1,1],[95,1,1],[100,1,1],[105,1,1],[110,1,1],[115,1,1],[120,1,1],[125,1,1],[130,1,1],[135,1,1],[140,1,1],[145,1,1],[150,1,1],[155,1,1],[160,1,1],[165,1,1],[170,1,1],[175,1,1]]}
+{"t":965.1,"driver":"node","exp":"node-min1","phase":"after one acquire","sessions":1,"opened":1,"error":null}
+{"t":1025.2,"driver":"node","exp":"node-min1","phase":"idle 60 s more","sessions":1,"opened":1}
+{"t":1026.2,"driver":"node","exp":"node-min1","phase":"closed","sessions":0}
+{"t":1026.2,"driver":"node","exp":"node-over-cap","settings":{"poolMin":0,"poolMax":4,"poolIncrement":1,"poolTimeout":20,"queueTimeout":5000},"before":0}
+{"t":1028.2,"driver":"node","exp":"node-over-cap","phase":"start","sessions":0,"opened":0}
+{"t":1031.5,"driver":"node","exp":"node-over-cap","phase":"load","workers":8,"peak":2,"ok":6,"errors":{"ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/":18},"seconds":3.222,"after":2,"opened":2}
+{"t":1211.6,"driver":"node","exp":"node-over-cap","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2],[30,2,2],[35,2,2],[40,0,0],[45,0,0],[50,0,0],[55,0,0],[60,0,0],[65,0,0],[70,0,0],[75,0,0],[80,0,0],[85,0,0],[90,0,0],[95,0,0],[100,0,0],[105,0,0],[110,0,0],[115,0,0],[120,0,0],[125,0,0],[130,0,0],[135,0,0],[140,0,0],[145,0,0],[150,0,0],[155,0,0],[160,0,0],[165,0,0],[170,0,0],[175,0,0]]}
+{"t":1212.7,"driver":"node","exp":"node-over-cap","phase":"after one acquire","sessions":1,"opened":1,"error":null}
+{"t":1272.7,"driver":"node","exp":"node-over-cap","phase":"idle 60 s more","sessions":0,"opened":0}
+{"t":1273.7,"driver":"node","exp":"node-over-cap","phase":"closed","sessions":0}

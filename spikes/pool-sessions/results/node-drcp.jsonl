@@ -1,0 +1,6 @@
+{"t":0,"driver":"node","phase":"versions","oracledb":"26.1.0","node":"v24.24.0","thin":true}
+{"t":0.1,"driver":"node","exp":"drcp","phase":"before","sessions":0}
+{"t":2.4,"driver":"node","exp":"drcp","phase":"load","max":4,"peak":2,"ok":4,"errors":{"ORA-02391: exceeded simultaneous SESSIONS_PER_USER limit / Help: https://docs.oracle.com/error-help/db/ora-02391/":4},"after":2,"opened":2}
+{"t":2.4,"driver":"node","exp":"drcp","phase":"v$session by server","rows":[["POOLED","INACTIVE",2]]}
+{"t":32.4,"driver":"node","exp":"drcp","phase":"idle","samples":[[0,2,2],[5,2,2],[10,2,2],[15,2,2],[20,2,2],[25,2,2]]}
+{"t":33.4,"driver":"node","exp":"drcp","phase":"after one acquire","sessions":2,"opened":2,"error":null}
