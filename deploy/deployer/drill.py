@@ -11,7 +11,8 @@ python-oracledb and the migrations:
       fingerprint.json. drill.sh then reads exactly that version from Vault.
   drill.py restore WORK    then: import the dump with that password,
       fingerprint the copy with the nightly job's own function, sign in as
-      whoami's runtime user and write a row, and last, a full migration run
+      whoami's runtime user and write a row, as the pages service's and read
+      its published pages, and last, a full migration run
       must find nothing to apply (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
@@ -132,6 +133,8 @@ def runner_env(work: Path, dsn: str) -> dict[str, str]:
         "MIG_SVC_WHOAMI_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-whoami-runtime"),
         "MIG_SVC_KEYCLOAK_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-owner"),
         "MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-runtime"),
+        "MIG_SVC_PAGES_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-owner"),
+        "MIG_SVC_PAGES_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-runtime"),
         "MIG_BACKUP_BUCKET_URI": "none",
         "MIG_BACKUP_JOB_ENABLED": "FALSE",
         "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
@@ -304,6 +307,13 @@ def restore(work: Path) -> None:
             check(cur.fetchone()[0] >= 1, "whoami's runtime user signs in to the copy and writes a row")
     except Exception as e:
         check(False, f"whoami's runtime user signs in to the copy and writes a row: {str(e).splitlines()[0]}")
+    try:
+        with connect("SVC_PAGES_APP", secret(work, "db-svc-pages-runtime"), dsn, tries=1) as conn:
+            cur = conn.cursor()
+            cur.execute("select count(*) from svc_pages.pages where published")
+            check(cur.fetchone()[0] >= 1, "the pages service's runtime user signs in to the copy and reads its pages")
+    except Exception as e:
+        check(False, f"the pages service's runtime user signs in to the copy and reads its pages: {str(e).splitlines()[0]}")
 
     # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
     again = migrate(work, dsn, "apply")

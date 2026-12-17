@@ -32,6 +32,7 @@ One Always Free VM in OCI (ADR 0001) runs these containers:
 | `redis` | the gateway's sessions |
 | `keycloak` | sign-in, with its data in Oracle; its realm is applied from a file by `keycloak-config` (ADR 0004) |
 | `whoami` | Go: the platform's canary service (ADRs 0007, 0008, 0010) |
+| `pages` | TypeScript: the site's pages, as Markdown in its own schema; published pages are public (Stage 2, ADR 0019) |
 
 Beside the VM:
 - **Oracle Autonomous Database,** Always Free, with a nightly backup to Object Storage and a monthly restore drill (ADR 0009);
@@ -50,7 +51,7 @@ One repository holds everything ([ADR 0012](docs/adr/0012-repository-layout.md))
 
 ```
 contracts/     each service's API: contract.json and openapi.yaml
-services/      one folder per container image: app, gateway, keycloak, keycloak-config, proxy, redis, whoami
+services/      one folder per container image: app, gateway, keycloak, keycloak-config, pages, proxy, redis, whoami
 libs/          a shared helper package per language, once needed
 migrations/    one folder per schema, plus _admin
 tools/         the migration runner, contract and conformance checks, browser tests, release tools
@@ -65,7 +66,7 @@ spikes/        spikes' notes; Phase 0's code is under archive/* tags
 ## The local stack
 
 ```sh
-tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, the app, Caddy, Redis, the gateway
+tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, pages, the app, Caddy, Redis, the gateway
 tools/stack.sh down    # stop it and delete everything it held
 ```
 

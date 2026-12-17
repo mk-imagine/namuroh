@@ -1,5 +1,6 @@
 """The browser test (#34): a real browser signs in from the app through the
-gateway, uses whoami and the admin area, and signs out (ADR 0018). Run by
+gateway, uses whoami, the pages service and the admin area, and signs out
+(ADR 0018). Run by
 test.sh in two parts around a restart of the gateway and Redis:
 `-m before_restart`, then `-m after_restart`. test_app.py holds the app's
 signed-out checks.
@@ -179,6 +180,12 @@ def test_admin_area(browser: Browser):
     assert session["groups"] == ["admin"], session
     # whoami still decides for itself: bob isn't in its group.
     assert fetch(page, "/api/whoami/me")["status"] == 403
+    # The pages service's admin list, through the gateway's exchanged token
+    # for the pages audience: bob is in the admin group.
+    listed = fetch(page, "/api/pages/pages")
+    assert listed["status"] == 200, listed
+    assert {"slug": "about", "published": True} in [
+        {"slug": p["slug"], "published": p["published"]} for p in json.loads(listed["text"])["pages"]], listed
     ctx.close()
 
     ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
@@ -186,6 +193,10 @@ def test_admin_area(browser: Browser):
     page.goto(f"{SITE}/admin")
     page.wait_for_selector("#admin-refused")
     assert page.locator("#admin, #nav-admin").count() == 0
+    # The pages service decides for itself too: alice isn't an admin. Its
+    # public read is still hers, signed in, with no token sent.
+    assert fetch(page, "/api/pages/pages")["status"] == 403
+    assert fetch(page, "/api/pages/pages/about")["status"] == 200
     ctx.close()
 
 

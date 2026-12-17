@@ -15,6 +15,7 @@ updates:
       - /services/gateway
       - /services/keycloak
       - /services/keycloak-config
+      - /services/pages
       - /services/proxy
       - /services/redis
       - /services/whoami
@@ -64,6 +65,7 @@ updates:
   - package-ecosystem: npm
     directories:
       - /services/app
+      - /services/pages
     schedule:
       interval: weekly
       day: monday

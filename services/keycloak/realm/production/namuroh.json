@@ -87,6 +87,17 @@
             "id.token.claim": "false",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "aud pages",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "pages",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
         }
       ],
       "frontchannelLogout": false
@@ -94,6 +105,12 @@
     {
       "clientId": "whoami",
       "name": "whoami (audience only)",
+      "enabled": true,
+      "bearerOnly": true
+    },
+    {
+      "clientId": "pages",
+      "name": "pages (audience only)",
       "enabled": true,
       "bearerOnly": true
     }
