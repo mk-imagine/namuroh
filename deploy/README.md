@@ -339,7 +339,7 @@ Name each new key by its month, and give it that month as its priority, so the n
    kc update components/NEW -r namuroh -s 'config.active=["true"]'
    kc update components/OLD -r namuroh -s 'config.active=["false"]'
    ```
-   Check: `kc get keys` names the new key ID under `active.RS256`, both are still in the public list, and https://namuroh.com/whoami/me still answers after a fresh sign-in, in a private window. The gateway logs one "ID token signature; fetching the issuer's keys again" at that sign-in: it keeps the keys from discovery, and fetches them again only for a key ID it doesn't know (ADR 0006). Services refuse no token for its key (whoami's reason would be "token is unverifiable"):
+   Check: `kc get keys` names the new key ID under `active.RS256`, both are still in the public list, and https://namuroh.com/me still shows the user after a fresh sign-in, in a private window. The gateway logs one "ID token signature; fetching the issuer's keys again" at that sign-in: it keeps the keys from discovery, and fetches them again only for a key ID it doesn't know (ADR 0006). Services refuse no token for its key (whoami's reason would be "token is unverifiable"):
    ```sh
    sudo docker logs --since 30m namuroh-gateway-1 2>&1 | grep "fetching the issuer's keys"
    sudo docker logs --since 30m namuroh-whoami-1 2>&1 | grep unverifiable

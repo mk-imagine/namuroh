@@ -11,6 +11,7 @@ version: 2
 updates:
   - package-ecosystem: docker
     directories:
+      - /services/app
       - /services/gateway
       - /services/keycloak
       - /services/keycloak-config
@@ -58,6 +59,18 @@ updates:
       # A range, since Dependabot counts 0.8 -> 0.10 as a minor update.
       - dependency-name: rand
         versions: [">= 0.9"]
+
+  # package.json, and its package-lock.json, which Dependabot updates too.
+  - package-ecosystem: npm
+    directories:
+      - /services/app
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
 
   # requirements.in, compiled with hashes into requirements.txt by pip-compile.
   - package-ecosystem: pip

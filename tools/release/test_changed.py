@@ -17,8 +17,12 @@ class Pick(unittest.TestCase):
     def test_one_service(self):
         self.assertEqual(names(["services/gateway/src/web.rs"]), ["gateway"])
 
-    def test_a_contract_rebuilds_its_service(self):
-        self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami"])
+    def test_a_contract_rebuilds_its_service_and_the_app(self):
+        # The app generates its types from each contract it calls (ADR 0018).
+        self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app"])
+
+    def test_the_app(self):
+        self.assertEqual(names(["services/app/src/app.tsx"]), ["app"])
 
     def test_docs_and_ci_release_nothing(self):
         self.assertEqual(names(["docs/adr/0011-ci-and-releases.md", ".github/workflows/ci.yaml", "infra/network.tf"]), [])

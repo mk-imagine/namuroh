@@ -5,6 +5,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --break-system-packages --require-hashes -r /tmp/requirements.txt
 WORKDIR /test
-COPY pytest.ini test_browser.py ./
+COPY pytest.ini test_app.py test_browser.py ./
 USER pwuser
 ENTRYPOINT ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-q", "--tb=short", "-rf"]

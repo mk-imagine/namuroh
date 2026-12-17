@@ -26,8 +26,9 @@ One Always Free VM in OCI (ADR 0001) runs these containers:
 
 | Container | What it does |
 |---|---|
-| `proxy` | Caddy: HTTPS for `namuroh.com` and `auth.namuroh.com`, with rate limits (ADRs 0014, 0017) |
-| `gateway` | Rust: sign-in, sessions, one exchanged token per service (ADR 0006) |
+| `proxy` | Caddy: HTTPS for `namuroh.com` and `auth.namuroh.com`, with rate limits; on `namuroh.com`, the gateway's paths to the gateway and the rest to the app (ADRs 0014, 0017, 0018) |
+| `app` | TypeScript: the single-page app, Preact built by Vite, its files served by Caddy (ADR 0018) |
+| `gateway` | Rust: sign-in, sessions, and the services' APIs under `/api/{service}/`, one exchanged token per service (ADRs 0006, 0018) |
 | `redis` | the gateway's sessions |
 | `keycloak` | sign-in, with its data in Oracle; its realm is applied from a file by `keycloak-config` (ADR 0004) |
 | `whoami` | Go: the platform's canary service (ADRs 0007, 0008, 0010) |
@@ -49,7 +50,7 @@ One repository holds everything ([ADR 0012](docs/adr/0012-repository-layout.md))
 
 ```
 contracts/     each service's API: contract.json and openapi.yaml
-services/      one folder per container image: gateway, keycloak, keycloak-config, proxy, redis, whoami
+services/      one folder per container image: app, gateway, keycloak, keycloak-config, proxy, redis, whoami
 libs/          a shared helper package per language, once needed
 migrations/    one folder per schema, plus _admin
 tools/         the migration runner, contract and conformance checks, browser tests, release tools
@@ -64,13 +65,13 @@ spikes/        spikes' notes; Phase 0's code is under archive/* tags
 ## The local stack
 
 ```sh
-tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, Caddy, Redis, the gateway
+tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, the app, Caddy, Redis, the gateway
 tools/stack.sh down    # stop it and delete everything it held
 ```
 
 - **It needs only Docker,** and runs the same on a laptop, on the agent server and in CI (#84).
 - **`up` writes random passwords** to `.env` (gitignored) the first time, and each as a file in `.env.d/`, which containers read as production's do (ADR 0013). It prints the database's port on this machine.
-- **The site answers as `namuroh.test`** and `auth.namuroh.test` inside the stack's network, behind Caddy with a local certificate. The browser tests (`tools/browser/`) sign in through it.
+- **The site answers as `namuroh.test`** and `auth.namuroh.test` inside the stack's network, behind Caddy with a local certificate: the app at `/`, the services at `/api/{service}/`. The browser tests (`tools/browser/`) sign in through it. Test users: `alice` (whoami's group), `carol` (no group) and `bob` (admin), their password `KC_LOCAL_TEST_PASSWORD` in `.env`.
 - **Keycloak's admin console** is at `http://localhost:8081/admin/` (`services/keycloak/README.md`).
 
 ## Rules

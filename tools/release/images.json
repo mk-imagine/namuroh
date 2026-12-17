@@ -2,6 +2,8 @@
   {"name": "whoami", "context": "services/whoami", "build_contexts": "contract=contracts/whoami",
    "paths": ["services/whoami/", "contracts/whoami/"]},
   {"name": "gateway", "context": "services/gateway", "paths": ["services/gateway/"]},
+  {"name": "app", "context": "services/app", "build_contexts": "contract-whoami=contracts/whoami",
+   "paths": ["services/app/", "contracts/whoami/"]},
   {"name": "keycloak", "context": "services/keycloak", "paths": ["services/keycloak/"]},
   {"name": "keycloak-config", "context": "services/keycloak-config", "build_contexts": "keycloak=services/keycloak",
    "paths": ["services/keycloak-config/", "services/keycloak/file-env.sh", "services/keycloak/realm/production/"]},

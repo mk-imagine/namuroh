@@ -1,6 +1,7 @@
 #!/bin/sh
-# The browser test (#34), and #87's "done when": a real browser signs in
-# through the gateway, uses whoami, and signs out. The whole local stack runs
+# The browser test (#34), and #87's "done when": a real browser uses the app
+# (ADR 0018), signs in through the gateway, uses whoami and the admin area,
+# and signs out. The whole local stack runs
 # from empty as its own Compose project. Between the test's two parts, the
 # gateway and Redis restart, and sessions must survive (#33). Afterward, the
 # gateway's log must show one refresh for the 20 requests at once (#32).
@@ -38,13 +39,13 @@ compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami
-compose up -d --wait proxy
+compose up -d --wait app proxy
 compose --profile deploy run --rm -T proxy-ca >/dev/null
 compose up -d --wait redis gateway
 
 browser() {
   docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
-    -e GATEWAY=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test \
+    -e SITE=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test \
     -e KEYCLOAK_DIRECT=http://keycloak:8080 -e STATE_DIR=/state \
     -e TOKEN_LIFESPAN="$KC_GATEWAY_TOKEN_LIFESPAN" -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     "$RUN_ID" "$@"
@@ -60,7 +61,9 @@ compose up -d --wait redis gateway
 browser -m after_restart || status=$?
 
 # Rate limits (#36), from a client of their own, so the browser's sign-ins
-# aren't counted: past 20 a minute, /login gets 429. First, a minute for the
+# aren't counted: past 20 a minute, /login gets 429. Behind the split
+# between the gateway and the app, so rate_limit runs before handle
+# (ADR 0018). First, a minute for the
 # browser's sign-ins to leave the window, since a new container may reuse an
 # address the browser had: then some must be let through, not only refused.
 sleep 61

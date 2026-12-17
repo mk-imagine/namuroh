@@ -6,13 +6,15 @@ The front door (ADR 0017): Caddy, the only thing on the VM the web reaches, on p
 
 | Name | Goes to |
 |---|---|
-| `SITE_HOST` (`namuroh.com`; locally `namuroh.test`) | The gateway |
+| `SITE_HOST` (`namuroh.com`; locally `namuroh.test`) | By path (ADR 0018): `/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz` and `/api/*` to the gateway; everything else to the app's server (`services/app/`). These paths are reserved: no app route or page uses them |
 | `www.` + `SITE_HOST` | A permanent redirect to `SITE_HOST` |
 | `AUTH_HOST` (`auth.namuroh.com`; locally `auth.namuroh.test`) | Keycloak: only `/realms/namuroh/*`, `/resources/*`, `/.well-known/*` (#141); `/robots.txt` Caddy answers itself, disallowing every crawler. Everything else, the admin console, the admin API and the master realm among them, answers 404 |
 
 - **HTTPS only** (#35). Plain HTTP answers only Let's Encrypt's check and redirects everything else to HTTPS; every answer carries HSTS (`max-age` a year) and no `Server` header.
 - **Certificates** (`TLS_MODE`): `acme` gets and renews them from Let's Encrypt alone, matching the CAA record (ADR 0014), with no fallback CA; `local` uses Caddy's own CA, for the local stack. They live in `/data`, on the VM's data volume in production.
-- **Rate limits** (#36), per client address, which only Caddy sees: `/login` and `/callback` on the gateway, and Keycloak's password form, 20 a minute (`RATE_SIGN_IN`); everything on the gateway, 600 a minute (`RATE_SITE`). Keycloak's token endpoint isn't limited: every refresh and token exchange comes from the gateway, one address for every user.
+- **Rate limits** (#36), per client address, which only Caddy sees: `/login` and `/callback`, and Keycloak's password form, 20 a minute (`RATE_SIGN_IN`); everything on the site's name, the app's files included, 600 a minute (`RATE_SITE`). Keycloak's token endpoint isn't limited: every refresh and token exchange comes from the gateway, one address for every user.
+- **`rate_limit` is ordered before `handle`,** not `reverse_proxy`: the site's name splits through `handle` blocks, which come early in Caddy's order and would otherwise run first and skip the limits. `caddy adapt` shows the order; the browser test's rate-limit check proves it.
+- **The app's own headers** (CSP, caching) come from the app's server (`services/app/Caddyfile`); this one adds HSTS and drops `Server` on every answer.
 
 ## In the local stack
 
