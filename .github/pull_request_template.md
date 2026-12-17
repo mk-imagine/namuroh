@@ -1,6 +1,12 @@
+## Issue
+<!-- Required. How this PR relates to its issues and PRs, one per line, each in one of these forms:
+Closes #N: this PR finishes the issue, and GitHub closes it at merge.
+Part of #N: one step of the issue, which stays open. Say which step, such as "Part of #199: slice 1 of 3."
+Depends on #N: a PR that must merge first.
+Related to #N: worth reading alongside.
+A line may go on after the number, such as "Closes #198. LinkedIn sign-in moved to #214."
+Write "None" when there is no issue. -->
 Closes #
-
-<!-- Name the issue this PR finishes; delete the line only if there is none. If another PR must merge first, add a line "Depends on #N". -->
 
 ## Why
 <!-- Required, and the most important section. What problem does this solve, and why this approach over the alternatives? The diff shows what changed; only the author can say why. -->
