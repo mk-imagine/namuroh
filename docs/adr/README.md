@@ -10,7 +10,7 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0002](0002-database-access-per-language.md) | Database access per language | S1 | Accepted, revised 2026-12-13 |
 | [0003](0003-migrations.md) | Migrations | S1, migrations | Accepted, revised 2026-12-12 |
 | [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted, revised 2026-12-17 |
-| [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted |
+| [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted, revised 2026-12-17 |
 | [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-17 |
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted, revised 2026-12-13 |
 | [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-13 |

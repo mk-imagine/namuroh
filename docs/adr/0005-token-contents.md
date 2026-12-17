@@ -1,6 +1,6 @@
 # ADR 0005: Token contents, the claims contract
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-17** (proposed and accepted the same day): one group, `admin`, isn't a service's (ADR 0018, #198).
 **Spike:** S3. Results in `spikes/s3/README.md`.
 
 ## Context
@@ -19,7 +19,7 @@ Each service checks its tokens itself, and services are written in several langu
 | `aud` | The audience | Require its own audience, named after the service (`svc-a`). Per RFC 7519 it may be a string or an array: the exchanged tokens in S3 had the string `svc-a` |
 | `exp` | The expiry | Require it. Access tokens last 5 minutes |
 | `namuroh_uid` | The user | Require a UUID, and identify the user by it alone |
-| `groups` | What the user may use | Require the service's own group. These are short names, one group per service, named after it |
+| `groups` | What the user may use | Require the service's own group. These are short names, one group per service, named after it. One group isn't a service's: `admin`, which the app shows its admin area to (ADR 0018); services that serve the admin area require it themselves (ADR 0007) |
 
 **Not in the contract:** `sub`, `preferred_username`, `email`, `name`, `given_name`, `family_name`, `realm_access`, `resource_access`, `azp`, `sid`, `scope`, `acr`, `typ`.
 - `sub` equals `namuroh_uid` today, but only because both come from Keycloak's user ID. A different provider's `sub` would differ.

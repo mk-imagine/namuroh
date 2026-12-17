@@ -1,6 +1,6 @@
 # ADR 0018: The single-page app, and how it is served
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195).
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out.
 **Spike:** spa-serving. Results in `spikes/spa-serving/README.md`.
 
 ## Context
@@ -32,13 +32,19 @@ The Phase 2 plan makes the public site a single-page app, served as a service of
 **The gateway serves the services under `/api/{service}/`** (revises ADR 0006, item 4).
 - Signed out, a call under `/api/` gets 401 with the error shape, never a redirect. A redirect followed by `fetch` ends at Keycloak's origin and fails without a status.
 - The app sends the user to `/login?return_to=<its path>` as a full page load.
+- Sign-out is a POST from a form, not a link (ADR 0006, item 6); the app sends it with `fetch`, then loads `/` (revision 2026-12-17).
+- On a 401 from the API, or a signed-out visit to a page that needs sign-in, the app goes to the home page with a signed-out notice and a sign-in link back to that page (decided 2026-12-17).
 
 **The session reaches the app's calls by being same-origin.** The browser sends the gateway's `__Host-` cookie itself, and `Origin` on writes. The app holds no token and never refreshes; the gateway does (ADR 0006, item 5).
 
 **Contract types:** the app's Dockerfile has a `gen` stage that generates each contract it calls with json-schema-to-typescript (ADR 0008's settings), to `src/contract/<service>.ts`, imported with `import type` only. Responses are cast, not checked (ADR 0008, rule 3), until #48 decides on a validator.
+- Each contract is the named build context `contract-<service>` (revision 2026-12-17). The generated types aren't committed, so the contracts check (`tools/contracts/check.sh`) skips the app.
+- The `build` stage follows the `test` stage's type check, so no image is built from code that fails it (revision 2026-12-17).
 
 **The admin area is a hint, not a guard.**
 - The gateway answers `GET /api/session` with the signed-in user's `namuroh_uid` and groups, from its own access token.
+- **Its shape** (decided 2026-12-17): `{"namuroh_uid": "<uuid>", "groups": ["…"]}`, `Cache-Control: no-store`; 401 signed out. The token is refreshed first if need be, and read without checking it again: the gateway took it from the issuer itself.
+- **The admin group is `admin`** (decided 2026-12-17), in production's realm with no members; people are added to it by hand (ADR 0005).
 - The app shows the admin area to the admin group; each service called from it still checks the group itself (ADR 0007).
 
 **Browser tests:** `tools/browser` (Playwright for Python, Chromium) gains the app's checks, against the local stack with the app's container added, in CI as now (ADR 0011). The app's image has a `test` stage that type-checks.
@@ -77,6 +83,6 @@ The spike left the gateway unchanged: Caddy stripped `/api`, and the app held ba
 ## Open
 
 - **Pre-rendering at publish time:** *Decided in ADR 0019* (#195).
-- **`/api/session`'s shape,** decided with the admin area in Stage 1.
-- **The contracts check** (`tools/contracts/check.sh`) assumes one contract per service folder; the app consumes several.
+- **`/api/session`'s shape,** decided with the admin area in Stage 1. *Decided (revision 2026-12-17):* under "The admin area is a hint, not a guard".
+- **The contracts check** (`tools/contracts/check.sh`) assumes one contract per service folder; the app consumes several. *Decided (revision 2026-12-17):* the app's generated types aren't committed, so the check skips it.
 - **Whether `/backchannel-logout` stays reachable through Caddy:** only Keycloak, inside the network, calls it.
