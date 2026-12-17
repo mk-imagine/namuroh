@@ -9,6 +9,10 @@
     {
       "name": "whoami",
       "path": "/whoami"
+    },
+    {
+      "name": "admin",
+      "path": "/admin"
     }
   ],
   "clients": [
@@ -187,6 +191,27 @@
         "default-roles-namuroh"
       ],
       "groups": []
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.invalid",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "$(env:KC_LOCAL_TEST_PASSWORD)",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-namuroh"
+      ],
+      "groups": [
+        "/admin"
+      ]
     }
   ],
   "revokeRefreshToken": true,

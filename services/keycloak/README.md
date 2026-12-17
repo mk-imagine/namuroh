@@ -8,7 +8,7 @@ The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus 
 - `owner-run.sh`: the owner run, a deploy step (below).
 - `file-env.sh`: the image's start script. Secrets arrive as files (ADR 0013), and Keycloak reads only environment variables, so it reads each `<NAME>_FILE` that points into `/run/secrets/` into `<NAME>`, then starts Keycloak, or the owner run. Only `/run/secrets/` counts: Keycloak's own options ending in `_FILE`, such as `KC_HTTPS_CERTIFICATE_FILE`, pass through untouched. keycloak-config-cli's image uses it too.
 - `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. The local stack mounts it.
-- `realm/production/namuroh.json`: production's realm, the local one minus its test users and the `local-check` client. keycloak-config's image carries it (#92), since production mounts no host folders. `realm_drift.py` (CI's `keycloak` job) fails if the two differ in anything else, so a change goes in both.
+- `realm/production/namuroh.json`: production's realm, the local one minus its test users, the `local-check` client and, for now, the `admin` group. keycloak-config's image carries it (#92), since production mounts no host folders. `realm_drift.py` (CI's `keycloak` job) fails if the two differ in anything else, so a change goes in both.
 - `realm/local/master.json`, `realm/production/master.json`: the master realm's settings, and only those named (#141): brute-force protection, and `frontendUrl`, the admin console's address (below). The two are the same, and `realm_drift.py` fails if they differ.
 - `test.sh`, `check.py`: the checks below.
 
@@ -46,9 +46,10 @@ Admin tokens carry the issuer `http://localhost:8081/realms/master` wherever the
 
 ## The local realm
 
-- Group `whoami`; the gateway's client, with PKCE and standard token exchange; whoami's audience-only client.
+- Groups `whoami`, and `admin`, which the app shows its admin area to (ADR 0018). **`admin` is local only for now:** production's realm gains it once that's decided, and `realm_drift.py` names it until then.
+- The gateway's client, with PKCE and standard token exchange; whoami's audience-only client.
 - `local-check`, a direct-grant client for the checks. **Local only:** never in a real environment's realm file (ADR 0004).
-- Test users: `alice`, in `whoami`; `carol`, in no group (new users get no groups, ADR 0005). Their password, and the clients' secrets, are placeholders filled from `.env`.
+- Test users: `alice`, in `whoami`; `carol`, in no group (new users get no groups, ADR 0005); `bob`, in `admin`. Their password, and the clients' secrets, are placeholders filled from `.env`.
 
 ## Checks
 
