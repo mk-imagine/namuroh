@@ -51,6 +51,8 @@ What it taught, each now fixed and checked:
 | `whoami` stays, as the platform's canary: the drill's sign-in check and the conformance suite's reference service. It holds no sessions while idle | 2026-12-16 |
 | The session budget for Phase 2's services is settled in Stage 0, by measurement | 2026-12-16 |
 | Invites stay: by email, to students and others, and per service | 2026-12-16 |
+| The lottery's data: hand-entered rules and fixed prizes with New York's open data as the base; a stopgap daily fetch from the California Lottery's site behind a switch; permission asked for (Stage 4) | 2026-12-17 |
+| Email through OCI Email Delivery from `notify.namuroh.com` or the owner's school account, chosen by a setting (Stage 0) | 2026-12-17 |
 | Both demonstrations (quake watch, the lottery calculator) carry an explicit notice: for demonstration and entertainment purposes only, and what users save in them is not considered secure in any way | 2026-12-17 |
 | Out of Phase 2: v1's roster system (shelved for a redesign), the travel proxy (v1's, and its standalone successor `namu-shadowproxy`, are both taken down), and the blog until the end | 2026-12-16 |
 
@@ -67,8 +69,26 @@ Each stage ends in production, with the platform's checks covering it: backups, 
 - **Contract servers in Rust and TypeScript** (#44).
 - **The app:** its framework, how the gateway serves it beside the API, and its browser tests.
 - **Pre-rendering:** where the pre-rendered files live and how the app's server returns them.
-- **Outbound fetches from the VM:** the first services to call the internet from production. Each fetch has a timeout, retries with backoff, and a stored snapshot shown "as of" its time, so an outage or a changed page makes the data stale, never the page broken. For the lottery data, an official feed if one exists, and the site's terms checked first.
-- **Email** (for Stage 5): a sending provider, its credentials in Vault, and `namuroh.com`'s SPF and DKIM records.
+- **Outbound fetches from the VM:** the first services to call the internet from production. Each fetch has a timeout, retries with backoff, and a stored snapshot shown "as of" its time, so an outage or a changed page makes the data stale, never the page broken. The rules proposed on #196 (research 2026-12-17) become an ADR with quake watch:
+  - timeouts, and at most 3 attempts with backoff;
+  - an honest user agent naming no person;
+  - conditional requests;
+  - validation against a schema, keeping the last good data;
+  - alarms on stale data, not on single failures;
+  - each source's terms, robots.txt and license recorded, with the date checked.
+- **Email** (for Stage 5; decided 2026-12-17, #197). About 160 invites, sent together, once every 11–12 months, to students' school addresses (the school's Microsoft 365). Two ways to send, chosen by a setting, each with its credentials in Vault:
+  - **OCI Email Delivery,** from `notify.namuroh.com`:
+    - DKIM, SPF and a custom return path on that subdomain;
+    - the root's no-mail records unchanged, which revises ADR 0014;
+    - free to 3,000 a month, then billed, so the sender caps itself well below that.
+  - **The owner's school account** over SMTP (Exchange Online). Mail from inside the school's own tenant is the likeliest to reach students' inboxes. To check in the spike:
+    - whether Exchange Online still allows password sign-in for SMTP, or needs OAuth2 (XOAUTH2), which takes the school IT's consent;
+    - the account's sending limits.
+  - **Either way,** the sender:
+    - queues the batch and paces it under each provider's rate limit;
+    - records each invite's send, so a failed run resumes without sending anyone a second copy.
+  - **Keycloak's own mail** (password resets) uses the same provider's SMTP settings.
+  - **A spike first:** one test through each way to a Gmail, an Outlook and a school address, checking inbox placement and that SPF, DKIM and DMARC pass.
 - **Access per service** (for Stage 5): Keycloak groups and token audiences (#27).
 - **CI's images off Docker Hub,** or through a mirror, if pulls keep failing.
 
@@ -104,19 +124,32 @@ A demonstration of USGS's public earthquake feed (public domain, no key, GeoJSON
 
 ### Stage 4 — The lottery calculator (Python, its first service)
 
-A demonstration of why playing the lottery is a net loss: each California Lottery game's expected return "today".
-- **The fetch:** once a day, each game's rules, its latest draws, jackpots and payouts per tier, stored with the time they were fetched.
+A demonstration of why playing the lottery is a net loss: each game's expected return "today".
+- **Data** (decided 2026-12-17, after #196's research). The California Lottery publishes no feed, and its terms of service forbid automated use of its site for any purpose (§12, §16). California pays Powerball's and Mega Millions' tiers 2–9 from the pool, so its payouts exist only on its site. Three sources:
+  1. **Permission:** the owner asks the California Lottery, and LotteryUSA, for permission or a feed (the correct fix).
+  2. **The base, always on:** Powerball and Mega Millions, with:
+     - their rules, odds and national fixed prizes, entered by hand from the official rules with the date read;
+     - winning numbers from New York's open data, once its license is confirmed.
+
+     A notice says California pays tiers 2–9 differently.
+  3. **A stopgap fetch** from the California Lottery's site:
+     - **what:** jackpots, payouts per tier, and California-only games, from the JSON its own pages load (`/api/DrawGameApi/...`, which robots.txt doesn't exclude), not by parsing its pages;
+     - **how often:** once a day, with an honest user agent;
+     - **when it stops:** at the first refusal, block or failed validation, keeping the last good data and raising an alarm;
+     - **switching it off:** a setting, off on the day permission is refused or a feed is granted. The page then falls back to the base.
+- **Stored** with the time each value was fetched and its source.
 - **The math:** expected value per tier, a shared jackpot when several tickets win, lump sum against annuity, and taxes.
 - **Signed-in writes:** a user saves games and tickets: the game, the draw date, the numbers, the price paid. After each draw, a job matches every saved ticket to its prize tier, and the user sees what they spent against what they won, beside the expected value for the same tickets.
 - **It exercises** relational data (games, draws, tiers, tickets), constraints and joins, validation against each game's rules in the contract and the database, a job writing derived results for many users, and real computation.
 - **Tickets are visible only to their owner,** never public and not in the admin area, and the owner can delete them.
-- **The notice:** for demonstration and entertainment purposes only, not advice; ticket numbers and saved choices are not considered secure in any way. The page presents the math of a net loss, not a ticket tracker.
+- **The notice:** for demonstration and entertainment purposes only, not advice; not affiliated with any lottery, whose official records control; ticket numbers and saved choices are not considered secure in any way. The page presents the math of a net loss, not a ticket tracker.
 - **Shown** on a screen of its own (`/lottery`), with a pre-rendered shell, and embeddable in pages.
 
 ### Stage 5 — Accounts (Python)
 
 Invites and access, through Keycloak's admin API.
 - **Invites by email:** to students and others, each granting access to one or more services (Keycloak groups). An invite can be tied to an email address, listed and revoked, and shown as a QR code. Keycloak has no built-in "link that grants a group", so this service holds the invites.
+- **Sending** a batch (about 160 at once, yearly) through either email provider (Stage 0), paced, resumable, each invite sent once.
 - **Users and their groups,** listed and assigned in the admin area.
 - v1's invite flaws don't carry over: the raw token stored beside its hash, a check against every invite ever made, no listing or revoking, and no page that redeemed the link.
 
