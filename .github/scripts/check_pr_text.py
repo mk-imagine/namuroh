@@ -19,6 +19,11 @@ FENCE = re.compile(r"^\s*(```|~~~)")
 EMPTY_TASK = re.compile(r"^\s*[-*] \[[ xX]\]\s*$")
 FIX_TITLE = re.compile(r"^fix(\([^)]*\))?!?:\s")
 BARE_CLOSE = re.compile(r"^\s*(close[sd]?|fix(e[sd])?|resolve[sd]?) #\s*$", re.IGNORECASE)
+# The "Issue" section's lines: each names its relation and a number, or the
+# section says "None" alone. The forms are the template's, so PRs read alike.
+ISSUE = "Issue"
+ISSUE_LINE = re.compile(r"^(Closes|Part of|Depends on|Related to) #\d+\b")
+NO_ISSUE = re.compile(r"^None\.?$")
 
 
 def sections(text: str) -> dict[str, str]:
@@ -71,6 +76,13 @@ def problems(body: str, required_names: list[str]) -> list[str]:
     for line in text.split("\n"):
         if BARE_CLOSE.match(line):
             out.append(f'"{line.strip()}" names no issue: add its number, or delete the line.')
+    if ISSUE in required_names and ISSUE in found:
+        lines = [line.strip() for line in found[ISSUE].split("\n") if line.strip()]
+        for line in lines:
+            if BARE_CLOSE.match(line) or ISSUE_LINE.match(line) or (NO_ISSUE.match(line) and len(lines) == 1):
+                continue
+            out.append(f'"{line}" in "## {ISSUE}" isn\'t one of its forms: "Closes #N", "Part of #N",'
+                       ' "Depends on #N", "Related to #N", or "None" alone.')
     return out
 
 

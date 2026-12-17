@@ -7,7 +7,8 @@ from check_pr_text import is_fix, problems, required
 TEMPLATE = (pathlib.Path(__file__).parents[1] / "pull_request_template.md").read_text(encoding="utf-8")
 REQUIRED = required(TEMPLATE)
 
-FILLED = """Closes #12
+FILLED = """## Issue
+Closes #12
 
 ## Why
 The pools hold sessions while idle.
@@ -25,11 +26,11 @@ Low: a revert undoes it.
 
 class CheckPrText(unittest.TestCase):
     def test_required_sections_come_from_the_template(self):
-        self.assertEqual(REQUIRED, ["Why", "Decisions", "Risk and rollback", "Test plan"])
+        self.assertEqual(REQUIRED, ["Issue", "Why", "Decisions", "Risk and rollback", "Test plan"])
 
     def test_a_fix_also_requires_how_to_reproduce(self):
         self.assertEqual(required(TEMPLATE, "fix: the drill's sign-in"),
-                         ["Why", "Decisions", "Risk and rollback", "How to reproduce", "Test plan"])
+                         ["Issue", "Why", "Decisions", "Risk and rollback", "How to reproduce", "Test plan"])
 
     def test_fix_titles(self):
         for title in ("fix: a", "fix(drill): a", "fix!: a", "  fix: a"):
@@ -53,9 +54,10 @@ class CheckPrText(unittest.TestCase):
     def test_the_unfilled_template_fails_every_required_section_and_the_bare_close(self):
         found = problems(TEMPLATE, REQUIRED)
         for name in REQUIRED:
-            self.assertIn(f'The section "## {name}" is empty.', found)
+            if name != "Issue":  # it holds the bare "Closes #", reported once below
+                self.assertIn(f'The section "## {name}" is empty.', found)
         self.assertTrue(any(m.startswith('"Closes #" names no issue') for m in found))
-        self.assertEqual(len(found), len(REQUIRED) + 1)
+        self.assertEqual(len(found), len(REQUIRED))
 
     def test_an_empty_body_reports_every_section_missing(self):
         self.assertEqual(problems("", REQUIRED), [f'The section "## {n}" is missing.' for n in REQUIRED])
@@ -79,15 +81,35 @@ class CheckPrText(unittest.TestCase):
     def test_headings_inside_code_blocks_are_not_sections(self):
         body = FILLED.replace("Follows ADR 0010.", "None.\n\n```markdown\n## Why\n```")
         self.assertEqual(problems(body, REQUIRED), [])
-        no_why = FILLED.replace("## Why\nThe pools hold sessions while idle.\n\n", "```\n## Why\nfake\n```\n\n")
+        no_why = FILLED.replace("## Why\nThe pools hold sessions while idle.\n\n", "").replace(
+            "Follows ADR 0010.", "Follows ADR 0010.\n\n```\n## Why\nfake\n```")
         self.assertEqual(problems(no_why, REQUIRED), ['The section "## Why" is missing.'])
 
-    def test_a_body_with_no_issue_line_passes(self):
-        self.assertEqual(problems(FILLED.replace("Closes #12\n\n", ""), REQUIRED), [])
+    def test_no_issue_section_fails(self):
+        body = FILLED.replace("## Issue\nCloses #12\n\n", "Closes #12\n\n")
+        self.assertEqual(problems(body, REQUIRED), ['The section "## Issue" is missing.'])
+
+    def test_issue_forms_pass(self):
+        for lines in ("Closes #12", "Closes #198. LinkedIn sign-in moved to #214.",
+                      "Part of #199: slice 1 of 3.", "Part of #199\nDepends on #216\nRelated to #195",
+                      "None", "None."):
+            body = FILLED.replace("Closes #12", lines)
+            self.assertEqual(problems(body, REQUIRED), [], lines)
+
+    def test_other_issue_lines_fail(self):
+        for line in ("Fixes #12", "closes #12", "Part of 199", "- Closes #12", "See #12", "Stage 2 of the plan"):
+            found = problems(FILLED.replace("Closes #12", line), REQUIRED)
+            self.assertEqual(len(found), 1, line)
+            self.assertIn("isn't one of its forms", found[0], line)
+
+    def test_none_must_stand_alone(self):
+        found = problems(FILLED.replace("Closes #12", "None\nRelated to #5"), REQUIRED)
+        self.assertEqual(len(found), 1)
+        self.assertIn('"None"', found[0])
 
     def test_other_closing_keywords_left_bare_fail(self):
         for keyword in ("Fixes #", "resolves #", "Closed #"):
-            found = problems(FILLED.replace("Closes #12", keyword), REQUIRED)
+            found = problems(FILLED.replace("## Test plan", keyword + "\n\n## Test plan"), REQUIRED)
             self.assertEqual(len(found), 1, keyword)
 
 
