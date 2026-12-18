@@ -20,6 +20,11 @@ The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-releas
 | `crane.sh` | crane, pinned by digest, run the same way: resolves tags to digests, and writes and reads the record's one layer |
 | `test.sh` | The scripts against a throwaway registry and throwaway keys, on a Docker network with no internet |
 
+## Adding an image
+
+1. Add its entry to `images.json`, and its service to both compose files. Changing `images.json` releases every image (`changed.py`).
+2. **After its first release, make its package private.** A package that the release workflow creates takes the repository's visibility, and the repository is public, so a new image starts out public. The existing images are private, and production pulls them all with its `read:packages` token. On GitHub: the owner's **Packages**, then `namuroh-<name>`, then **Package settings**, then **Change visibility**, then **Private**. `namuroh-app-render` started out public on 2026-12-18 and was made private the same day.
+
 ## Setting it up, on the Mac (once)
 
 The private key never touches namurim or the repository (ADR 0001, ADR 0011).
