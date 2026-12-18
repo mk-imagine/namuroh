@@ -9,7 +9,7 @@ See `docs/PHASE_0_SPIKES.md`, S0. Not carried into Phase 1.
 - Tenancy `qweezy` (namurim's), home region San Jose (`us-sanjose-1`). The `namuroh` tenancy holds production only (ADR 0001).
 - Compartment `namuroh-dev`, for development databases with disposable data.
 - `namuroh-dev` (database name `namurohdev`): Always Free, Transaction Processing, 26ai.
-- Network: secure access from allowed IPs only, namely the Mac's public IP and namurim's (`163.192.52.20`). mTLS is not required, so clients connect over TLS without a wallet (port 1521). The wallet still works for mTLS (port 1522).
+- Network: secure access from allowed IPs only, namely the Mac's public IP and namurim's. mTLS is not required, so clients connect over TLS without a wallet (port 1521). The wallet still works for mTLS (port 1522).
 - First created as `namuroh-p0` in a `phase0` compartment of the `namuroh` tenancy, then moved here the same day. `namuroh-p0` and `phase0` were deleted.
 
 ## Run
