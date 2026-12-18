@@ -222,11 +222,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: tsc against the contracts' generated types, and the reserved slugs (ADR 0018, ADR 0019)
+      - name: tsc against the contracts' generated types, the app's and the renderer's, and the reserved slugs (ADR 0018, ADR 0019)
         run: docker build --progress=plain --target test --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
 
       - name: The app's image builds, with its pre-rendered files
         run: docker build --progress=plain --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
+
+      - name: The renderer's image builds, the same build's render target (ADR 0019)
+        run: docker build --progress=plain --target render --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
 
   browser:
     name: browser
@@ -239,7 +242,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: A browser uses the app, reads a public page, signs in through the gateway, uses whoami, survives a restart, signs out (#34, ADR 0018)
+      - name: A browser uses the app, reads a public page and its pre-rendered file, signs in through the gateway, uses whoami, edits pages, survives a restart, signs out (#34, ADR 0018, ADR 0019)
         run: tools/browser/test.sh
 
   infra:

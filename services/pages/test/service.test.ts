@@ -6,10 +6,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from "jose";
-import type { Page, PageInput, PageRecord, PageSummary } from "../contract/contract.ts";
-import { type Removed, type Store, Unavailable, type Versioned } from "../src/db.ts";
+import type { Page, PageInput, PageRecord, PageSummary, PublishedList } from "../contract/contract.ts";
+import { MAX_PAGES, type Removed, type Store, Unavailable, type Versioned } from "../src/db.ts";
 import { loadContract } from "../src/platform/http.ts";
 import { Checker, Keys, type TokenConfig } from "../src/platform/token.ts";
+import { healthy, LIVENESS_HOST, livenessServer } from "../src/liveness.ts";
+import { HttpRenderer, type Renderer, renderUrlFromEnv } from "../src/render.ts";
 import { handler, MAX_BODY } from "../src/service.ts";
 
 loadContract("contract/contract.json");
@@ -60,6 +62,15 @@ class MemoryStore implements Store {
     this.pages.set(slug, { page: { slug, title, description, markdown, updated_at }, published, version: String(this.next++) });
     return this.#versioned(slug)!;
   }
+  async publishedList(after: string | null): Promise<PublishedList> {
+    if (this.down) throw new Unavailable("down");
+    const all = [...this.pages.values()]
+      .filter((p) => p.published && (after === null || p.page.slug > after))
+      .map(({ page }) => ({ slug: page.slug, updated_at: page.updated_at }))
+      .sort((a, b) => (a.slug < b.slug ? -1 : 1));
+    const pages = all.slice(0, MAX_PAGES);
+    return all.length > MAX_PAGES ? { pages, next: pages[pages.length - 1]!.slug } : { pages };
+  }
   async get(slug: string): Promise<Versioned | null> {
     this.asked.push(slug);
     if (this.down) throw new Unavailable("down");
@@ -84,11 +95,25 @@ class MemoryStore implements Store {
   }
 }
 
+// The renderer as the pages service sees it. When called, it reads the page
+// back from the store's public read, as app-render does, so a call made
+// before the commit would see the old page. `down` makes it fail.
+class FakeRenderer implements Renderer {
+  calls: { slug: string; saw: Page | null }[] = [];
+  down = false;
+  async render(slug: string): Promise<boolean> {
+    if (this.down) return false;
+    this.calls.push({ slug, saw: await store.published(slug) });
+    return true;
+  }
+}
+
 let key: CryptoKey;
 let keyServer: Server;
 let service: Server;
 let base: string;
 const store = new MemoryStore();
+const renderer = new FakeRenderer();
 
 async function token(claims: Record<string, unknown> = {}, aud = "pages"): Promise<string> {
   return new SignJWT({ namuroh_uid: UID, groups: ["admin"], ...claims })
@@ -127,7 +152,7 @@ before(async () => {
   };
   const keys = new Keys(cfg.keysUrl);
   await keys.refresh();
-  const handle = handler(store, new Checker(cfg, keys));
+  const handle = handler(store, new Checker(cfg, keys), renderer);
   service = createServer((req, res) => void handle(req, res));
   await new Promise<void>((r) => service.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
@@ -197,7 +222,7 @@ describe("everything else needs a token", () => {
       ["GET", "/"], ["GET", "/published/about/x"], ["GET", "/healthz"],
       // The old paths, and editing's: nothing public there.
       ["GET", "/pages"], ["GET", "/pages/about"], ["GET", "/all/about"], ["PUT", "/all/about"],
-      ["DELETE", "/all/about"]] as const) {
+      ["DELETE", "/all/about"], ["POST", "/all/about/render"], ["POST", "/published"], ["PUT", "/published"]] as const) {
       const r = await call(method, path);
       assert.equal(r.status, 401, `${method} ${path}`);
       assert.equal(r.headers.get("www-authenticate"), "Bearer");
@@ -227,9 +252,14 @@ describe("everything else needs a token", () => {
     let r = await call("POST", "/all", auth);
     assert.equal(r.status, 405);
     assert.equal(r.headers.get("allow"), "GET");
-    r = await call("PUT", "/published/about", auth);
+    for (const path of ["/published/about", "/published"]) {
+      r = await call("PUT", path, auth);
+      assert.equal(r.status, 405, path);
+      assert.equal(r.headers.get("allow"), "GET, HEAD");
+    }
+    r = await call("GET", "/all/about/render", auth);
     assert.equal(r.status, 405);
-    assert.equal(r.headers.get("allow"), "GET, HEAD");
+    assert.equal(r.headers.get("allow"), "POST");
     r = await call("POST", "/all/about", auth);
     assert.equal(r.status, 405);
     assert.equal(r.headers.get("allow"), "GET, PUT, DELETE");
@@ -287,7 +317,7 @@ describe("editing, /all/{slug}, for the admin group", () => {
     const etag = r.headers.get("etag");
     assert.match(etag ?? "", /^"\d+"$/);
     assert.equal(r.headers.get("cache-control"), "no-store");
-    assert.deepEqual({ ...r.body, updated_at: undefined }, { ...PAGE, slug: "created", updated_at: undefined });
+    assert.deepEqual({ ...r.body, updated_at: undefined }, { ...PAGE, slug: "created", updated_at: undefined, rendered: true });
     assert.equal((await call("GET", "/published/created")).status, 404, "a draft was served");
     r = await call("GET", "/all/created", auth);
     assert.equal(r.headers.get("etag"), etag);
@@ -346,7 +376,7 @@ describe("editing, /all/{slug}, for the admin group", () => {
     assert.equal(store.writes, writes);
   });
 
-  it("deletes with the current ETag (204), refuses a stale one (412), and answers 404 for none", async () => {
+  it("deletes with the current ETag (200), refuses a stale one (412), and answers 404 for none", async () => {
     const auth = await admin();
     const created = await call("PUT", "/all/deleted", auth, PAGE, { "If-None-Match": "*" });
     const etag = created.headers.get("etag")!;
@@ -355,8 +385,9 @@ describe("editing, /all/{slug}, for the admin group", () => {
     assert.equal(r.status, 412, "a stale ETag deleted the page");
     const current = (await call("GET", "/all/deleted", auth)).headers.get("etag")!;
     r = await call("DELETE", "/all/deleted", auth, undefined, { "If-Match": current });
-    assert.equal(r.status, 204);
-    assert.equal(r.body, null);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { rendered: true });
+    assert.equal(r.headers.get("cache-control"), "no-store");
     assert.equal((await call("GET", "/all/deleted", auth)).status, 404);
     for (const headers of [{ "If-Match": current }, {}] as Record<string, string>[]) {
       r = await call("DELETE", "/all/deleted", auth, undefined, headers);
@@ -422,5 +453,220 @@ describe("editing, /all/{slug}, for the admin group", () => {
     } finally {
       store.down = false;
     }
+  });
+});
+
+describe("GET /published, the list, public", () => {
+  it("lists published pages alone, by slug, with their times, with no token", async () => {
+    const r = await call("GET", "/published");
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("cache-control"), "no-cache");
+    const slugs = r.body.pages.map((p: { slug: string }) => p.slug);
+    assert.ok(slugs.includes("about"));
+    assert.ok(!slugs.includes("draft"), "a draft was listed");
+    assert.deepEqual([...slugs].sort(), slugs);
+    assert.deepEqual(r.body.pages.find((p: { slug: string }) => p.slug === "about"), { slug: "about", updated_at: ABOUT.updated_at });
+    assert.equal(r.body.next, undefined);
+    assert.equal((await call("HEAD", "/published")).status, 200);
+    assert.equal((await call("GET", "/published", "Bearer not-a-token")).status, 200);
+  });
+
+  it("pages through more than 200, each page once, and refuses an after that isn't a slug (400)", async () => {
+    const extra = Array.from({ length: MAX_PAGES + 5 }, (_, i) => `many-${String(i).padStart(3, "0")}`);
+    for (const slug of extra) store.pages.set(slug, { page: { ...ABOUT, slug }, published: true, version: "0" });
+    try {
+      const seen: string[] = [];
+      let after: string | undefined;
+      for (let rounds = 0; rounds < 5; rounds++) {
+        const r = await call("GET", `/published${after ? `?after=${after}` : ""}`);
+        assert.equal(r.status, 200);
+        assert.ok(r.body.pages.length <= MAX_PAGES);
+        seen.push(...r.body.pages.map((p: { slug: string }) => p.slug));
+        after = r.body.next;
+        if (!after) break;
+      }
+      assert.equal(after, undefined);
+      assert.equal(new Set(seen).size, seen.length, "a page listed twice");
+      for (const slug of [...extra, "about"]) assert.ok(seen.includes(slug), slug);
+      assert.ok(!seen.includes("draft"));
+      for (const q of ["after=admin", "after=Not_A_Slug", "after=", "after=a&after=b"]) {
+        assert.equal((await call("GET", `/published?${q}`)).status, 400, q);
+      }
+    } finally {
+      for (const slug of extra) store.pages.delete(slug);
+    }
+  });
+
+  it("answers 503 when the database gives no connection", async () => {
+    store.down = true;
+    try {
+      assert.equal((await call("GET", "/published")).status, 503);
+    } finally {
+      store.down = false;
+    }
+  });
+});
+
+describe("rendering after a save (ADR 0019)", () => {
+  it("calls the renderer after each save and delete commits, so it reads what was saved; and reports rendered", async () => {
+    const auth = await admin();
+    renderer.calls = [];
+    let r = await call("PUT", "/all/rendered-page", auth, { ...PAGE, title: "First", published: true }, { "If-None-Match": "*" });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.rendered, true);
+    r = await call("PUT", "/all/rendered-page", auth, { ...PAGE, title: "Second", published: true }, { "If-Match": r.headers.get("etag")! });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.rendered, true);
+    // Unpublished: the renderer is called, and finds no published page, so
+    // it removes the file.
+    r = await call("PUT", "/all/rendered-page", auth, { ...PAGE, published: false }, { "If-Match": r.headers.get("etag")! });
+    assert.equal(r.body.rendered, true);
+    r = await call("DELETE", "/all/rendered-page", auth, undefined, { "If-Match": r.headers.get("etag")! });
+    assert.deepEqual(r.body, { rendered: true });
+    assert.deepEqual(
+      renderer.calls.map((c) => [c.slug, c.saw?.title ?? null]),
+      [["rendered-page", "First"], ["rendered-page", "Second"], ["rendered-page", null], ["rendered-page", null]],
+    );
+  });
+
+  it("doesn't call the renderer for a refused write", async () => {
+    const auth = await admin();
+    renderer.calls = [];
+    await call("PUT", "/all/about", auth, PAGE, { "If-Match": '"stale"' });
+    await call("PUT", "/all/about", auth, PAGE);
+    await call("PUT", "/all/about", auth, { ...PAGE, title: "" }, { "If-Match": '"1"' });
+    await call("DELETE", "/all/about", auth, undefined, { "If-Match": '"stale"' });
+    await call("DELETE", "/all/no-such-page", auth, undefined, { "If-Match": '"1"' });
+    await call("PUT", "/all/about", `Bearer ${await token({ groups: ["whoami"] })}`, PAGE, { "If-Match": '"1"' });
+    assert.deepEqual(renderer.calls, []);
+  });
+
+  it("never fails a save when the renderer fails: it saves, and answers rendered false", async () => {
+    const auth = await admin();
+    renderer.down = true;
+    try {
+      let r = await call("PUT", "/all/unrendered", auth, { ...PAGE, published: true }, { "If-None-Match": "*" });
+      assert.equal(r.status, 201);
+      assert.equal(r.body.rendered, false);
+      assert.equal((await call("GET", "/published/unrendered")).status, 200, "the save didn't stand");
+      r = await call("PUT", "/all/unrendered", auth, { ...PAGE, title: "Again", published: true }, { "If-Match": r.headers.get("etag")! });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.rendered, false);
+      assert.equal((await call("GET", "/published/unrendered")).body.title, "Again");
+      r = await call("POST", "/all/unrendered/render", auth);
+      assert.deepEqual([r.status, r.body], [200, { rendered: false }]);
+      const etag = (await call("GET", "/all/unrendered", auth)).headers.get("etag")!;
+      r = await call("DELETE", "/all/unrendered", auth, undefined, { "If-Match": etag });
+      assert.deepEqual([r.status, r.body], [200, { rendered: false }]);
+      assert.equal((await call("GET", "/all/unrendered", auth)).status, 404);
+    } finally {
+      renderer.down = false;
+    }
+  });
+
+  it("renders again on request, for the admin group, changing no page: POST /all/{slug}/render", async () => {
+    const auth = await admin();
+    renderer.calls = [];
+    const writes = store.writes;
+    const before = (await call("GET", "/all/about", auth)).headers.get("etag");
+    let r = await call("POST", "/all/about/render", auth);
+    assert.deepEqual([r.status, r.body], [200, { rendered: true }]);
+    assert.equal(r.headers.get("cache-control"), "no-store");
+    assert.deepEqual(renderer.calls.map((c) => c.slug), ["about"]);
+    assert.equal(store.writes, writes);
+    assert.equal((await call("GET", "/all/about", auth)).headers.get("etag"), before);
+    r = await call("POST", "/all/admin/render", auth);
+    assert.equal(r.status, 400);
+    r = await call("POST", "/all/about/render", `Bearer ${await token({ groups: ["whoami"] })}`);
+    assert.equal(r.status, 403);
+    assert.equal(renderer.calls.length, 1);
+  });
+});
+
+describe("HttpRenderer, the call to app-render", () => {
+  let server: Server;
+  let url: string;
+  let answer: (res: import("node:http").ServerResponse) => void;
+  const seen: string[] = [];
+  before(async () => {
+    server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      answer(res);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it("POSTs /render/{slug}: true for 200, false for a refusal, a timeout or no answer, never throwing", async () => {
+    const r = new HttpRenderer(url, 300);
+    answer = (res) => res.writeHead(200, { "Content-Type": "application/json" }).end('{"result":"written"}');
+    assert.equal(await r.render("about"), true);
+    assert.deepEqual(seen, ["POST /render/about"]);
+    answer = (res) => res.writeHead(502).end();
+    assert.equal(await r.render("about"), false);
+    answer = () => {}; // never answers
+    const start = Date.now();
+    assert.equal(await r.render("about"), false);
+    assert.ok(Date.now() - start < 2_000, "the timeout didn't hold");
+    assert.equal(await new HttpRenderer("http://127.0.0.1:9", 300).render("about"), false);
+  });
+
+  it("takes RENDER_URL as an origin, and refuses none or a path", () => {
+    assert.equal(renderUrlFromEnv({ RENDER_URL: "http://app-render:8080" }), "http://app-render:8080");
+    for (const v of [undefined, "", "app-render:8080", "http://app-render:8080/", "http://app-render:8080/render"]) {
+      assert.throws(() => renderUrlFromEnv({ RENDER_URL: v }), /RENDER_URL/, String(v));
+    }
+  });
+});
+
+describe("the healthcheck's liveness listener", () => {
+  // Every log line the service writes to stdout while f runs: one JSON
+  // object with a level (src/platform/log.ts). The test runner's own
+  // messages share stdout, and are left out.
+  async function logged(f: () => Promise<void>): Promise<string[]> {
+    const lines: string[] = [];
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+      if (typeof chunk === "string" && /^\{"time":"[^"]+","level":/.test(chunk)) lines.push(chunk);
+      return (write as (...a: unknown[]) => boolean)(chunk, ...rest);
+    }) as typeof process.stdout.write;
+    try {
+      await f();
+    } finally {
+      process.stdout.write = write;
+    }
+    return lines;
+  }
+
+  it("answers a probe with no log line, while a real GET /all without a token is still logged as refused", async () => {
+    let up = true;
+    const live = livenessServer(() => up);
+    await new Promise<void>((r) => live.listen(0, LIVENESS_HOST, r));
+    const addr = live.address() as AddressInfo;
+    const url = `http://${LIVENESS_HOST}:${addr.port}/`;
+    try {
+      assert.equal(addr.address, "127.0.0.1", "the liveness listener is reachable beyond the container");
+      let lines = await logged(async () => {
+        for (let i = 0; i < 5; i++) assert.equal(await healthy(url), true);
+      });
+      assert.deepEqual(lines, [], "a probe was logged");
+      up = false;
+      assert.equal(await healthy(url), false, "healthy while the API's server isn't listening");
+      lines = await logged(async () => {
+        assert.equal((await call("GET", "/all")).status, 401);
+      });
+      assert.equal(lines.length, 1, lines.join(""));
+      assert.deepEqual(
+        (({ msg, method, path, status, reason }) => ({ msg, method, path, status, reason }))(JSON.parse(lines[0]!)),
+        { msg: "refused a request", method: "GET", path: "/all", status: 401, reason: "no bearer token" },
+      );
+    } finally {
+      live.close();
+    }
+    assert.equal(await healthy(url), false, "healthy with nothing listening");
   });
 });

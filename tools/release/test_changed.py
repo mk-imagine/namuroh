@@ -1,6 +1,7 @@
 """changed.py's choice of images, offline."""
 
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -19,11 +20,17 @@ class Pick(unittest.TestCase):
 
     def test_a_contract_rebuilds_its_service_and_the_app(self):
         # The app generates its types from each contract it calls (ADR 0018).
-        self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app"])
-        self.assertEqual(names(["contracts/pages/openapi.yaml"]), ["pages", "app"])
+        self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app", "app-render"])
+        self.assertEqual(names(["contracts/pages/openapi.yaml"]), ["pages", "app", "app-render"])
 
-    def test_the_app(self):
-        self.assertEqual(names(["services/app/src/app.tsx"]), ["app"])
+    def test_the_app_and_its_renderer_together(self):
+        # One build, two images (ADR 0019): they agree on components,
+        # template and asset names only if released from the same commit.
+        self.assertEqual(names(["services/app/src/app.tsx"]), ["app", "app-render"])
+        self.assertEqual(names(["services/app/render/server.ts"]), ["app", "app-render"])
+        by_name = {i["name"]: i for i in IMAGES}
+        for key in ("context", "build_contexts", "paths"):
+            self.assertEqual(by_name["app"][key], by_name["app-render"][key], key)
 
     def test_docs_and_ci_release_nothing(self):
         self.assertEqual(names(["docs/adr/0011-ci-and-releases.md", ".github/workflows/ci.yaml", "infra/network.tf"]), [])
@@ -58,6 +65,18 @@ class Pick(unittest.TestCase):
         root = Path(changed.__file__).resolve().parents[2]
         for i in IMAGES:
             self.assertTrue((root / i["context"] / "Dockerfile").is_file(), i["name"])
+
+    def test_a_target_is_a_stage_and_not_the_last(self):
+        # build-push-action builds the last stage when target is empty, so a
+        # named target must be another stage: the context's default image
+        # is its last.
+        root = Path(changed.__file__).resolve().parents[2]
+        targets = [i for i in IMAGES if i.get("target")]
+        self.assertEqual([i["name"] for i in targets], ["app-render"])
+        for i in targets:
+            stages = re.findall(r"(?im)^FROM\s+\S+\s+AS\s+(\S+)\s*$", (root / i["context"] / "Dockerfile").read_text())
+            self.assertIn(i["target"], stages, i["name"])
+            self.assertNotEqual(i["target"], stages[-1], i["name"])
 
     def test_no_release_holds_the_local_fixtures(self):
         # tools/fixtures/ publishes pages in the local stack and the tests;

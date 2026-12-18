@@ -1,6 +1,6 @@
 # ADR 0020: The pages service, and public reads through the gateway
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-18** (proposed and accepted the same day): editing, the second slice (#199). The write routes and their statuses, every write conditional on the page's version, the runtime user's write grant on `pages` alone, the body limits, and the headers the gateway forwards; nothing published in production until pages are pre-rendered. Revises ADR 0006 (the forwarded headers) and ADR 0009 (the fingerprint's object grants).
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-18** (proposed and accepted the same day): editing, the second slice (#199). The write routes and their statuses, every write conditional on the page's version, the runtime user's write grant on `pages` alone, the body limits, and the headers the gateway forwards; nothing published in production until pages are pre-rendered. Revises ADR 0006 (the forwarded headers) and ADR 0009 (the fingerprint's object grants). **Revised 2026-12-18 by ADR 0019:** `GET /published` and `POST /all/{slug}/render` added, and DELETE answers 200 with `rendered`.
 **Revises:** ADR 0006, item 4, and ADR 0018, "The gateway serves the services under `/api/{service}/`": a service's declared public reads are forwarded with no token. ADR 0019's paths for the pages service: `GET /pages/{slug}` is now `GET /published/{slug}` (`/api/pages/published/{slug}` through the gateway).
 
 ## Context
@@ -95,7 +95,7 @@ The second slice edits pages in the admin area: a list, create, edit, delete, pu
 |---|---|
 | `GET /all/{slug}` | 200, the page (`PageRecord`: slug, title, description, markdown, published, updated_at), draft or not, with `ETag`; 404 for none |
 | `PUT /all/{slug}` | Body `PageInput` (title, description, markdown, published). 201 created, or 200 replaced, with the page and its new `ETag`; 412 when the condition fails; 428 with none; 400, 413 |
-| `DELETE /all/{slug}` | 204; 412 when the condition fails; 428 with none; 404 for none |
+| `DELETE /all/{slug}` | 204 (200 with `{"rendered": …}` since ADR 0019's revision of 2026-12-18); 412 when the condition fails; 428 with none; 404 for none |
 
 - Every route answers 400 for a slug that breaks the contract's `Slug` (pattern, length, reserved), 401 and 403 from the token check, 503 for no database session. `Cache-Control: no-store`.
 - **Checked in order:** the token, the slug, then the body (400 or 413), then the condition (400 if malformed, 428 if missing, 412 if it fails). So a bad body is 400 whatever the headers; a page that doesn't exist is 404 to DELETE whatever the condition (RFC 9110, 13.2.1: no condition is evaluated when the answer without it wouldn't be 2xx).
@@ -164,4 +164,4 @@ The local stack and the tests from empty, 2026-12-17 and 2026-12-18:
 ## Open
 
 - #217, the gateway's percent-decoded path. *Done (revision 2026-12-18 of ADR 0006):* the gateway forwards the raw path and query, so an encoded `%3F`, `%23` or `%2F` reaches a service as sent. Public reads still match on the parsed, normalized URL that is sent; the pages service decodes the slug itself and refuses one with a `/` in it (400).
-- **Rendering on publish** (the third slice): ADR 0019's renderer reads only the pages service's public reads and holds no token, so `GET /all` isn't its to use. Its `POST /rebuild` needs a public list of published pages (a `GET /published`, `security: []`), and the PUT and DELETE handlers need to call `POST /render/{slug}` after their commit and answer `rendered`.
+- **Rendering on publish** (the third slice). *Done (ADR 0019, revision 2026-12-18):* `GET /published` lists published pages for the renderer, a save calls `POST /render/{slug}` after its commit and answers `rendered`, and `POST /all/{slug}/render` renders again on request.

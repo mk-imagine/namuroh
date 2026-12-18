@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,9 +21,14 @@ import (
 
 const listenAddr = ":8080"
 
+// livenessAddr is the healthcheck's own listener, on the container's
+// loopback alone: no other container, and no request through the gateway,
+// reaches it.
+const livenessAddr = "127.0.0.1:8081"
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
-		if healthy("http://127.0.0.1" + listenAddr) {
+		if healthy("http://" + livenessAddr) {
 			os.Exit(0)
 		}
 		os.Exit(1)
@@ -36,17 +43,31 @@ func main() {
 }
 
 // healthy is `whoami healthcheck`, for Compose (the image has no shell or
-// curl): whoami at base answers /me, asked without a token, with its 401. That
-// shows the server and its token check are up, without touching the database
-// or adding a route to the contract (ADR 0008).
+// curl): the liveness listener at base answers 200 while the API's server is
+// listening. It touches no database, adds no route to the contract (ADR
+// 0008), and logs nothing. Asking /me without a token instead (401) logged
+// every probe, every 2 s, as a refused request (2026-12-18).
 func healthy(base string) bool {
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(base + "/me")
+	resp, err := client.Get(base + "/")
 	if err != nil {
 		return false
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusUnauthorized
+	return resp.StatusCode == http.StatusOK
+}
+
+// liveness answers every request with 200 while up() holds, else 503, and
+// writes no log line.
+func liveness(up func() bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !up() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 }
 
 func run(ctx context.Context, log *slog.Logger) error {
@@ -79,8 +100,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+	var listening atomic.Bool
+	listening.Store(true)
+	live := &http.Server{Addr: livenessAddr, Handler: liveness(listening.Load), ReadHeaderTimeout: 3 * time.Second}
+	errc := make(chan error, 2)
+	go func() { errc <- srv.Serve(ln) }()
+	go func() { errc <- live.ListenAndServe() }()
 	log.Info("whoami listening", "addr", listenAddr, "schema", dbCfg.Schema, "pool_max", dbCfg.PoolMax)
 
 	select {
@@ -90,6 +119,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	// Deploys stop a service before its new version starts (ADR 0010): finish
 	// what's in flight, then close the pool's sessions.
+	listening.Store(false)
+	_ = live.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {

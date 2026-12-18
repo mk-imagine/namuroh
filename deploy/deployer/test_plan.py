@@ -71,6 +71,21 @@ class Check(unittest.TestCase):
         self.assertEqual(plan, {"secrets": ["svc_whoami_app_password"], "services": ["redis", "whoami"],
                                 "steps": ["migrate"], "networks": ["namuroh_default"]})
 
+    def test_an_internal_network_and_a_shared_read_only_volume_pass(self):
+        # ADR 0019: the renderer on an internal network with one service,
+        # writing a volume another service mounts read-only. Every network
+        # is in the plan, so the metadata probe runs on each.
+        c = copy.deepcopy(GOOD)
+        c["networks"]["render"] = {"name": "namuroh_render", "internal": True, "ipam": {}}
+        c["volumes"]["published"] = {"name": "namuroh_published"}
+        c["services"]["whoami"]["networks"] = {"default": None, "render": None}
+        c["services"]["whoami"]["volumes"] = [{"type": "volume", "source": "published", "target": "/srv/_published",
+                                               "read_only": True, "volume": {}}]
+        c["services"]["redis"]["volumes"].append({"type": "volume", "source": "published", "target": "/published", "volume": {}})
+        problems, plan = check(c, RELEASE, D)
+        self.assertEqual(problems, [])
+        self.assertEqual(plan["networks"], ["namuroh_default", "namuroh_render"])
+
     def test_refusals(self):
         w = lambda c: c["services"]["whoami"]  # noqa: E731
         cases = {

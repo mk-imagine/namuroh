@@ -1,6 +1,7 @@
-"""The app's checks, signed out (ADR 0018): pre-rendered files, hydration,
-headers, real 404s, the admin shell, and the split between the app and the
-gateway at Caddy. Run by test.sh with test_browser.py's first part; its
+"""The app's checks, signed out (ADR 0018, ADR 0019): pre-rendered files,
+published pages' files, hydration, headers, real 404s, the trailing-slash
+redirect, the admin shell, and the split between the app and the gateway at
+Caddy. Run by test.sh with test_browser.py's first part; its
 sign-ins are there. Environment: as test_browser.py's.
 """
 
@@ -232,6 +233,9 @@ def test_public_page_through_the_gateway(browser: Browser):
     for path, status in (("/api/pages/published/no-such-page", 404), ("/api/pages/published/admin", 400),
                          ("/api/pages/published/Not_A_Slug", 400), ("/api/pages/published/about/x", 401),
                          ("/api/pages/all", 401), ("/api/pages/all/about", 401),
+                         # The published list is the renderer's, inside the network: not public here.
+                         ("/api/pages/published", 401), ("/api/pages/published?after=about", 401),
+                         ("/api/pages/all/about/render", 401),
                          # The old paths are gone: not public, like any unknown path.
                          ("/api/pages/pages/about", 401), ("/api/pages/pages", 401)):
         # Dot segments the browser resolves before sending: test.sh sends them as is.
@@ -251,23 +255,106 @@ def test_public_page_through_the_gateway(browser: Browser):
     ctx.close()
 
 
-def test_page_rendered_by_the_app(browser: Browser):
-    """The app shows a page at its address, signed out, its Markdown rendered
-    by the components the pre-renderer will share (ADR 0019): the title as
-    h1, headings from h2, raw HTML never markup. Until pre-rendering (the
-    third slice), a direct visit's document is the not-found file, with 404,
-    and the app fetches the page."""
-    ctx = browser.new_context(ignore_https_errors=True)
+def preview(page: Page) -> dict:
+    """What a link-preview bot reads from the document: no script run."""
+    meta = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll(
+        'meta[property^="og:"], meta[name="description"], meta[name="twitter:card"]')].map(
+        m => [m.getAttribute("property") || m.getAttribute("name"), m.getAttribute("content")]))""")
+    meta["title"] = page.title()
+    canonical = page.locator('link[rel="canonical"]')
+    meta["canonical"] = canonical.get_attribute("href") if canonical.count() else None
+    return meta
+
+
+def test_published_page_is_prerendered(browser: Browser):
+    """A direct visit to a published page returns its pre-rendered file with
+    200 (ADR 0019): what a link-preview bot or a search engine reads, with no
+    script run. Its own title, description, Open Graph tags and canonical
+    link; the content in the HTML, its Markdown rendered by the app's own
+    components (title as h1, headings from h2); and the page as data."""
+    ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
     page = ctx.new_page()
-    errors = watch_errors(page)
     r = page.goto(f"{SITE}/about")
-    assert r.status == 404, r.status
-    page.wait_for_selector("#page")
+    assert r.status == 200, r.status
+    assert r.headers["content-type"].startswith("text/html"), r.headers
+    assert r.headers["cache-control"] == "no-cache", r.headers
+    api = ctx.request.get(f"{SITE}/api/pages/published/about").json()
+    assert preview(page) == {
+        "title": "About · namuroh",
+        "description": api["description"],
+        "og:site_name": "namuroh",
+        "og:type": "article",
+        "og:title": "About",
+        "og:description": api["description"],
+        "og:url": f"{SITE}/about",
+        "twitter:card": "summary",
+        "canonical": f"{SITE}/about",
+    }, preview(page)
     assert page.inner_text("#page h1") == "About"
     assert page.inner_text("#page h2") == "What is here"
     assert page.locator("#page li strong").first.inner_text() == "Pages"
+    data = json.loads(page.locator("script#page-data").text_content())
+    assert data == api, (data, api)
+    ctx.close()
+
+
+# Records, from the document's first byte, every #page article the DOM loses.
+WATCH_PAGE = WATCH_HOME.replace("__homeRemoved", "__pageRemoved").replace('"home"', '"page"').replace("#home", "#page")
+
+
+def test_published_page_hydrates_with_no_fetch(browser: Browser):
+    """With scripts on, the app takes over the pre-rendered page in place,
+    from the data its file carries: no fetch of the page, and no node of it
+    replaced. The app then runs as anywhere: it asks who is signed in."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    ctx.add_init_script(WATCH_PAGE)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    requests = []
+    page.on("request", lambda q: requests.append((q.resource_type, q.url)))
+    page.goto(f"{SITE}/about")
+    page.wait_for_selector("#sign-in")
+    page.wait_for_load_state("networkidle")
+    assert page.inner_text("#page h1") == "About"
     assert page.title() == "About · namuroh"
+    assert page.evaluate("window.__pageRemoved") == 0, "the pre-rendered page was replaced"
+    assert [u for t, u in requests if "/api/pages/" in u] == [], requests
+    assert ("fetch", f"{SITE}/api/session") in requests, requests
+    assert unexpected(errors, 401) == [], errors
+    ctx.close()
+
+
+def test_not_found_file_needs_no_fetch(browser: Browser):
+    """The not-found file carries a marker, so the app's first render at any
+    address with no page matches it, with no fetch of the page."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    requests = []
+    page.on("request", lambda q: requests.append(q.url))
+    r = page.goto(f"{SITE}/no-such-page")
+    assert r.status == 404, r.status
+    page.wait_for_selector("#sign-in")
+    page.wait_for_load_state("networkidle")
+    assert page.inner_text("#not-found") == "Not found"
+    assert [u for u in requests if "/api/pages/" in u] == [], requests
     assert unexpected(errors, 401, 404) == [], errors
+    ctx.close()
+
+
+def test_one_address_per_page(browser: Browser):
+    """A trailing slash is redirected with 308 to the address without it,
+    keeping the query: a page, a route and an unknown address alike. The
+    volume's files are no address of their own."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    for path, to in (("/about/", "/about"), ("/about/?ref=x", "/about?ref=x"), ("/me/", "/me"),
+                     ("/no-such-page/", "/no-such-page"), ("/admin/pages/", "/admin/pages")):
+        r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
+        assert r.status == 308, (path, r.status)
+        assert r.headers["location"] in (to, f"{SITE}{to}"), (path, r.headers["location"])
+    for path in ("/_published/pages/about.html", "/_published/pages/about", "/about.html", "/pages/about"):
+        r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
+        assert r.status == 404, (path, r.status)
     ctx.close()
 
 

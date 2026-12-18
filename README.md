@@ -27,7 +27,8 @@ One Always Free VM in OCI (ADR 0001) runs these containers:
 | Container | What it does |
 |---|---|
 | `proxy` | Caddy: HTTPS for `namuroh.com` and `auth.namuroh.com`, with rate limits; on `namuroh.com`, the gateway's paths to the gateway and the rest to the app (ADRs 0014, 0017, 0018) |
-| `app` | TypeScript: the single-page app, Preact built by Vite, its files served by Caddy (ADR 0018) |
+| `app` | TypeScript: the single-page app, Preact built by Vite, its files and published pages' files served by Caddy (ADRs 0018, 0019) |
+| `app-render` | TypeScript: the renderer, from the app's build, writing each published page's file as it's published (ADR 0019); reachable from the pages service alone |
 | `gateway` | Rust: sign-in, sessions, and the services' APIs under `/api/{service}/`, one exchanged token per service (ADRs 0006, 0018) |
 | `redis` | the gateway's sessions |
 | `keycloak` | sign-in, with its data in Oracle; its realm is applied from a file by `keycloak-config` (ADR 0004) |
@@ -66,7 +67,7 @@ spikes/        spikes' notes; Phase 0's code is under archive/* tags
 ## The local stack
 
 ```sh
-tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, pages, the app, Caddy, Redis, the gateway
+tools/stack.sh up      # from empty: Oracle Free, the migrations, Keycloak and its realm, whoami, pages, the app, Caddy, Redis, the gateway, the renderer
 tools/stack.sh down    # stop it and delete everything it held
 ```
 

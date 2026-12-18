@@ -84,7 +84,7 @@ export interface PageInput {
   published: boolean;
 }
 /**
- * A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match.
+ * A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match. PUT's answer also says whether the page was rendered.
  *
  * This interface was referenced by `Pages`'s JSON-Schema
  * via the `definition` "PageRecord".
@@ -99,6 +99,48 @@ export interface PageRecord {
    * When the page last changed.
    */
   updated_at: string;
+  /**
+   * In PUT's answer only: whether the page's published file was brought up to date after the save (ADR 0019). False means the save stands, and the renderer's next rebuild, within 10 minutes, repairs the file; POST /all/{slug}/render tries again now. GET's answer doesn't carry it.
+   */
+  rendered?: boolean;
+}
+/**
+ * Whether the page's published file was brought up to date: written for a published page, removed for any other (ADR 0019). From DELETE and POST /all/{slug}/render. False means the renderer didn't answer in time, or failed; its next rebuild, within 10 minutes, repairs the file.
+ *
+ * This interface was referenced by `Pages`'s JSON-Schema
+ * via the `definition` "Rendered".
+ */
+export interface Rendered {
+  rendered: boolean;
+}
+/**
+ * A published page in GET /published's list: enough for the renderer to rebuild every file (ADR 0019).
+ *
+ * This interface was referenced by `Pages`'s JSON-Schema
+ * via the `definition` "PublishedSummary".
+ */
+export interface PublishedSummary {
+  slug: Slug;
+  /**
+   * When the page last changed.
+   */
+  updated_at: string;
+}
+/**
+ * Published pages, by slug, at most 200 at a time. From GET /published, to anyone. With next, there are more: ask again with after set to it.
+ *
+ * This interface was referenced by `Pages`'s JSON-Schema
+ * via the `definition` "PublishedList".
+ */
+export interface PublishedList {
+  /**
+   * @maxItems 200
+   */
+  pages: PublishedSummary[];
+  /**
+   * A page's address, one path segment: /{slug} on the site. Reserved, so no page can take their address (ADR 0019): the app's own routes (admin, me, quakes, lottery), the gateway's paths (api, login, callback, logout, backchannel-logout, healthz) and the app's server's own (assets). The app's build fails unless this list covers its routes (check-reserved).
+   */
+  next?: string;
 }
 /**
  * Why a request was refused or failed. Never holds the token.

@@ -121,6 +121,9 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }}
+          # A stage of the context's Dockerfile, or its last when empty:
+          # app-render is the app's render target (ADR 0019).
+          target: ${{ matrix.image.target }}
           build-contexts: ${{ matrix.image.build_contexts }}
           platforms: linux/arm64
           push: true

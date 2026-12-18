@@ -6,6 +6,8 @@
   {"name": "gateway", "context": "services/gateway", "paths": ["services/gateway/"]},
   {"name": "app", "context": "services/app", "build_contexts": "contract-whoami=contracts/whoami\ncontract-pages=contracts/pages",
    "paths": ["services/app/", "contracts/whoami/", "contracts/pages/"]},
+  {"name": "app-render", "context": "services/app", "target": "render", "build_contexts": "contract-whoami=contracts/whoami\ncontract-pages=contracts/pages",
+   "paths": ["services/app/", "contracts/whoami/", "contracts/pages/"]},
   {"name": "keycloak", "context": "services/keycloak", "paths": ["services/keycloak/"]},
   {"name": "keycloak-config", "context": "services/keycloak-config", "build_contexts": "keycloak=services/keycloak",
    "paths": ["services/keycloak-config/", "services/keycloak/file-env.sh", "services/keycloak/realm/production/"]},
