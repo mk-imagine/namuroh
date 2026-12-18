@@ -11,10 +11,10 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0003](0003-migrations.md) | Migrations | S1, migrations | Accepted, revised 2026-12-12 |
 | [0004](0004-sign-in-provider.md) | Sign-in provider, its configuration and its exit path | S2 | Accepted, revised 2026-12-17 |
 | [0005](0005-token-contents.md) | Token contents, the claims contract | S3 | Accepted, revised 2026-12-17 |
-| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-17 (and by ADR 0020) |
+| [0006](0006-gateway-responsibilities.md) | Gateway responsibilities | S3 | Accepted, revised 2026-12-17 (and by ADR 0020, 2026-12-17 and 2026-12-18) |
 | [0007](0007-per-service-auth-checklist.md) | The per-service auth checklist | S3 | Accepted, revised 2026-12-13 |
 | [0008](0008-contracts-and-generated-types.md) | Contract format and generated types | S4 | Accepted, revised 2026-12-13 |
-| [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted, revised 2026-12-17 |
+| [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted, revised 2026-12-17 (and by ADR 0020, 2026-12-18) |
 | [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted, revised 2026-12-13 |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted, revised 2026-12-17 |
 | [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-14 |
@@ -25,4 +25,4 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-14 |
 | [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-17 (and by ADR 0020) |
 | [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted, revised 2026-12-17 by ADR 0020 |
-| [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted |
+| [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted, revised 2026-12-18 |
