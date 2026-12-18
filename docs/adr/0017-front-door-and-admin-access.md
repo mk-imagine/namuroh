@@ -1,6 +1,6 @@
 # ADR 0017: Production's front door and admin access
 
-**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126). **Revised 2026-12-15** (proposed and accepted the same day): Keycloak's admin console is an admin-only tool (#141).
+**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126). **Revised 2026-12-15** (proposed and accepted the same day): Keycloak's admin console is an admin-only tool (#141). **Revised 2026-12-18** (proposed and accepted the same day): the namuroh realm locks an account for a while after repeated failed sign-ins, never for good.
 **Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89); WireGuard is set up on the VM (#126).
 
 ## Context
@@ -24,6 +24,28 @@ Production's VM (ADR 0001, #89) needs two ways in: one for everyone, over the we
   - **nginx** has built-in rate limiting too, with the same separate ACME client.
 
 **Rate limiting lives at the proxy** (decided 2026-12-14), per client address, which only the proxy sees: tight limits on `/login` and `/callback`, looser ones on everything else. The gateway stays as it is.
+
+**The namuroh realm locks an account for a while after repeated failed sign-ins, and never for good** (decided 2026-12-18). Caddy's limit is per address: an attacker with many addresses gets past it, and guesses one account's password as fast as the addresses allow. Keycloak's brute-force detection counts per account, whatever the address, so the two together bound guessing both ways: Caddy bounds what one address can try, across every account; the lockout bounds what every address together can try against one account.
+- **The values** (Keycloak 26.8; the realm file names each one, so keycloak-config owns them all, and `realm_drift.py` fails if one is missing, if the lockout is permanent, or if the wait can pass 15 minutes):
+
+  | Setting | Value | Why |
+  |---|---|---|
+  | `bruteForceProtected` | `true` | On |
+  | `permanentLockout` | `false` | Below |
+  | `maxTemporaryLockouts` | `0` | Used only with a permanent lockout; named so it can't be set by hand |
+  | `bruteForceStrategy` | `MULTIPLE` | Keycloak's default, as in the master realm: the wait is `waitIncrementSeconds` × (failures ÷ `failureFactor`, rounded down) |
+  | `failureFactor` | `10` | The first lockout at the 10th failure in a row; from then, every further failure locks again. A person's own typos stay well under 10. The master realm keeps Keycloak's 30 |
+  | `waitIncrementSeconds` | `60` | A first lockout of a minute, growing by a minute every 10 failures |
+  | `maxFailureWaitSeconds` | `900` | The cap, 15 minutes, reached at 150 failures |
+  | `maxDeltaTimeSeconds` | `43200` | Failures are forgotten after 12 hours without one; a successful sign-in forgets them at once |
+  | `quickLoginCheckMilliSeconds`, `minimumQuickLoginWaitSeconds` | `1000`, `60` | Two failures less than a second apart lock for a minute, even before the 10th: guesses sent in parallel lock the account at once |
+
+  So an attacker, from any number of addresses, gets 10 guesses before the first lockout and, after that, one guess per lockout. The waits grow to the cap in about 17.5 hours of steady guessing (150 guesses in all); from then on it's one guess every 15 minutes, about 100 a day, for as long as the attack goes on.
+- **Only `failureFactor` differs from the master realm,** which names only `bruteForceProtected` and keeps Keycloak's defaults. 10 rather than 30 gives an attacker a third as many guesses before the first lockout, and reaches the cap in about a third of the time (150 failures, not 450); a person who keeps getting their password wrong is locked sooner, for a minute. Locking an account on purpose is just as easy either way (below).
+- **Why never for good.** With a permanent lockout, Keycloak disables the account until an admin enables it again. Anyone who knows a username could then lock its owner out by failing on purpose, the owner's own account included, and keep it locked with a handful of requests each time it's unlocked. A temporary lockout ends by itself; the realm needs no admin to recover.
+- **The cost: anyone can keep an account locked.** The lockout counts failures, not who made them, so an attacker can lock any account whose username they know: 10 failures, or 2 less than a second apart, then one more each time a lockout ends. Each lockout lasts at most 15 minutes, but an attack can repeat it for as long as it lasts. What stays open meanwhile: sessions already signed in, and their refresh tokens, keep working; the admin console is in the master realm, whose lockout is its own; and an admin can unlock the account at once (`deploy/README.md`, "Unlocking a locked account"), though the attacker can lock it again. That is accepted over unlimited guessing. If it happens, Caddy's per-address limit slows it from any one address, and the answer is to block the addresses.
+- **What a client sees.** Locked, Keycloak doesn't check the password, nor count the try, and answers as for a wrong password: `400 invalid_grant`, "Invalid user credentials", at the token endpoint, and "Invalid username or password." on the sign-in form. A client can't tell a locked account from a wrong password, so a guess during a lockout learns nothing.
+- **Alternatives:** Keycloak's defaults, as in the master realm (30 failures before the first lockout); the linear strategy, which grows the wait by a minute at every failure past 10, reaching the cap in 24 failures, but locks a person who mistypes after a lockout for longer; a permanent lockout after some temporary ones (`maxTemporaryLockouts`), refused for the reason above.
 
 **Admins come in over WireGuard** (decided 2026-12-14), as on namurim: one UDP port, then SSH to the VM's tunnel address.
 - **No public SSH.** Port 22 opens only while setting up WireGuard, or for break-glass access, and only from one address (`allow_public_ssh`, `ssh_source_cidr`). Then it closes again.
@@ -78,6 +100,20 @@ Built in `services/proxy/` (Caddy 2.11.9 with caddy-ratelimit, pinned by commit)
 | Both host scripts run again | Nothing changed: one firewall rule, the same server key, one peer |
 | rpcbind | Removed: nothing listens on port 111 |
 | WireGuard's Mac app with two tunnels | Activating a tunnel deactivates the active one and turns off its On-Demand (`TunnelsManager.swift`, `startActivation`, in WireGuard's Apple source, read 2026-12-14) |
+
+**The namuroh realm's lockout** (revision 2026-12-18), checked by `services/keycloak/test.sh` (`lockout_check.py`) against Keycloak 26.8.3, straight at Keycloak rather than through Caddy, whose sign-in limit the browser test uses up (#213), with the realm file's own values, 2026-12-18 (about 140 s of the test):
+
+| Check | Result |
+|---|---|
+| The live realm, after keycloak-config | Has the file's 10 brute-force settings |
+| 10 wrong passwords, 1.5 s apart | The account is locked, with 10 failures |
+| The right password while locked | Refused with a wrong one's answer: `400 invalid_grant`, "Invalid user credentials", at the token endpoint; "Invalid username or password." on the form. Not counted |
+| A refresh token from before the lockout | Still works |
+| The right password after the first lockout's minute | Signs in, and clears the failures |
+| Keycloak restarted while locked | Still locked: Keycloak 26.8 keeps failures in its database |
+| `kcadm.sh delete attack-detection/brute-force/users/<id>` | Unlocks; the right password works at once |
+| `bruteForceProtected` removed from both realm files | `realm_drift.py` fails, and so does `test.sh`: the live realm's setting is off, and 10 wrong passwords lock nothing |
+| `permanentLockout: true` in both realm files | `realm_drift.py` fails, and so does `test.sh`: Keycloak disables the account at the 10th failure, so a refresh token from before stops working too, the right password is refused after the wait, and clearing the failures (the runbook's unlock) doesn't bring it back |
 
 ## Open
 

@@ -163,5 +163,5 @@ The local stack and the tests from empty, 2026-12-17 and 2026-12-18:
 
 ## Open
 
-- #217, the gateway's percent-decoded path: the gateway puts axum's percent-decoded `{*rest}` into the upstream URL: an encoded `%3F`, `%23` or `%2F` in a path reaches a service as `?`, `#` or `/`. Public reads match on what is actually sent, so they are safe; the fix (forwarding the raw path) changes every service's forwarding and is its own change.
+- #217, the gateway's percent-decoded path. *Done (revision 2026-12-18 of ADR 0006):* the gateway forwards the raw path and query, so an encoded `%3F`, `%23` or `%2F` reaches a service as sent. Public reads still match on the parsed, normalized URL that is sent; the pages service decodes the slug itself and refuses one with a `/` in it (400).
 - **Rendering on publish** (the third slice): ADR 0019's renderer reads only the pages service's public reads and holds no token, so `GET /all` isn't its to use. Its `POST /rebuild` needs a public list of published pages (a `GET /published`, `security: []`), and the PUT and DELETE handlers need to call `POST /render/{slug}` after their commit and answer `rendered`.
