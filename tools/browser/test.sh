@@ -109,12 +109,26 @@ fi
 # shellcheck disable=SC2016 # expanded by the container's shell
 escapes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
   s=https://namuroh.test/api/pages
-  for p in /published/../all /published/%2e%2e/all /published/about/../../all /published/%2E%2E/all; do
+  for p in /published/../all /published/%2e%2e/all /published/about/../../all /published/%2E%2E/all /published/%252e%252e/all; do
     echo "$(curl -sk --path-as-is -o /dev/null -w "%{http_code}" "$s$p") GET /api/pages$p"
   done')
 printf '%s\n' "$escapes" | sed 's/^/pages escape: /'
 if printf '%s\n' "$escapes" | grep -qv '^401 '; then
   echo "FAIL: a dot segment takes a signed-out request past the public page route" >&2
+  status=1
+fi
+# The raw path reaches the service (#217): an encoded `/` stays inside its
+# segment, through Caddy and the gateway, so the pages service sees one slug
+# and refuses it (400). Decoded, it would be two segments, or `/all`, and 401.
+# shellcheck disable=SC2016 # expanded by the container's shell
+encoded=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
+  s=https://namuroh.test/api/pages
+  for p in /published/a%2Fb /published/%2e%2e%2Fall; do
+    echo "$(curl -sk --path-as-is -o /dev/null -w "%{http_code}" "$s$p") GET /api/pages$p"
+  done')
+printf '%s\n' "$encoded" | sed 's/^/pages raw path: /'
+if printf '%s\n' "$encoded" | grep -qv '^400 '; then
+  echo "FAIL: an encoded / doesn't reach the pages service as sent (#217)" >&2
   status=1
 fi
 # Caddy answers robots.txt itself, as Keycloak has none: no crawling.
