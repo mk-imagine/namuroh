@@ -137,7 +137,7 @@ services:
       DB_SCHEMA: svc_whoami
     secrets: [db-svc-whoami-runtime]
     healthcheck:
-      # Asks /me without a token and expects whoami's 401 (main.go, healthy).
+      # Its loopback-only liveness listener, unlogged (main.go, healthy).
       test: ["CMD", "/whoami", "healthcheck"]
       interval: 2s
       timeout: 5s
@@ -158,13 +158,36 @@ services:
       DB_USER: svc_pages_app
       DB_PASSWORD_FILE: /run/secrets/db-svc-pages-runtime
       DB_SCHEMA: svc_pages
+      RENDER_URL: http://app-render:8080
     secrets: [db-svc-pages-runtime]
+    networks: [default, render]
     healthcheck:
-      # Asks GET /all without a token and expects its 401 (src/main.ts).
+      # Its loopback-only liveness listener, unlogged (src/liveness.ts).
       test: ["CMD", "node", "src/main.ts", "healthcheck"]
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # The renderer (ADR 0019): the app's render target, released with the app
+  # from the same commit; the only writer of the published volume. No data,
+  # no token, no port: on the internal render network with the pages service
+  # alone. It rebuilds every published page at start and every 10 minutes.
+  app-render:
+    image: ${IMAGE_APP_RENDER:?}
+    restart: unless-stopped
+    depends_on:
+      pages: { condition: service_healthy }
+    volumes: ["published:/published"]
+    environment:
+      PAGES_URL: http://pages:8080
+      SITE_ORIGIN: https://${SITE_HOST:?}
+    networks: [render]
+    healthcheck:
+      # 200 once its first rebuild is done (render/server.ts).
+      test: ["CMD", "node", "render/server.ts", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
 
   # The gateway's sessions (ADR 0006, #30). No port is published.
   redis:
@@ -181,11 +204,13 @@ services:
       retries: 30
 
   # The single-page app's server (ADR 0018): Caddy's stock image serving the
-  # built and pre-rendered files, on the project's network only. The front
-  # door sends it every path but the gateway's.
+  # built and pre-rendered files, and published pages' files from the
+  # renderer's volume, read-only (ADR 0019), on the project's network only.
+  # The front door sends it every path but the gateway's.
   app:
     image: ${IMAGE_APP:?}
     restart: unless-stopped
+    volumes: ["published:/srv/_published:ro"]
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 2s
@@ -246,6 +271,16 @@ services:
 volumes:
   redis-data:
   proxy-data:
+  # Published pages' files and recent releases' assets: a cache of the pages
+  # schema, which is backed up; not backed up itself, and refilled by the
+  # renderer's start after a restore or a VM rebuild (ADR 0019).
+  published:
+
+networks:
+  default:
+  # The pages service and the renderer alone; internal: no way out.
+  render:
+    internal: true
 
 # Each read from Vault by the deployer, by this name, and written to
 # SECRETS_DIR (ADR 0013). The names are Vault's: infra/'s vm_secret_names
