@@ -10,7 +10,11 @@ info:
     it returns: /published, published pages alone; /all, every page, drafts
     included, and where pages are edited. A published page is public: the
     gateway forwards GET /published/{slug} with no token, signed in or not.
-    Every other operation needs a token for the pages audience, in the admin
+    GET /published, the list, is public too, for the renderer inside the
+    network (ADR 0019); the gateway doesn't forward it without a session.
+    Every save and delete is followed by a call to the renderer, after the
+    commit, and the answer says whether the page was rendered; a render
+    failure never fails the save. Every other operation needs a token for the pages audience, in the admin
     group (ADR 0005, ADR 0007).
 security:
   - bearer: []
@@ -77,14 +81,18 @@ paths:
             schema: { $ref: "contract.json#/$defs/PageInput" }
       responses:
         "200":
-          description: The page was replaced. Its new version is in ETag.
+          description: >-
+            The page was replaced. Its new version is in ETag; rendered says
+            whether its published file was brought up to date.
           headers:
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
               schema: { $ref: "contract.json#/$defs/PageRecord" }
         "201":
-          description: The page was created. Its version is in ETag.
+          description: >-
+            The page was created. Its version is in ETag; rendered says whether
+            its published file was brought up to date.
           headers:
             ETag: { $ref: "#/components/headers/ETag" }
           content:
@@ -109,7 +117,8 @@ paths:
       summary: Delete a page, published or not.
       description: >-
         Conditional, as a replacement is: If-Match with the ETag the editor
-        has, so a page changed elsewhere since isn't deleted unseen.
+        has, so a page changed elsewhere since isn't deleted unseen. Then the
+        renderer removes its published file.
       parameters:
         - name: slug
           in: path
@@ -118,14 +127,67 @@ paths:
           example: a-new-page
         - { $ref: "#/components/parameters/IfMatch" }
       responses:
-        "204":
-          description: The page is gone.
+        "200":
+          description: The page is gone; rendered says whether its published file is gone too.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Rendered" }
         "400": { $ref: "#/components/responses/BadSlug" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NoPage" }
         "412": { $ref: "#/components/responses/Changed" }
         "428": { $ref: "#/components/responses/Unconditional" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /all/{slug}/render:
+    post:
+      operationId: renderPage
+      summary: Bring a page's published file up to date now.
+      description: >-
+        Asks the renderer to write the page's file if it is published, or to
+        remove it otherwise, as every save does: for a save that answered
+        rendered false. Changes no page and no version. The renderer's
+        rebuild, every 10 minutes, does the same for every page.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Slug" }
+          example: about
+      responses:
+        "200":
+          description: Whether the file is now up to date.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Rendered" }
+        "400": { $ref: "#/components/responses/BadSlug" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /published:
+    get:
+      operationId: listPublished
+      summary: Every published page's slug and time, to anyone, a page of 200 at a time.
+      description: >-
+        For the renderer's rebuild (ADR 0019), inside the network: it holds no
+        token. Published pages are public anyway; drafts are never listed.
+        By slug; with next in the answer, more follow after it.
+      security: []
+      parameters:
+        - name: after
+          in: query
+          description: The list's next, from the answer before; the first page without it.
+          schema: { $ref: "contract.json#/$defs/Slug" }
+      responses:
+        "200":
+          description: Up to 200 published pages, by slug.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/PublishedList" }
+        "400":
+          description: after isn't a page's address.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /published/{slug}:
     get:

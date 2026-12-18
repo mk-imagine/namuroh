@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import oracledb from "oracledb";
-import { type DbConfig, dbConfigFromEnv, OracleStore, openPool, Unavailable } from "../src/db.ts";
+import { type DbConfig, dbConfigFromEnv, MAX_PAGES, OracleStore, openPool, Unavailable } from "../src/db.ts";
 
 const ENV = process.env;
 const pools: oracledb.Pool[] = [];
@@ -89,6 +89,41 @@ describe("the pages", () => {
       assert.equal((await store.published(slug))?.markdown, long);
     } finally {
       await admin((c) => c.execute("delete from svc_pages.pages where slug = :s", { s: slug }, { autoCommit: true }));
+    }
+  });
+
+  it("lists published pages alone, by slug, 200 at a time, each once, for the renderer's rebuild", async () => {
+    const run = randomBytes(4).toString("hex");
+    const slugs = Array.from({ length: MAX_PAGES + 3 }, (_, i) => `list-${run}-${String(i).padStart(3, "0")}`);
+    const draft = `list-${run}-draft`;
+    await admin(async (c) => {
+      await c.executeMany(
+        "insert into svc_pages.pages (slug, title, description, markdown, published) values (:s, 't', 'd', 'm', true)",
+        slugs.map((s) => ({ s })),
+        { autoCommit: true },
+      );
+      await c.execute("insert into svc_pages.pages (slug, title, description, markdown) values (:s, 't', 'd', 'm')", { s: draft }, { autoCommit: true });
+    });
+    try {
+      const store = new OracleStore(await pool(config()), config());
+      const seen: string[] = [];
+      let after: string | null = null;
+      for (let rounds = 0; rounds < 10; rounds++) {
+        const r = await store.publishedList(after);
+        assert.ok(r.pages.length <= MAX_PAGES);
+        for (const p of r.pages) assert.match(p.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+        seen.push(...r.pages.map((p) => p.slug));
+        if (r.next === undefined) break;
+        assert.equal(r.next, r.pages[r.pages.length - 1]!.slug);
+        after = r.next;
+      }
+      assert.equal(after !== null, true, "more than 200 published pages fit one answer");
+      assert.deepEqual([...seen].sort(), seen, "not by slug");
+      assert.equal(new Set(seen).size, seen.length, "a page listed twice");
+      for (const s of [...slugs, "about"]) assert.ok(seen.includes(s), s);
+      assert.ok(!seen.includes(draft), "a draft was listed");
+    } finally {
+      await admin((c) => c.execute("delete from svc_pages.pages where slug like :p", { p: `list-${run}-%` }, { autoCommit: true }));
     }
   });
 

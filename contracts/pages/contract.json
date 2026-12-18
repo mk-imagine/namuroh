@@ -58,7 +58,7 @@
       }
     },
     "PageRecord": {
-      "description": "A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match.",
+      "description": "A page, published or not, as GET and PUT /all/{slug} answer it to the admin group. The answer's ETag header is the version a later write names in If-Match. PUT's answer also says whether the page was rendered.",
       "type": "object",
       "required": ["slug", "title", "description", "markdown", "published", "updated_at"],
       "properties": {
@@ -67,7 +67,41 @@
         "description": { "type": "string", "minLength": 1, "maxLength": 300 },
         "markdown": { "type": "string", "minLength": 1, "maxLength": 200000 },
         "published": { "type": "boolean" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "When the page last changed." },
+        "rendered": {
+          "type": "boolean",
+          "description": "In PUT's answer only: whether the page's published file was brought up to date after the save (ADR 0019). False means the save stands, and the renderer's next rebuild, within 10 minutes, repairs the file; POST /all/{slug}/render tries again now. GET's answer doesn't carry it."
+        }
+      }
+    },
+    "Rendered": {
+      "description": "Whether the page's published file was brought up to date: written for a published page, removed for any other (ADR 0019). From DELETE and POST /all/{slug}/render. False means the renderer didn't answer in time, or failed; its next rebuild, within 10 minutes, repairs the file.",
+      "type": "object",
+      "required": ["rendered"],
+      "properties": {
+        "rendered": { "type": "boolean" }
+      }
+    },
+    "PublishedSummary": {
+      "description": "A published page in GET /published's list: enough for the renderer to rebuild every file (ADR 0019).",
+      "type": "object",
+      "required": ["slug", "updated_at"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
         "updated_at": { "type": "string", "format": "date-time", "description": "When the page last changed." }
+      }
+    },
+    "PublishedList": {
+      "description": "Published pages, by slug, at most 200 at a time. From GET /published, to anyone. With next, there are more: ask again with after set to it.",
+      "type": "object",
+      "required": ["pages"],
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PublishedSummary" },
+          "maxItems": 200
+        },
+        "next": { "$ref": "#/$defs/Slug", "description": "The last slug in this list, when more follow: GET /published?after={next}." }
       }
     },
     "Error": {

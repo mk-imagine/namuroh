@@ -5,12 +5,12 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import oracledb from "oracledb";
-import type { Page, PageInput, PageRecord, PageSummary } from "../contract/contract.ts";
+import type { Page, PageInput, PageRecord, PageSummary, PublishedList } from "../contract/contract.ts";
 import { log } from "./platform/log.ts";
 
 export const DEFAULT_POOL_MAX = 2; // profile svc_app_2 (migrations/_admin/036)
 const MAX_POOL_MAX = 22; // the services' whole share (ADR 0010)
-export const MAX_PAGES = 200; // the contract's Pages.maxItems
+export const MAX_PAGES = 200; // the contract's PageList.maxItems and PublishedList.maxItems
 
 export class Unavailable extends Error {}
 
@@ -112,6 +112,9 @@ export interface Store {
   published(slug: string): Promise<Page | null>;
   // Every page, published or not, by slug, at most MAX_PAGES.
   list(): Promise<PageSummary[]>;
+  // Published pages' slugs and times, by slug, after `after` (from the
+  // start when null), at most MAX_PAGES, with next when more follow.
+  publishedList(after: string | null): Promise<PublishedList>;
   // One page, published or not, with its version; null if there's none.
   get(slug: string): Promise<Versioned | null>;
   // A new page; null if one has the slug already.
@@ -137,6 +140,8 @@ export class OracleStore implements Store {
   #retryFor: number;
   #published: string;
   #list: string;
+  #publishedFirst: string;
+  #publishedAfter: string;
   #get: string;
   #version: string;
   #create: string;
@@ -152,6 +157,12 @@ export class OracleStore implements Store {
       from ${pages} where slug = :slug and published`;
     this.#list = `select slug, title, published, updated_at from ${pages}
       order by slug fetch first ${MAX_PAGES} rows only`;
+    // One row past the page, to know whether more follow. Two statements,
+    // since Oracle's '' is null and "slug > null" matches nothing.
+    const published = `select slug, updated_at from ${pages} where published`;
+    const rest = `order by slug fetch first ${MAX_PAGES + 1} rows only`;
+    this.#publishedFirst = `${published} ${rest}`;
+    this.#publishedAfter = `${published} and slug > :after ${rest}`;
     this.#get = `select slug, title, description, markdown, published, ${UPDATED}, ${VERSION}
       from ${pages} where slug = :slug`;
     this.#version = `select ${VERSION} from ${pages} where slug = :slug`;
@@ -198,6 +209,18 @@ export class OracleStore implements Store {
         published,
         updated_at: updated.toISOString(),
       }));
+    });
+  }
+
+  publishedList(after: string | null): Promise<PublishedList> {
+    return this.#with(async (conn) => {
+      const r =
+        after === null
+          ? await conn.execute<[string, Date]>(this.#publishedFirst, {}, { outFormat: oracledb.OUT_FORMAT_ARRAY })
+          : await conn.execute<[string, Date]>(this.#publishedAfter, { after }, { outFormat: oracledb.OUT_FORMAT_ARRAY });
+      const rows = r.rows ?? [];
+      const pages = rows.slice(0, MAX_PAGES).map(([slug, updated]) => ({ slug, updated_at: updated.toISOString() }));
+      return rows.length > MAX_PAGES ? { pages, next: pages[pages.length - 1]!.slug } : { pages };
     });
   }
 
