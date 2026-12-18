@@ -10,7 +10,7 @@ The sign-in provider (ADR 0004): Keycloak's stock image, pinned by digest, plus 
 - `realm/local/namuroh.json`: the local stack's realm, applied by keycloak-config-cli (`services/keycloak-config/`), with `$(env:NAME)` placeholders. The local stack mounts it.
 - `realm/production/namuroh.json`: production's realm, the local one minus its test users and the `local-check` client. keycloak-config's image carries it (#92), since production mounts no host folders. `realm_drift.py` (CI's `keycloak` job) fails if the two differ in anything else, so a change goes in both.
 - `realm/local/master.json`, `realm/production/master.json`: the master realm's settings, and only those named (#141): brute-force protection, and `frontendUrl`, the admin console's address (below). The two are the same, and `realm_drift.py` fails if they differ.
-- `test.sh`, `check.py`: the checks below.
+- `test.sh`, `check.py`, `realm_check.py`, `lockout_check.py`: the checks below.
 
 Its database users are in `migrations/_admin/` (`007`–`011`), and the runtime user's grants in `migrations/svc_keycloak/`.
 
@@ -34,6 +34,23 @@ Caddy passes only the namuroh realm (#141): the admin console, the admin API and
     caddy reverse-proxy --from :8081 --to keycloak:8080
   ```
   then open http://localhost:8081/admin/ and sign in as `bootstrap-admin`, its password `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.env`. On namurim, tunnel the port first: `ssh -L 8081:127.0.0.1:8081 namurim`.
+
+## The lockout
+
+The namuroh realm locks an account for a while after repeated failed sign-ins (ADR 0017), on top of Caddy's 20 sign-ins a minute per address, which many addresses get around. The lockout is per account, whatever the address, and **always temporary**: a permanent one would let anyone lock an account, the owner's included, by failing on purpose. The realm file names every setting, so keycloak-config owns them all, and `realm_drift.py` fails if one is missing, if `permanentLockout` isn't `false`, or if the wait can pass 15 minutes.
+
+| Setting | Value | What it does (Keycloak 26.8) |
+|---|---|---|
+| `bruteForceProtected` | `true` | Turns the lockout on |
+| `permanentLockout`, `maxTemporaryLockouts` | `false`, `0` | Never disables the account; every lockout ends by itself |
+| `bruteForceStrategy` | `MULTIPLE` | The wait is `waitIncrementSeconds` × (failures ÷ `failureFactor`, rounded down) |
+| `failureFactor` | `10` | The first lockout comes at the 10th failure; from then, each further failure locks again |
+| `waitIncrementSeconds` | `60` | 1 minute after 10 failures, 2 after 20, and so on |
+| `maxFailureWaitSeconds` | `900` | The cap, 15 minutes, reached at 150 failures |
+| `maxDeltaTimeSeconds` | `43200` | Failures are forgotten after 12 hours without one; a successful sign-in forgets them at once |
+| `quickLoginCheckMilliSeconds`, `minimumQuickLoginWaitSeconds` | `1000`, `60` | Two failures less than a second apart lock for a minute, before the 10th |
+
+What a client sees: the token endpoint answers `400 invalid_grant`, "Invalid user credentials", and the sign-in form "Invalid username or password.", whether the password is wrong or right while the account is locked. Keycloak doesn't check the password while it's locked, nor count the try. Sessions already open, and their refresh tokens, keep working. The master realm has its own lockout, with Keycloak's defaults (`master.json`), so a locked namuroh account never locks the admin console. To unlock an account at once, see `deploy/README.md`, "Unlocking a locked account". Keycloak 26.8 keeps the failures in its database, so a restart doesn't unlock anyone.
 
 **Rotating the realm's signing key** is a runbook in `deploy/README.md` ("Rotating Keycloak's signing key", #40). Keycloak publishes a passive key, so services accept tokens under the old key until it's disabled. The keys aren't in the realm files, and keycloak-config leaves them alone; `test.sh` checks that a key provider added by hand survives a run (#171).
 
@@ -63,6 +80,7 @@ From an empty database, in its own Compose project: the migrations, the owner ru
 - the runtime user holds exactly 5 sessions, the owner none, and a sixth is refused (`ORA-02391`);
 - **the realm changes after its first start** (#20): a changed file (a new group, a new display name) applied over the running realm takes effect; the original file then removes the group and restores the name; the gateway's client keeps its internal ID throughout, and alice's refresh token keeps working (`realm_check.py`);
 - **a hand edit doesn't outlast the next run** (#171): the realm's `accessTokenLifespan`, which the file names, raised through the admin API, is back to the file's value after keycloak-config applies the same file again; a key provider added by hand, which the file doesn't name, is still there (`realm_check.py`);
+- **the lockout** (`lockout_check.py`), with the realm file's own values, straight at Keycloak rather than through Caddy, whose sign-in limit the browser test uses up (#213): the live realm has the file's brute-force settings; after 10 wrong passwords, carol's right one is refused, by the token endpoint and by the form, with a wrong one's answer; a refresh token from before still works; after the first lockout's minute her password works again; locked again, she's still locked after Keycloak restarts; `kcadm.sh` unlocks her, as `deploy/README.md`'s runbook does, and her password works at once. About 140 s;
 - after Keycloak stops, the runtime user can't create or drop a table (`ORA-01031`);
 - the log reports no missing index.
 

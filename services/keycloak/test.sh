@@ -2,8 +2,9 @@
 # Keycloak in the local stack (#86), from an empty database, as its own Compose
 # project: the migrations, the owner run, Keycloak as its runtime user, and
 # whoami. Then check.py: sign-in, ADR 0005's claims, whoami accepting the
-# token, the sessions and the runtime user's rights. Last, it reports the
-# warnings ADR 0004 left open (#21, #25). Removes everything afterward.
+# token, the sessions and the runtime user's rights; realm_check.py, the
+# realm changing after its first start; lockout_check.py, the realm's
+# lockout. Last, it reports the warnings ADR 0004 left open (#21, #25). Removes everything afterward.
 # Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -92,6 +93,34 @@ compose --profile deploy run --rm -T keycloak-config >> "$LOG.config" 2>&1 || { 
 echo "realm applied again, unchanged: $(( $(date +%s) - start )) s"
 realm_check reapplied
 rm -rf "$STATE"
+
+# The realm's lockout, temporary and silent (ADR 0017), straight at
+# Keycloak: the browser test's sign-ins through Caddy are at their limit (#213).
+start=$(date +%s)
+lockout_check() {
+  compose run --rm -T --entrypoint python -v "$PWD/lockout_check.py:/lockout_check.py:ro" \
+    -v "$PWD/realm/local/namuroh.json:/realm.json:ro" \
+    -e KC_GATEWAY_REDIRECT_URI="https://${SITE_HOST:-namuroh.test}/callback" \
+    -e KC_LOCAL_CHECK_SECRET -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+    migrate /lockout_check.py "$@" || status=$?
+}
+lockout_check
+compose restart keycloak >/dev/null 2>&1
+compose up -d --wait keycloak
+lockout_check restarted
+# deploy/README.md's runbook, "Unlocking a locked account", with the
+# password given rather than asked for.
+# shellcheck disable=SC2016 # expanded by the container's shell
+compose exec -T -e KC_BOOTSTRAP_ADMIN_PASSWORD keycloak sh -c '
+  kc() { /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
+  kc config credentials --server http://localhost:8080 --realm master --user bootstrap-admin \
+    --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" &&
+  id=$(kc get users -r namuroh -q exact=true -q username=carol --fields id --format csv --noquotes) &&
+  kc get attack-detection/brute-force/users/$id -r namuroh &&
+  kc delete attack-detection/brute-force/users/$id -r namuroh &&
+  rm /tmp/kcadm.config' || { echo "FAIL: kcadm.sh didn't unlock carol" >&2; status=1; }
+lockout_check unlocked
+echo "lockout checked: $(( $(date +%s) - start )) s"
 
 compose stop keycloak >/dev/null 2>&1
 compose run --rm -T --entrypoint python -v "$PWD/check.py:/check.py:ro" -e SVC_KEYCLOAK_APP_PASSWORD \

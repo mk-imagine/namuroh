@@ -8,6 +8,11 @@ drift: change both files, or name the difference here. The master realm's
 file (master.json) is the same in both, frontendUrl included: the admin
 console is at http://localhost:8081 locally as in production (#141), and
 the owner run (owner-run.sh) sets the same URL first.
+The namuroh realm locks an account for a while after repeated failed
+sign-ins, and never for good: a permanent lockout would let anyone lock
+an account by failing on purpose (ADR 0017). Its file names every
+brute-force setting, since keycloak-config owns only what a file names,
+and the wait is capped at 15 minutes.
 Standard library only.
 """
 
@@ -18,6 +23,29 @@ from pathlib import Path
 REALMS = Path(__file__).with_name("realm")
 TEST_ONLY_CLIENTS = {"local-check"}
 TEST_ONLY_USERS = {"alice", "carol", "bob"}
+# Keycloak's brute-force settings (RealmRepresentation, 26.8): the file names
+# each one, so a console edit doesn't outlast the next deploy.
+BRUTE_FORCE = {"bruteForceProtected", "permanentLockout", "maxTemporaryLockouts", "bruteForceStrategy",
+               "failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds", "maxDeltaTimeSeconds",
+               "quickLoginCheckMilliSeconds", "minimumQuickLoginWaitSeconds"}
+MAX_LOCKOUT_SECONDS = 900
+
+
+def lockout_problems(realm: dict) -> list:
+    """What's wrong with a realm's lockout: on, temporary only, bounded."""
+    problems = [f"{k} isn't named" for k in sorted(BRUTE_FORCE - realm.keys())]
+    if realm.get("bruteForceProtected") is not True:
+        problems.append("bruteForceProtected isn't true")
+    if realm.get("permanentLockout") is not False:
+        problems.append("permanentLockout isn't false")
+    if realm.get("maxTemporaryLockouts") != 0:
+        problems.append("maxTemporaryLockouts isn't 0")
+    for k in ("failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds", "maxDeltaTimeSeconds"):
+        if type(realm.get(k)) is not int or realm[k] <= 0:
+            problems.append(f"{k} isn't a positive number")
+    if type(realm.get("maxFailureWaitSeconds")) is int and realm["maxFailureWaitSeconds"] > MAX_LOCKOUT_SECONDS:
+        problems.append(f"maxFailureWaitSeconds is over {MAX_LOCKOUT_SECONDS}")
+    return problems
 
 
 def production_from(local: dict) -> dict:
@@ -40,6 +68,13 @@ def main() -> int:
               file=sys.stderr)
         return 1
     print("realm_drift.py: production's realm is the local one minus its test-only parts")
+    problems = lockout_problems(production)
+    if problems:
+        print(f"realm_drift.py: production's realm doesn't lock accounts temporarily: {'; '.join(problems)}",
+              file=sys.stderr)
+        return 1
+    print(f"realm_drift.py: production's realm locks accounts temporarily, for {production['maxFailureWaitSeconds']} s "
+          "at most, never for good")
     if json.loads((REALMS / "local" / "master.json").read_text()) != \
             json.loads((REALMS / "production" / "master.json").read_text()):
         print("realm_drift.py: the master realm's file differs between local and production", file=sys.stderr)
