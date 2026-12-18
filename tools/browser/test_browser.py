@@ -1,8 +1,9 @@
 """The browser test (#34): a real browser signs in from the app through the
 gateway, uses whoami, the pages service and the admin area, and signs out
-(ADR 0018). Run by
-test.sh in two parts around a restart of the gateway and Redis:
-`-m before_restart`, then `-m after_restart`. test_app.py holds the app's
+(ADR 0018); and pages are pre-rendered as they're published (ADR 0019).
+Run by test.sh in three parts: `-m before_restart`; `-m renderer_down`, with
+the renderer stopped; then `-m after_restart`, after the renderer is started
+again and the gateway and Redis are restarted. test_app.py holds the app's
 signed-out checks.
 
 Environment: SITE (https://namuroh.test), KEYCLOAK (https://auth.namuroh.test),
@@ -30,6 +31,9 @@ KEYCLOAK_DIRECT = os.environ["KEYCLOAK_DIRECT"]
 PASSWORD = os.environ["KC_LOCAL_TEST_PASSWORD"]
 STATE = Path(os.environ["STATE_DIR"])
 ALICE = STATE / "alice.json"
+# bob's sign-in, from test_admin_area, for the later parts: no more sign-ins,
+# as the sign-in limit has no margin (#213).
+BOB = STATE / "bob.json"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -179,6 +183,7 @@ def test_admin_area(browser: Browser):
     at_keycloak(page, "bob")
     page.wait_for_url(f"{SITE}/admin/pages")
     page.wait_for_selector("#admin #pages-list")
+    ctx.storage_state(path=BOB)
     assert page.locator("#nav-admin").count() == 1
     session = json.loads(fetch(page, "/api/session")["text"])
     assert session["groups"] == ["admin"], session
@@ -226,6 +231,28 @@ def public(browser: Browser, slug: str) -> int:
     return status
 
 
+def direct(browser: Browser, slug: str) -> dict:
+    """A direct visit to /{slug}, signed out, with no script run, as a
+    link-preview bot makes it: the status, and what the document says."""
+    ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
+    page = ctx.new_page()
+    r = page.goto(f"{SITE}/{slug}")
+    seen = {"status": r.status, "title": page.title()}
+    if r.status == 200:
+        og = page.locator('meta[property="og:title"]')
+        url = page.locator('meta[property="og:url"]')
+        seen.update(og_title=og.get_attribute("content") if og.count() else None,
+                    og_url=url.get_attribute("content") if url.count() else None,
+                    text=page.inner_text("#page p") if page.locator("#page p").count() else None)
+    ctx.close()
+    return seen
+
+
+def rendered(page: Page) -> str:
+    """The editor's word on the last save's render."""
+    return page.wait_for_selector("#render-status").get_attribute("class")
+
+
 def edit_pages(browser: Browser, page: Page) -> None:
     """bob, signed in, creates a page in the admin area, with the live
     preview; publishes it, and the public read shows it; edits it again,
@@ -252,20 +279,29 @@ def edit_pages(browser: Browser, page: Page) -> None:
     page.wait_for_selector("#page-status")
     assert page.inner_text("#page-status") == "Draft"
     assert public(browser, SLUG) == 404, "a draft was served"
+    # Rendered, a draft: its address has no file, a real 404.
+    assert rendered(page) == "rendered", page.inner_text("#render-status")
+    assert direct(browser, SLUG)["status"] == 404
 
-    # Published: the public read and the app's page show it, signed out.
-    page.fill("#page-markdown", "Published words.\n\n# A section")
+    # Published: rendered after the save, so a direct visit gets its file,
+    # 200, with its own title and Open Graph tags, before any script. "$&"
+    # in the text stays as written, never a replacement pattern.
+    words = "Published words: $& and $' stay."
+    page.fill("#page-markdown", f"{words}\n\n# A section")
     page.click("#publish")
     page.wait_for_selector("#editor-saved")
     assert page.inner_text("#editor-saved") == "Published."
     assert page.inner_text("#page-status") == "Published"
+    assert rendered(page) == "rendered", page.inner_text("#render-status")
     assert public(browser, SLUG) == 200
+    assert direct(browser, SLUG) == {"status": 200, "title": "Written here · namuroh", "og_title": "Written here",
+                                     "og_url": f"{SITE}/{SLUG}", "text": words}
     reader = browser.new_context(ignore_https_errors=True)
     rp = reader.new_page()
     rp.goto(f"{SITE}/{SLUG}")
     rp.wait_for_selector("#page")
     assert rp.inner_text("#page h1") == "Written here"
-    assert rp.inner_text("#page p") == "Published words."
+    assert rp.inner_text("#page p") == words
     reader.close()
     listed = fetch(page, "/api/pages/all")
     assert {"slug": SLUG, "published": True} in [
@@ -285,6 +321,8 @@ def edit_pages(browser: Browser, page: Page) -> None:
     assert "changed since it was loaded" in page.inner_text("#editor-error"), page.inner_text("#editor-error")
     r = fetch(page, f"/api/pages/all/{SLUG}")
     assert json.loads(r["text"])["title"] == "Changed in another tab", r
+    # The file is the saved version: rendered after the commit, not before.
+    assert direct(browser, SLUG)["title"] == "Changed in another tab · namuroh"
     page.click("#reload")
     # (expect, not wait_for_function: the app's CSP refuses eval.)
     expect(page.locator("#page-title")).to_have_value("Changed in another tab")
@@ -308,6 +346,12 @@ def edit_pages(browser: Browser, page: Page) -> None:
     expect(page.locator("#page-status")).to_have_text("Draft")
     assert page.inner_text("#editor-saved") == "Unpublished: it's a draft now."
     assert public(browser, SLUG) == 404
+    # Its file is gone: a real 404 at its address (test.sh checks the volume).
+    assert rendered(page) == "rendered", page.inner_text("#render-status")
+    assert direct(browser, SLUG)["status"] == 404
+    page.click("#publish")
+    expect(page.locator("#page-status")).to_have_text("Published")
+    assert direct(browser, SLUG)["status"] == 200
 
     # Deleted, after a confirmation; a cancel first deletes nothing.
     page.click("#delete")
@@ -322,6 +366,56 @@ def edit_pages(browser: Browser, page: Page) -> None:
     assert page.locator(f'#pages-list tr[data-slug="{SLUG}"]').count() == 0
     assert fetch(page, f"/api/pages/all/{SLUG}")["status"] == 404
     assert public(browser, SLUG) == 404
+    # Deleted while published: its file is gone too.
+    assert direct(browser, SLUG)["status"] == 404
+
+    # A page to delete while the renderer is down (test_renderer_down).
+    r = fetch(page, f"/api/pages/all/{GONE}", "PUT", {**PAGE, "published": True}, {"If-None-Match": "*"})
+    assert r["status"] == 201 and json.loads(r["text"])["rendered"] is True, r
+    assert direct(browser, GONE)["status"] == 200
+
+
+GONE = "deleted-while-down"
+DOWN = "published-while-down"
+
+
+@pytest.mark.renderer_down
+def test_renderer_down(browser: Browser):
+    """With the renderer stopped (test.sh), a save still saves: the editor
+    says it wasn't rendered, and offers a render now, which fails too; the
+    public read has the page, but its address has no file yet, a 404. A
+    delete deletes, and says its file may remain. bob's sign-in from the
+    first part, no new one."""
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=BOB)
+    page = ctx.new_page()
+    page.goto(f"{SITE}/admin/pages/new")
+    page.wait_for_selector("#page-slug")
+    page.fill("#page-slug", DOWN)
+    page.fill("#page-title", "Published while down")
+    page.fill("#page-description", "Saved while the renderer was down.")
+    page.fill("#page-markdown", "Saved, not rendered.")
+    page.click("#publish")
+    page.wait_for_url(f"{SITE}/admin/pages/edit/{DOWN}")
+    page.wait_for_selector("#page-status")
+    assert page.inner_text("#page-status") == "Published"
+    assert rendered(page) == "not-rendered", page.inner_text("#render-status")
+    assert "not rendered" in page.inner_text("#render-status")
+    page.click("#render-again")
+    expect(page.locator("#render-again-result")).to_have_text("Still not rendered.")
+    assert public(browser, DOWN) == 200, "the save didn't stand"
+    assert direct(browser, DOWN)["status"] == 404
+
+    page.goto(f"{SITE}/admin/pages/edit/{GONE}")
+    page.wait_for_selector("#delete")
+    page.click("#delete")
+    page.click("#confirm-delete-yes")
+    page.wait_for_selector("#editor-deleted")
+    assert rendered(page) == "not-rendered", page.inner_text("#render-status")
+    assert fetch(page, f"/api/pages/all/{GONE}")["status"] == 404
+    assert public(browser, GONE) == 404
+    # Its file stays until the renderer is back: the one stale case.
+    assert direct(browser, GONE)["status"] == 200
+    ctx.close()
 
 
 @pytest.mark.before_restart
@@ -390,6 +484,50 @@ def test_concurrent_refresh(browser: Browser):
 
 
 # --- After the restart ---------------------------------------------------------
+
+
+@pytest.mark.after_restart
+def test_renderer_back_repairs(browser: Browser):
+    """The renderer's start rebuilt every page (test.sh started it again): the
+    page saved while it was down is served, and the one deleted then is gone.
+    A render on request now succeeds, in the editor too."""
+    assert direct(browser, DOWN) == {"status": 200, "title": "Published while down · namuroh",
+                                     "og_title": "Published while down", "og_url": f"{SITE}/{DOWN}",
+                                     "text": "Saved, not rendered."}
+    assert direct(browser, GONE)["status"] == 404
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=BOB)
+    page = ctx.new_page()
+    page.goto(f"{SITE}/admin/pages/edit/{DOWN}")
+    page.wait_for_selector("#page-status")
+    r = fetch(page, f"/api/pages/all/{DOWN}/render", "POST")
+    assert r["status"] == 200 and json.loads(r["text"]) == {"rendered": True}, r
+    etag = fetch(page, f"/api/pages/all/{DOWN}")["etag"]
+    r = fetch(page, f"/api/pages/all/{DOWN}", "DELETE", None, {"If-Match": etag})
+    assert r["status"] == 200 and json.loads(r["text"]) == {"rendered": True}, r
+    assert direct(browser, DOWN)["status"] == 404
+    ctx.close()
+
+
+@pytest.mark.after_restart
+def test_old_releases_page_finds_its_assets(browser: Browser):
+    """test.sh rewrote about's file as an older release's would be: naming a
+    script this release's image doesn't have, which only the volume keeps.
+    It's served from there, cached as any asset, and the app takes over."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    scripts = []
+    page.on("response", lambda r: scripts.append((r.url, r.status)) if r.request.resource_type == "script" else None)
+    page.goto(f"{SITE}/about")
+    page.wait_for_selector("#sign-in")
+    assert scripts == [(f"{SITE}/assets/index-oldrelease.js", 200)], scripts
+    r = ctx.request.get(f"{SITE}/assets/index-oldrelease.js")
+    assert r.status == 200 and r.headers["cache-control"] == "public, max-age=31536000, immutable", r.headers
+    assert ctx.request.get(f"{SITE}/assets/index-never-released.js").status == 404
+    assert [e for e in errors if "status of 401" not in e] == [], errors
+    ctx.close()
 
 
 @pytest.mark.after_restart

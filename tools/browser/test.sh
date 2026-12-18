@@ -1,11 +1,14 @@
 #!/bin/sh
 # The browser test (#34), and #87's "done when": a real browser uses the app
 # (ADR 0018), signs in through the gateway, uses whoami and the admin area,
-# and signs out. The whole local stack runs
-# from empty as its own Compose project. Between the test's two parts, the
-# gateway and Redis restart, and sessions must survive (#33). Afterward, the
-# gateway's log must show one refresh for the 20 requests at once (#32).
-# Needs only Docker.
+# and signs out; pages are pre-rendered as they're published (ADR 0019). The
+# whole local stack runs from empty as its own Compose project. The test runs
+# in three parts: before_restart; renderer_down, with the renderer stopped;
+# and after_restart, once the renderer is back and the gateway and Redis have
+# restarted, when sessions must survive (#33). Between them, this script
+# checks the published volume and the renderer's network, and rewrites one
+# file as an older release's would be. Afterward, the gateway's log must show
+# one refresh for the 20 requests at once (#32). Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -42,7 +45,7 @@ compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami pages
 compose up -d --wait app proxy
 compose --profile deploy run --rm -T proxy-ca >/dev/null
-compose up -d --wait redis gateway
+compose up -d --wait redis gateway app-render
 
 browser() {
   docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
@@ -55,11 +58,67 @@ browser() {
 docker run --rm -v "$RUN_ID-state:/state" --entrypoint chown "$RUN_ID" pwuser /state 2>/dev/null ||
   docker run --rm -u 0 -v "$RUN_ID-state:/state" --entrypoint chown "$RUN_ID" pwuser /state
 
+# The published volume, as the renderer alone writes it, read in its own
+# container: published pages' files, and this release's assets.
+volume() { compose exec -T app-render sh -c "$1"; }
+fail() { echo "FAIL: $*" >&2; status=1; }
+
 status=0
 browser -m before_restart || status=$?
+
+# After the first part: about's file and this release's script on the
+# volume; the browser test's page, unpublished then deleted, has none.
+files=$(volume 'ls /published/pages')
+echo "published files: $(printf '%s' "$files" | tr '\n' ' ')"
+printf '%s\n' "$files" | grep -qx about.html || fail "no file for the published page about"
+printf '%s\n' "$files" | grep -q '^browser-test' && fail "the deleted page's file is still on the volume"
+script=$(compose exec -T app sh -c 'ls /srv/assets' | grep -m1 '^index-.*\.js$')
+volume "test -f /published/assets/$script" || fail "this release's $script isn't kept on the volume"
+
+# Nothing but the pages service reaches the renderer: from the project's
+# network, its name doesn't resolve; through the front door, its routes are
+# the app's 404s. It reaches nothing but the pages service either. The
+# pages service does reach it, or the check above proves nothing.
+# shellcheck disable=SC2016 # expanded by the container's shell
+reach=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
+  echo "$(curl -s -m 3 -o /dev/null -w "%{http_code}" -X POST http://app-render:8080/render/about) direct"
+  echo "$(curl -sk -o /dev/null -w "%{http_code}" -X POST https://namuroh.test/render/about) front-door"
+  echo "$(curl -sk -o /dev/null -w "%{http_code}" -X POST https://namuroh.test/rebuild) front-door"')
+printf '%s\n' "$reach" | sed 's/^/renderer from outside: /'
+printf '%s\n' "$reach" | grep -q '^000 direct$' || fail "the renderer answers on the project's network"
+printf '%s\n' "$reach" | grep -v direct | grep -Eqv '^40[45] ' && fail "the front door reaches the renderer"
+compose exec -T pages node -e 'fetch("http://app-render:8080/healthz").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))' ||
+  fail "the pages service doesn't reach the renderer"
+volume 'node -e "fetch(\"http://gateway:8000/healthz\", {signal: AbortSignal.timeout(3000)}).then(() => process.exit(1), () => process.exit(0))"' ||
+  fail "the renderer reaches the gateway: its network isn't its own"
+
+# The renderer down: saves still save, and say they weren't rendered.
+compose stop app-render >/dev/null
+browser -m renderer_down || status=$?
+# Back: its start rebuilds every page, repairing what was missed.
+compose up -d --wait app-render
+
+# about's file as an older release's: naming a script this release's image
+# doesn't have, which only the volume keeps (test_old_releases_page_finds_its_assets).
+volume "cp /published/assets/$script /published/assets/index-oldrelease.js &&
+  sed -i 's#/assets/$script#/assets/index-oldrelease.js#' /published/pages/about.html &&
+  grep -q index-oldrelease.js /published/pages/about.html" || fail "couldn't write an older release's file"
+
 compose restart redis gateway >/dev/null
 compose up -d --wait redis gateway
 browser -m after_restart || status=$?
+
+# An emptied volume, as after a VM rebuild or a restore: the renderer's
+# start writes every published page again.
+volume 'rm -f /published/pages/*'
+compose restart app-render >/dev/null
+compose up -d --wait app-render
+# shellcheck disable=SC2016 # expanded by the container's shell
+back=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c '
+  for p in about published-while-down; do echo "$(curl -sk -o /dev/null -w "%{http_code}" https://namuroh.test/$p) /$p"; done')
+printf '%s\n' "$back" | sed 's/^/after an emptied volume: /'
+printf '%s\n' "$back" | grep -qx '200 /about' || fail "the renderer's start didn't write about's file again"
+printf '%s\n' "$back" | grep -qx '404 /published-while-down' || fail "a deleted page's address answers"
 
 # Rate limits (#36), from a client of their own, so the browser's sign-ins
 # aren't counted: past 20 a minute, /login gets 429. Behind the split
