@@ -8,7 +8,7 @@ The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-releas
 
 | File | What |
 |---|---|
-| `images.json` | Each released image: its build context, any named build contexts, and the paths whose changes rebuild it |
+| `images.json` | Each released image: its build context, its Dockerfile's target if not the last stage (`app-render` is the app's `render` target), any named build contexts, and the paths whose changes rebuild it. Two images from one context share its paths, so they're always released together |
 | `changed.py` | Which images changed since the last record's commit, and whether a record is due: every image when there's no usable last commit or `images.json` itself changed |
 | `last-record.sh` | The last record, verified, and the commit it recorded; or none, with a warning |
 | `record.py` | Writes `release.json`: this run's digests, and the previous record's for every image the run didn't release. Refuses an image `images.json` doesn't list, a reference outside the registry, and a record missing an image |

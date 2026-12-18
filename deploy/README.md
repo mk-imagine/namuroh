@@ -270,7 +270,7 @@ Nobody can sign in while Keycloak is down, so every run of the deployer, every 5
 
 The alarm **Keycloak is down** (`infra/alerts.tf`) fires when every value in 10 minutes is 0, for 5 minutes: 9 to 16 minutes after Keycloak stops. A lone 0, as from Docker's restart of a Keycloak that crashed, never fires it. It needs no absence alarm of its own: it arrives in the same post as `deploy_ok`, so **the deployer stopped reporting** covers it.
 
-Not covered: the sign-in path through Caddy (the realm's discovery document at `https://AUTH_HOST`), and the other services' health. A stopped gateway, whoami, proxy or Redis is started again by the same repair, and a repair that fails raises **deploys are failing**; one that runs but fails its healthcheck raises nothing yet.
+Not covered: the sign-in path through Caddy (the realm's discovery document at `https://AUTH_HOST`), and the other services' health. A stopped gateway, whoami, pages service, renderer, proxy or Redis is started again by the same repair, and a repair that fails raises **deploys are failing**; one that runs but fails its healthcheck raises nothing yet.
 
 To see it now, over WireGuard:
 ```sh
@@ -390,6 +390,8 @@ The spike's tokens lasted an hour (the realm's and the gateway client's lifetime
 - **Images only by the record's digests:** nothing is built.
 - **Built into images, not mounted:** the migrations, in the migration runner's image, and production's realm, in keycloak-config's (`services/keycloak/realm/production/`).
 - **Restarts:** each long-running service restarts after a reboot on its own (`restart: unless-stopped`).
+- **Volumes:** `redis-data` (sessions), `proxy-data` (certificates), and `published`, the renderer's files for published pages and recent releases' assets (ADR 0019). `published` is a cache of the pages schema, which the nightly backup holds; it isn't backed up and the drill ignores it. After a VM rebuild or a restore it starts empty, and the renderer's start writes every published page again.
+- **Networks:** `default`, and `render`, internal, with the pages service and the renderer alone: nothing else reaches the renderer, and the renderer reaches nothing else. The metadata check (step 5) runs on both.
 
 **Its settings file** (`SETTINGS_FILE`) gives four values:
 
