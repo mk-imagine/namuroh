@@ -6,8 +6,9 @@
 //! - `POST /logout`: ends the session here and at Keycloak.
 //! - `POST /backchannel-logout`: Keycloak ending a session elsewhere (#29).
 //! - `/api/{service}/{path}`, any method: forwarded with a token for that
-//!   service alone (ADR 0018). Methods that change things need an `Origin`
-//!   equal to the gateway's own (#31).
+//!   service alone (ADR 0018), as the raw path and query the browser sent,
+//!   never percent-decoded (#217). Methods that change things need an
+//!   `Origin` equal to the gateway's own (#31).
 //! - `GET /api/session`: the signed-in user's `namuroh_uid` and groups, for
 //!   the app (ADR 0018).
 //! - `GET /healthz`: 200 while Redis answers.
@@ -25,8 +26,8 @@ use std::{sync::Arc, time::Duration};
 use axum::{
     Router,
     body::Body,
-    extract::{Form, Path, Query, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    extract::{Form, Query, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Json, Redirect, Response},
     routing::{any, get, post},
 };
@@ -68,7 +69,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/logout", post(logout))
         .route("/backchannel-logout", post(backchannel_logout))
         .route("/api/session", get(session))
-        .route("/api/{svc}/{*rest}", any(forward))
+        .route(FORWARDED, any(forward))
         .fallback(not_found)
         .layer(RequestBodyLimitLayer::new(MAX_BODY))
         .with_state(app)
@@ -493,20 +494,67 @@ async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     }
 }
 
-/// The URL a request goes to with no token, when it's one of the service's
-/// public reads: GET or HEAD, on a path that, parsed and normalized (dot
-/// segments, `%2e`), matches one of its patterns, segment by segment in the
-/// percent-encoded form. What's matched is exactly what's sent.
-pub fn public_target(svc: &Service, method: &Method, rest: &str, query: &str) -> Option<url::Url> {
-    if !matches!(*method, Method::GET | Method::HEAD) || svc.public_reads.is_empty() {
-        return None;
-    }
+/// The route each service is forwarded under. It only picks the service: the
+/// path sent on is the request's own, raw (`forwarded`).
+const FORWARDED: &str = "/api/{svc}/{*rest}";
+
+/// A request under `/api/`, split as it was sent: the service's name and the
+/// raw path after `/api/{service}/`, still percent-encoded, so an encoded
+/// `%2F`, `%3F` or `%23` stays one, and the raw query, with its `?`. Never
+/// axum's `{*rest}`, which is percent-decoded (#217).
+pub fn forwarded(uri: &Uri) -> Option<(&str, &str, String)> {
+    let (svc, rest) = uri.path().strip_prefix("/api/")?.split_once('/')?;
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    Some((svc, rest, query))
+}
+
+/// The URL on `svc` that a raw path and query go to, parsed, so dot segments
+/// (`..`, `%2e%2e` in any case) are resolved, as a browser would; nothing is
+/// decoded or encoded again. `None` when the path resolves outside the
+/// service's base, or the URL isn't one. What's checked is exactly what's
+/// sent.
+pub fn upstream_url(svc: &Service, rest: &str, query: &str) -> Option<url::Url> {
+    let base = url::Url::parse(&svc.url).ok()?;
     let url = url::Url::parse(&format!("{}/{rest}{query}", svc.url)).ok()?;
-    let segments: Vec<&str> = url.path_segments()?.collect();
+    let within = base.path().trim_end_matches('/');
+    let inside = url.path() == within || url.path().starts_with(&format!("{within}/"));
+    (url.origin() == base.origin() && inside).then_some(url)
+}
+
+/// Where a request under `/api/` goes: its service's name, the service, and
+/// the URL on it (`forwarded`, then `upstream_url`), or the answer when
+/// there's none: 404 for no such service, 400 for a path outside it.
+fn target<'a>(
+    services: &'a std::collections::HashMap<String, Service>,
+    uri: &'a Uri,
+) -> Result<(&'a str, &'a Service, url::Url), Response> {
+    let Some((svc, rest, query)) = forwarded(uri) else {
+        return Err(error(StatusCode::NOT_FOUND, "not found"));
+    };
+    let Some(service) = services.get(svc) else {
+        return Err(error(StatusCode::NOT_FOUND, "no such service"));
+    };
+    match upstream_url(service, rest, &query) {
+        Some(url) => Ok((svc, service, url)),
+        None => Err(error(StatusCode::BAD_REQUEST, "bad path")),
+    }
+}
+
+/// Whether a request to `url` is one of the service's public reads, and goes
+/// with no token: GET or HEAD, on a path that, already parsed and normalized
+/// (`upstream_url`), matches one of its patterns, segment by segment in the
+/// percent-encoded form.
+pub fn is_public(svc: &Service, method: &Method, url: &url::Url) -> bool {
+    if !matches!(*method, Method::GET | Method::HEAD) || svc.public_reads.is_empty() {
+        return false;
+    }
+    let Some(segments) = url.path_segments() else {
+        return false;
+    };
+    let segments: Vec<&str> = segments.collect();
     svc.public_reads
         .iter()
         .any(|p| p.matches(segments.iter().copied()))
-        .then_some(url)
 }
 
 /// The browser's headers a signed-in request takes to a service, and no
@@ -542,25 +590,17 @@ pub fn allowed(from: &HeaderMap, names: &[header::HeaderName]) -> HeaderMap {
 /// nothing else from the browser but `TO_SERVICE`. Bodies stream both ways.
 /// A public read goes with no token and only `Accept`, and never touches the
 /// session.
-async fn forward(
-    State(app): State<Arc<App>>,
-    Path((svc, rest)): Path<(String, String)>,
-    req: Request,
-) -> Response {
-    let Some(service) = app.cfg.services.get(&svc) else {
-        return error(StatusCode::NOT_FOUND, "no such service");
-    };
+async fn forward(State(app): State<Arc<App>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let (svc, service, target) = match target(&app.cfg.services, &parts.uri) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
     if !origin_ok(&parts.method, &parts.headers, &app.cfg.public_origin) {
         tracing::info!(method = %parts.method, "cross-site request refused");
         return error(StatusCode::FORBIDDEN, "cross-site request refused");
     }
-    let query = parts
-        .uri
-        .query()
-        .map(|q| format!("?{q}"))
-        .unwrap_or_default();
-    if let Some(target) = public_target(service, &parts.method, &rest, &query) {
+    if is_public(service, &parts.method, &target) {
         let method = if parts.method == Method::HEAD {
             reqwest::Method::HEAD
         } else {
@@ -570,7 +610,7 @@ async fn forward(
         if let Some(v) = parts.headers.get(header::ACCEPT) {
             upstream = upstream.header(header::ACCEPT, v.clone());
         }
-        return relay(&svc, upstream).await;
+        return relay(svc, upstream).await;
     }
     let Some(id) = session_id(&parts.headers, cookie_name(&app)) else {
         return not_signed_in();
@@ -590,15 +630,12 @@ async fn forward(
         Ok(m) => m,
         Err(_) => return error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
     };
-    let mut upstream = app
-        .upstream
-        .request(method, format!("{}/{rest}{query}", service.url))
-        .bearer_auth(token);
+    let mut upstream = app.upstream.request(method, target).bearer_auth(token);
     upstream = upstream.headers(allowed(&parts.headers, &TO_SERVICE));
     if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
-    relay(&svc, upstream).await
+    relay(svc, upstream).await
 }
 
 /// Sends a request to a service, and returns its status, `FROM_SERVICE`'s
@@ -808,7 +845,9 @@ mod tests {
     }
 
     fn public(svc: &Service, method: Method, rest: &str, query: &str) -> Option<String> {
-        public_target(svc, &method, rest, query).map(|u| u.to_string())
+        upstream_url(svc, rest, query)
+            .filter(|u| is_public(svc, &method, u))
+            .map(|u| u.to_string())
     }
 
     #[test]
@@ -888,6 +927,248 @@ mod tests {
         }
         let none = pages("");
         assert_eq!(public(&none, Method::GET, "published/about", ""), None);
+    }
+
+    #[test]
+    fn public_reads_match_what_is_sent() {
+        // Encoded, a `/` is part of one segment, and is sent so: the
+        // service decodes and checks the slug itself. Encoded twice, `..`
+        // is no dot segment, here or at the service.
+        let svc = pages("pages=/published/*");
+        for (rest, sent) in [
+            ("published/a%2Fb", "http://pages:8080/published/a%2Fb"),
+            (
+                "published/%2e%2e%2Fall",
+                "http://pages:8080/published/%2e%2e%2Fall",
+            ),
+            (
+                "published/%252e%252e",
+                "http://pages:8080/published/%252e%252e",
+            ),
+            (
+                "published/a%3Fb%23c",
+                "http://pages:8080/published/a%3Fb%23c",
+            ),
+        ] {
+            assert_eq!(public(&svc, Method::GET, rest, "").as_deref(), Some(sent));
+        }
+        for rest in [
+            "published/%2E%2e",
+            "published/%2e%2E/all",
+            "published/%252e%252e/all",
+            "published/a/%2e%2e/%2e%2e/all",
+        ] {
+            assert_eq!(public(&svc, Method::GET, rest, ""), None, "{rest:?}");
+        }
+    }
+
+    fn uri(s: &str) -> Uri {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn the_raw_path_and_query_are_forwarded() {
+        let u = uri("/api/pages/all/a%2Fb%3Fc%23d/e?x=%2F&y=%3F%23&z");
+        assert_eq!(
+            forwarded(&u),
+            Some(("pages", "all/a%2Fb%3Fc%23d/e", "?x=%2F&y=%3F%23&z".into()))
+        );
+        let svc = pages("");
+        let url = upstream_url(&svc, "all/a%2Fb%3Fc%23d/e", "?x=%2F&y=%3F%23&z").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "http://pages:8080/all/a%2Fb%3Fc%23d/e?x=%2F&y=%3F%23&z"
+        );
+        assert_eq!(
+            url.path_segments().unwrap().collect::<Vec<_>>(),
+            ["all", "a%2Fb%3Fc%23d", "e"],
+            "still two segments, and no query or fragment from the path"
+        );
+        assert_eq!(url.query(), Some("x=%2F&y=%3F%23&z"));
+        assert_eq!(url.fragment(), None);
+        assert_eq!(
+            forwarded(&uri("/api/pages/")),
+            Some(("pages", "", String::new()))
+        );
+        assert_eq!(forwarded(&uri("/api/pages")), None);
+        assert_eq!(forwarded(&uri("/other/pages/x")), None);
+        // The service's name is matched as sent, never decoded.
+        let services = crate::config::parse_services("pages=pages@http://pages:8080").unwrap();
+        assert_eq!(
+            target(&services, &uri("/api/pa%67es/all"))
+                .err()
+                .map(|r| r.status()),
+            Some(StatusCode::NOT_FOUND)
+        );
+    }
+
+    #[test]
+    fn dot_segments_never_leave_the_service() {
+        // At the root, `..` stops at `/`, as a browser's would.
+        let root = pages("");
+        for (rest, sent) in [
+            ("../../x", "http://pages:8080/x"),
+            ("%2e%2e/x", "http://pages:8080/x"),
+            ("a/%2E%2e/b", "http://pages:8080/b"),
+            ("a/./b", "http://pages:8080/a/b"),
+            ("%252e%252e/x", "http://pages:8080/%252e%252e/x"),
+        ] {
+            assert_eq!(
+                upstream_url(&root, rest, "")
+                    .map(|u| u.to_string())
+                    .as_deref(),
+                Some(sent),
+                "{rest:?}"
+            );
+        }
+        // Under a base with a path, never outside it.
+        let mut s = crate::config::parse_services("x=x@http://x:8080/base").unwrap();
+        let based = s.remove("x").unwrap();
+        for rest in [
+            "..",
+            "../other",
+            "%2e%2e/other",
+            "%2E%2e/other",
+            ".%2e/other",
+            "a/../../other",
+            "a/%2e%2e/%2e%2e/other",
+            "../base2/x",
+        ] {
+            assert_eq!(upstream_url(&based, rest, ""), None, "{rest:?}");
+        }
+        for (rest, sent) in [
+            ("", "http://x:8080/base/"),
+            ("a/../b", "http://x:8080/base/b"),
+            ("a/%2e%2e/b", "http://x:8080/base/b"),
+            ("..%2Fother", "http://x:8080/base/..%2Fother"),
+            ("%252e%252e/other", "http://x:8080/base/%252e%252e/other"),
+            ("/a", "http://x:8080/base//a"),
+        ] {
+            assert_eq!(
+                upstream_url(&based, rest, "")
+                    .map(|u| u.to_string())
+                    .as_deref(),
+                Some(sent),
+                "{rest:?}"
+            );
+        }
+    }
+
+    /// A stub service: answers each request with its request line.
+    async fn stub_service() -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match c.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&buf);
+                    let line = text.lines().next().unwrap_or_default().to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{line}",
+                        line.len()
+                    );
+                    let _ = c.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        addr
+    }
+
+    /// Sends `target` exactly as written, as an HTTP/1.1 GET, and returns
+    /// the status and the body.
+    async fn raw_get(addr: std::net::SocketAddr, target: &str) -> (u16, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(
+            format!("GET {target} HTTP/1.1\r\nHost: gateway\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).await.unwrap();
+        let status = out[9..12].parse().unwrap();
+        let body = out
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| b)
+            .unwrap_or_default();
+        // Chunked, from axum: the one chunk's data.
+        let body = match body.split_once("\r\n") {
+            Some((len, rest)) if u16::from_str_radix(len, 16).is_ok() => {
+                rest.split("\r\n").next().unwrap_or_default().to_string()
+            }
+            _ => body.to_string(),
+        };
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn encoded_delimiters_reach_the_service_encoded() {
+        // Through axum's own routing, on the route the gateway serves, to a
+        // stub service over the network: what the service sees (#217).
+        let stub = stub_service().await;
+        let services =
+            Arc::new(crate::config::parse_services(&format!("stub=stub@http://{stub}")).unwrap());
+        async fn probe(
+            State(services): State<Arc<std::collections::HashMap<String, Service>>>,
+            req: Request,
+        ) -> Response {
+            match target(&services, req.uri()) {
+                Ok((svc, _, url)) => relay(svc, reqwest::Client::new().get(url)).await,
+                Err(resp) => resp,
+            }
+        }
+        let gateway = Router::new()
+            .route(FORWARDED, any(probe))
+            .with_state(services);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, gateway).await });
+
+        for (sent, seen) in [
+            (
+                "/api/stub/all/a%2Fb%3Fc%23d?x=%2F&y=%3F%23",
+                "GET /all/a%2Fb%3Fc%23d?x=%2F&y=%3F%23 HTTP/1.1",
+            ),
+            ("/api/stub/a%2fb", "GET /a%2fb HTTP/1.1"),
+            ("/api/stub/%252e%252e/x", "GET /%252e%252e/x HTTP/1.1"),
+            ("/api/stub/a/../b", "GET /b HTTP/1.1"),
+            ("/api/stub/a/%2E%2e/%2e%2e/b", "GET /b HTTP/1.1"),
+            (
+                "/api/stub/x?q=a%26b%3Dc&r=%25",
+                "GET /x?q=a%26b%3Dc&r=%25 HTTP/1.1",
+            ),
+        ] {
+            assert_eq!(raw_get(addr, sent).await, (200, seen.to_string()), "{sent}");
+        }
+    }
+
+    #[tokio::test]
+    async fn axum_decodes_the_rest_of_the_route() {
+        // Why `forwarded` reads the URI: the route's own `{*rest}` is
+        // percent-decoded, `%2F` into `/` (#217).
+        async fn rest(
+            axum::extract::Path((_, rest)): axum::extract::Path<(String, String)>,
+        ) -> String {
+            rest
+        }
+        let r = Router::new().route(FORWARDED, any(rest));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, r).await });
+        assert_eq!(
+            raw_get(addr, "/api/stub/a%2Fb%3Fc%23d").await,
+            (200, "a/b?c#d".to_string())
+        );
     }
 
     #[test]
