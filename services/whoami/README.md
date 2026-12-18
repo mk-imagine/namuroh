@@ -26,7 +26,7 @@ From the environment, besides the token check's four (below):
 | `DB_SCHEMA` | The schema whose tables it uses, `svc_whoami` |
 | `DB_POOL_MAX` | The pool's maximum, 2 by default. It must equal the runtime user's profile cap (`svc_app_2`) |
 
-It listens on 8080.
+It listens on 8080. `/whoami healthcheck`, Compose's check, asks the liveness listener on `127.0.0.1:8081`, inside the container alone: 200 while the API's server listens, and no log line, as the pages service's does. It used to ask `/me` without a token and expect 401, which logged every probe as a refused request.
 
 ## The database pool (ADR 0010, #12, #62)
 
