@@ -17,12 +17,12 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0009](0009-backups-and-restore-drills.md) | Backups and restore drills | S5 | Accepted, revised 2026-12-17 (and by ADR 0020, 2026-12-18) |
 | [0010](0010-connection-budget.md) | The connection budget | S1, S2, S5, DRCP | Accepted, revised 2026-12-13 |
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted, revised 2026-12-17 |
-| [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-14 |
+| [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-18 |
 | [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted; revised 2026-12-13 and 2026-12-14 |
 | [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
-| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-14 |
-| [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-14 |
+| [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-18 |
+| [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-18 |
 | [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-17 (and by ADR 0020) |
 | [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted, revised 2026-12-17 by ADR 0020 |
 | [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted, revised 2026-12-18 |
