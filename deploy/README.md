@@ -291,6 +291,21 @@ then open http://localhost:8081/admin/ and sign in. Port 8081 must be free on th
 
 **To close it,** press Ctrl-C in that terminal: it ends at once, open browser connections included. `-N` opens no shell, only the tunnel. Without it, `exit` closes the shell, but ssh then waits for every forwarded connection to close ("Waiting for forwarded connections to terminate..."), and the console's tab keeps some open, so it can hang for minutes. Close the tab first, or press Enter, then `~.` to disconnect at once.
 
+## Unlocking a locked account
+
+The namuroh realm locks an account for a while after 10 failed sign-ins in a row, and longer as failures go on, up to 15 minutes; never for good (ADR 0017; `services/keycloak/README.md`, "The lockout"). Each lockout ends by itself, and a successful sign-in forgets the failures. The person sees only "Invalid username or password.", even with the right one. Unlock by hand only when someone can't wait. An unlock clears the failures, so if someone keeps failing on purpose, the account locks again.
+
+- **In the console** (above): the namuroh realm, Users, the user, then switch off the lockout toggle at the top of their details ("Temporarily locked"). It shows only while they're locked.
+- **With `kcadm.sh`,** on the VM, with `kc` as in "Rotating Keycloak's signing key" below:
+  ```sh
+  kc config credentials --server http://localhost:8080 --realm master --user bootstrap-admin   # asks for its password
+  id=$(kc get users -r namuroh -q exact=true -q username=NAME --fields id --format csv --noquotes)
+  kc get attack-detection/brute-force/users/$id -r namuroh     # "disabled": true while locked
+  kc delete attack-detection/brute-force/users/$id -r namuroh  # unlocks
+  ```
+
+Restarting Keycloak doesn't unlock anyone: Keycloak 26.8 keeps the failures in its database (`test.sh` checks this).
+
 ## Rotating Keycloak's signing key
 
 The namuroh realm signs access and ID tokens with one RSA key (RS256), from the key provider `rsa-generated` that Keycloak made with the realm. Services check those tokens against the keys Keycloak publishes at `/realms/namuroh/protocol/openid-connect/certs` (ADR 0007). Keycloak publishes a **passive** key there too (active off, enabled on): it signs nothing, but its tokens still verify. So a rotation has no gap: publish the new key first, sign with it next, and stop publishing the old one only after its tokens have expired (#40, measured below).
