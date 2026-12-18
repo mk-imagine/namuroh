@@ -8,10 +8,10 @@ info:
     contract.json (ADR 0008). Paths are as the service serves them; the
     gateway forwards /api/pages/{path} to them. Each path is named for what
     it returns: /published, published pages alone; /all, every page, drafts
-    included. A published page is public: the gateway forwards GET
-    /published/{slug} with no token, signed in or not. Every other operation
-    needs a token for the pages audience, in the admin group (ADR 0005, ADR
-    0007).
+    included, and where pages are edited. A published page is public: the
+    gateway forwards GET /published/{slug} with no token, signed in or not.
+    Every other operation needs a token for the pages audience, in the admin
+    group (ADR 0005, ADR 0007).
 security:
   - bearer: []
 paths:
@@ -27,6 +27,105 @@ paths:
               schema: { $ref: "contract.json#/$defs/PageList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /all/{slug}:
+    get:
+      operationId: getAnyPage
+      summary: One page, published or not, with its Markdown, for the admin area's editor.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Slug" }
+          example: about
+      responses:
+        "200":
+          description: The page, and its version in ETag.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/PageRecord" }
+        "400": { $ref: "#/components/responses/BadSlug" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NoPage" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      operationId: putPage
+      summary: Create a page, or replace one, published or not.
+      description: >-
+        Every write is conditional, so a change made elsewhere since the editor
+        loaded the page (another tab) is never overwritten unseen. To create,
+        send If-None-Match: *; to replace, If-Match with the ETag that GET or
+        the last PUT gave. The service sets updated_at.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Slug" }
+          example: a-new-page
+        - { $ref: "#/components/parameters/IfMatch" }
+        - name: If-None-Match
+          in: header
+          description: "*: create the page only if there is none with this slug."
+          schema: { type: string, enum: ["*"] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "contract.json#/$defs/PageInput" }
+      responses:
+        "200":
+          description: The page was replaced. Its new version is in ETag.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/PageRecord" }
+        "201":
+          description: The page was created. Its version is in ETag.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/PageRecord" }
+        "400":
+          description: >-
+            The slug isn't a page's address, or is reserved; the body isn't a
+            valid page; or If-Match or If-None-Match is malformed, or both are
+            sent.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "412": { $ref: "#/components/responses/Changed" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "428": { $ref: "#/components/responses/Unconditional" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: deletePage
+      summary: Delete a page, published or not.
+      description: >-
+        Conditional, as a replacement is: If-Match with the ETag the editor
+        has, so a page changed elsewhere since isn't deleted unseen.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Slug" }
+          example: a-new-page
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: The page is gone.
+        "400": { $ref: "#/components/responses/BadSlug" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NoPage" }
+        "412": { $ref: "#/components/responses/Changed" }
+        "428": { $ref: "#/components/responses/Unconditional" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /published/{slug}:
     get:
@@ -45,11 +144,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "contract.json#/$defs/Page" }
-        "400":
-          description: The slug isn't a page's address, or is reserved.
-          content:
-            application/json:
-              schema: { $ref: "contract.json#/$defs/Error" }
+        "400": { $ref: "#/components/responses/BadSlug" }
         "404":
           description: No published page has this slug. A draft is not found too.
           content:
@@ -65,7 +160,48 @@ components:
       description: >-
         An access token for the pages audience alone, from the gateway's token
         exchange (ADR 0005, ADR 0006). The service checks it itself (ADR 0007).
+  parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      description: >-
+        The page's ETag, as GET or the last PUT gave it: the write goes ahead
+        only if the page hasn't changed since. One strong entity tag.
+      schema: { type: string, pattern: '^"[^"]+"$' }
+  headers:
+    ETag:
+      description: The page's version, a strong entity tag that changes with every write.
+      schema: { type: string }
   responses:
+    BadSlug:
+      description: The slug isn't a page's address, or is reserved.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    NoPage:
+      description: No page, published or not, has this slug.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Changed:
+      description: >-
+        The page changed since the ETag in If-Match (or was deleted), or, with
+        If-None-Match: *, a page with this slug exists. Load it again.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    TooLarge:
+      description: The body is over 2 MiB, more than any valid page needs.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Unconditional:
+      description: >-
+        A write without a condition: PUT needs If-Match or If-None-Match: *,
+        and DELETE of a page that exists needs If-Match.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
     Unauthorized:
       description: No token, or one that fails a check (ADR 0007).
       content:

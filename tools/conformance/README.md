@@ -26,6 +26,13 @@ A path parameter (`/published/{slug}`) takes its value from the parameter's `exa
 - **400 with the error shape,** if the operation lists 400, for each value that breaks the parameter's schema by one rule: its pattern, its length limits, and each value of a `not: {enum}` (reserved words).
 - **404 with the error shape,** if it lists 404, for a valid value that names nothing.
 
+Every conditional write, an operation that takes `If-Match` (RFC 9110, section 13), gets, with a valid token on its example path, made to exist first, each when it lists the status:
+- **412** for a stale `If-Match`, and with `If-None-Match: *` if it takes that;
+- **428** with no condition;
+- and after each, the same version (`ETag`): a refused write changed nothing.
+
+To call a conditional write that should go ahead, the suite reads the page's `ETag` with the GET on the same path, which the contract must have, and sends it as `If-Match`; when the GET finds nothing, it sends `If-None-Match: *`. A DELETE on its example path is preceded by the PUT on that path with a valid body, so each call has something to delete. A status the contract gives no body, such as 204, must come with none.
+
 Every operation that takes a body gets, with a valid token (ADR 0008):
 - **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one; also for a body that isn't JSON, two JSON values, and an empty body.
 - **Accepted:** a valid body with a field the service doesn't know, since schemas stay open.

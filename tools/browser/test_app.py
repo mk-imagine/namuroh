@@ -4,6 +4,7 @@ gateway at Caddy. Run by test.sh with test_browser.py's first part; its
 sign-ins are there. Environment: as test_browser.py's.
 """
 
+import json
 import os
 import re
 
@@ -236,10 +237,17 @@ def test_public_page_through_the_gateway(browser: Browser):
         # Dot segments the browser resolves before sending: test.sh sends them as is.
         r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
         assert r.status == status, (path, r.status, r.text())
-    # Not a write: only GET and HEAD are public.
-    r = ctx.request.put(f"{SITE}/api/pages/published/about", data="{}", max_redirects=0,
-                        headers={"Content-Type": "application/json", "Origin": SITE})
-    assert r.status == 401 and r.json() == {"error": "not signed in"}, (r.status, r.text())
+    # Not a write: only GET and HEAD are public, on /published/* alone.
+    # Editing's writes need sign-in, whatever the conditions sent.
+    page = {"title": "t", "description": "d", "markdown": "m", "published": True}
+    for method, path in (("PUT", "/api/pages/published/about"), ("DELETE", "/api/pages/published/about"),
+                         ("PUT", "/api/pages/all/about"), ("DELETE", "/api/pages/all/about"),
+                         ("PUT", "/api/pages/all/signed-out-page")):
+        for conditions in ({}, {"If-Match": '"1"'}, {"If-None-Match": "*"}):
+            r = ctx.request.fetch(f"{SITE}{path}", method=method, data=json.dumps(page), max_redirects=0,
+                                  headers={"Content-Type": "application/json", "Origin": SITE, **conditions})
+            assert r.status == 401 and r.json() == {"error": "not signed in"}, (method, path, r.status, r.text())
+    assert ctx.request.get(f"{SITE}/api/pages/published/signed-out-page").status == 404
     ctx.close()
 
 

@@ -152,6 +152,11 @@ with admin() as conn:
               and {"SVC_PAGES", "SVC_PAGES_APP"} <= {u.split("|")[0] for u in stored["users"]},
               f"its fingerprint holds the pages schema, with its rows, and both its users:"
               f" {stored['tables'].get('SVC_PAGES.PAGES')}")
+        # Its object grants too (_admin/038): the runtime user writes pages
+        # through one grant on the table (svc_pages/004), and nothing else.
+        writes = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_PAGES_APP|"))
+        check(writes == [f"SVC_PAGES_APP|SVC_PAGES.PAGES|{p}" for p in ("DELETE", "INSERT", "UPDATE")],
+              f"its fingerprint holds the pages runtime user's object grants: {writes}")
 
         # Calling db_backup's invoker-rights function directly, as ADMIN,
         # needs ADMIN to let it inherit ADMIN's privileges: for this check

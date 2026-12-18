@@ -162,8 +162,14 @@ try:
         with c.cursor() as cur:
             cur.execute("select title from svc_pages.pages where slug = 'about'")
             check(cur.fetchone() == ("About",), "the pages service's runtime user signs in to the copy and reads its page")
+            # Its object grant came back with the schema (svc_pages/004).
+            cur.execute("insert into svc_pages.pages (slug, title, description, markdown) values ('restore-check', 't', 'd', 'm')")
+            cur.execute("update svc_pages.pages set title = 'u' where slug = 'restore-check'")
+            cur.execute("delete from svc_pages.pages where slug = 'restore-check'")
+            check(cur.rowcount == 1, "the pages service's runtime user writes a page in the copy")
+            c.rollback()
 except oracledb.DatabaseError as e:
-    check(False, f"the pages service's runtime user signs in to the copy and reads its page: {str(e).splitlines()[0]}")
+    check(False, f"the pages service's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 again = migrate("apply")
 check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",

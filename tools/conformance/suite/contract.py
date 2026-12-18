@@ -35,6 +35,12 @@ class Operation:
     secured: bool
     statuses: set = field(default_factory=set)   # every status the contract lists
     params: dict = field(default_factory=dict)   # path parameter name -> Param
+    headers: set = field(default_factory=set)    # header parameters' names, in lower case
+
+    @property
+    def conditional(self) -> bool:
+        """Whether it takes If-Match or If-None-Match: a write made on a version."""
+        return bool(self.headers & {"if-match", "if-none-match"})
 
     @property
     def name(self) -> str:
@@ -98,7 +104,17 @@ class Contract:
                 security = op.get("security", default_security)
                 out.append(Operation(method, path, request, responses,
                                      secured=bool(security) and all(security),
-                                     statuses=statuses, params=params))
+                                     statuses=statuses, params=params,
+                                     headers=self.header_params(item, op)))
+        return out
+
+    def header_params(self, item: dict, op: dict) -> set[str]:
+        """The names of the operation's header parameters, or else the path item's."""
+        out = set()
+        for p in [*item.get("parameters", []), *op.get("parameters", [])]:
+            p = self.resolve(p)
+            if p.get("in") == "header":
+                out.add(p["name"].lower())
         return out
 
     def path_params(self, path: str, item: dict, op: dict) -> dict[str, Param]:

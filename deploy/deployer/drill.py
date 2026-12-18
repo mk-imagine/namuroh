@@ -314,8 +314,15 @@ def restore(work: Path) -> None:
             # publishes none, but the migrations' first page is always there.
             cur.execute("select count(*) from svc_pages.pages")
             check(cur.fetchone()[0] >= 1, "the pages service's runtime user signs in to the copy and reads its pages")
+            # And writes them, through the object grant the dump carries
+            # (svc_pages/004): a page made, changed and deleted, uncommitted.
+            cur.execute("insert into svc_pages.pages (slug, title, description, markdown) values ('drill', 't', 'd', 'm')")
+            cur.execute("update svc_pages.pages set title = 'u' where slug = 'drill'")
+            cur.execute("delete from svc_pages.pages where slug = 'drill'")
+            check(cur.rowcount == 1, "the pages service's runtime user writes a page in the copy")
+            conn.rollback()
     except Exception as e:
-        check(False, f"the pages service's runtime user signs in to the copy and reads its pages: {str(e).splitlines()[0]}")
+        check(False, f"the pages service's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
     # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
     again = migrate(work, dsn, "apply")

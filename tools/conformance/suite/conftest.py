@@ -44,11 +44,50 @@ class Response:
         return json.loads(self.raw)
 
 
+def sibling(op, method: str):
+    """The operation with the same path and another method, or None."""
+    return next((o for o in OPERATIONS if o.template == op.template and o.method == method), None)
+
+
+def conditions(op, params: dict | None) -> dict:
+    """What a conditional write (If-Match, If-None-Match) needs to go ahead on
+    the page as it is now: the ETag of the GET on the same path, which the
+    contract must have, as If-Match; or, when that finds nothing, If-None-Match: *
+    if the operation takes it. Nothing when the GET answers anything else."""
+    reader = sibling(op, "get")
+    if reader is None:
+        raise ValueError(f"{op.name} is conditional, so the suite needs a GET {op.template} for its ETag")
+    # The write's own path: its examples, or the values it's sent with.
+    r = call(reader, token(), params={**{n: p.example for n, p in op.params.items()}, **(params or {})})
+    if r.status == 200 and r.headers.get("ETag") and "if-match" in op.headers:
+        return {"If-Match": r.headers["ETag"]}
+    if r.status == 404 and "if-none-match" in op.headers:
+        return {"If-None-Match": "*"}
+    return {}
+
+
+def ensure(op) -> None:
+    """Makes what the operation's example path names exist, with the PUT on the
+    same path and a valid body: so a DELETE there has something to delete."""
+    writer = sibling(op, "put")
+    if writer is None:
+        raise ValueError(f"the suite can't make {op.template} exist for {op.name}: no PUT on that path")
+    r = call(writer, token())
+    assert 200 <= r.status < 300, f"making {writer.path} for {op.name}: {r.status} {r.raw[:200]!r}"
+
+
 def call(op, token: str | None = None, body=..., header: str | None = None,
-         params: dict | None = None) -> Response:
+         params: dict | None = None, conditional: dict | None = None) -> Response:
     """Sends one request for an operation. body=... sends a valid body when the
     operation takes one; a token is sent as a bearer token unless header says how.
-    Path parameters are the contract's examples, unless params gives others."""
+    Path parameters are the contract's examples, unless params gives others.
+    A conditional write sends what lets it go ahead (conditions()), and a
+    DELETE on its example path first makes that exist (ensure()), so each
+    call has something to delete; unless `conditional` gives the headers to
+    send, when the call is sent as it is."""
+    if op.method == "delete" and params is None and conditional is None:
+        ensure(op)
+    headers = conditional if conditional is not None else conditions(op, params) if op.conditional else {}
     if body is ...:
         body = valid_value(CONTRACT, op.request) if op.request else None
         send = op.request is not None
@@ -58,6 +97,8 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
     req = urllib.request.Request(ENV["TARGET_URL"] + op.concrete(**(params or {})), data=data, method=op.method.upper())
     if data is not None:
         req.add_header("Content-Type", "application/json")
+    for name, value in headers.items():
+        req.add_header(name, value)
     if header is not None:
         req.add_header("Authorization", header)
     elif token is not None:
@@ -79,8 +120,11 @@ def conforms(op, resp: Response) -> None:
     """The response's body matches what the contract says for its status."""
     schema = op.responses.get(resp.status)
     if schema is None:
-        if 200 <= resp.status < 300:
+        if 200 <= resp.status < 300 and resp.status not in op.statuses:
             pytest.fail(f"{op.name}: {resp.status} isn't in the contract")
+        if resp.status in op.statuses:
+            # A status the contract gives no body, such as 204: none sent.
+            assert resp.raw == b"", f"{op.name} {resp.status}: a body the contract doesn't have: {resp.raw[:200]!r}"
         return
     assert resp.headers.get("Content-Type", "").startswith("application/json"), \
         f"{op.name} {resp.status}: Content-Type {resp.headers.get('Content-Type')!r}"

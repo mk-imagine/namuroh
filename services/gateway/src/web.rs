@@ -45,6 +45,10 @@ use crate::{
 
 /// The largest request body forwarded to a service.
 const MAX_BODY: usize = 10 << 20;
+// Never the smaller limit: the pages service's own (2 MiB, its MAX_BODY)
+// holds any valid page, 200,000 characters of Markdown (ADR 0020), so a
+// valid page must never meet the gateway's 413 first.
+const _: () = assert!(MAX_BODY >= 2 << 20);
 /// How long a request waits for another request's refresh of its session.
 const REFRESH_WAIT: Duration = Duration::from_secs(8);
 
@@ -505,11 +509,39 @@ pub fn public_target(svc: &Service, method: &Method, rest: &str, query: &str) ->
         .then_some(url)
 }
 
+/// The browser's headers a signed-in request takes to a service, and no
+/// others (ADR 0006): `Content-Type` and `Accept`, so bodies keep their
+/// meaning (#31); `If-Match` and `If-None-Match`, so a write can be
+/// conditional on the version it was made from (a lost update refused, ADR
+/// 0020). Never cookies, never `Authorization`.
+pub const TO_SERVICE: [header::HeaderName; 4] = [
+    header::CONTENT_TYPE,
+    header::ACCEPT,
+    header::IF_MATCH,
+    header::IF_NONE_MATCH,
+];
+
+/// A service's headers that come back to the browser, and no others: the
+/// body's type, its caching, and its version (`ETag`), which a later write
+/// names in `If-Match`. Never `Set-Cookie`.
+pub const FROM_SERVICE: [header::HeaderName; 3] =
+    [header::CONTENT_TYPE, header::CACHE_CONTROL, header::ETAG];
+
+/// The headers in `names` that `from` has, each value as sent.
+pub fn allowed(from: &HeaderMap, names: &[header::HeaderName]) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for name in names {
+        for v in from.get_all(name) {
+            out.append(name.clone(), v.clone());
+        }
+    }
+    out
+}
+
 /// Forwards a request to a service, with a token for that service alone and
-/// nothing else from the browser: no cookies, no other headers (ADR 0006).
-/// `Content-Type` and `Accept` go along so bodies keep their meaning (#31).
-/// Bodies stream both ways. A public read goes with no token and only
-/// `Accept`, and never touches the session.
+/// nothing else from the browser but `TO_SERVICE`. Bodies stream both ways.
+/// A public read goes with no token and only `Accept`, and never touches the
+/// session.
 async fn forward(
     State(app): State<Arc<App>>,
     Path((svc, rest)): Path<(String, String)>,
@@ -562,19 +594,15 @@ async fn forward(
         .upstream
         .request(method, format!("{}/{rest}{query}", service.url))
         .bearer_auth(token);
-    for name in [header::CONTENT_TYPE, header::ACCEPT] {
-        if let Some(v) = parts.headers.get(&name) {
-            upstream = upstream.header(name, v.clone());
-        }
-    }
+    upstream = upstream.headers(allowed(&parts.headers, &TO_SERVICE));
     if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
     relay(&svc, upstream).await
 }
 
-/// Sends a request to a service, and returns its status, `Content-Type`,
-/// `Cache-Control` and body (streamed).
+/// Sends a request to a service, and returns its status, `FROM_SERVICE`'s
+/// headers and its body (streamed).
 async fn relay(svc: &str, upstream: reqwest::RequestBuilder) -> Response {
     let resp = match upstream.send().await {
         Ok(r) => r,
@@ -585,10 +613,8 @@ async fn relay(svc: &str, upstream: reqwest::RequestBuilder) -> Response {
     };
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut out = Response::builder().status(status);
-    for name in [header::CONTENT_TYPE, header::CACHE_CONTROL] {
-        if let Some(v) = resp.headers().get(&name) {
-            out = out.header(name, v.clone());
-        }
+    if let Some(h) = out.headers_mut() {
+        h.extend(allowed(resp.headers(), &FROM_SERVICE));
     }
     let stream = resp.bytes_stream().map_err(std::io::Error::other);
     out.body(Body::from_stream(stream))
@@ -862,6 +888,59 @@ mod tests {
         }
         let none = pages("");
         assert_eq!(public(&none, Method::GET, "published/about", ""), None);
+    }
+
+    #[test]
+    fn only_allowed_headers_reach_a_service() {
+        let mut h = HeaderMap::new();
+        for (k, v) in [
+            ("content-type", "application/json"),
+            ("accept", "application/json"),
+            ("if-match", "\"20261217000000000001\""),
+            ("if-none-match", "*"),
+            ("cookie", "namuroh_session=x"),
+            ("authorization", "Bearer from-the-browser"),
+            ("origin", "https://namuroh.test"),
+            ("x-forwarded-for", "10.0.0.1"),
+            ("if-modified-since", "Thu, 17 Dec 2026 00:00:00 GMT"),
+        ] {
+            h.insert(
+                header::HeaderName::from_static(k),
+                HeaderValue::from_static(v),
+            );
+        }
+        let sent = allowed(&h, &TO_SERVICE);
+        let mut names: Vec<&str> = sent.keys().map(|k| k.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["accept", "content-type", "if-match", "if-none-match"]
+        );
+        assert_eq!(sent[header::IF_MATCH], "\"20261217000000000001\"");
+        assert_eq!(sent[header::IF_NONE_MATCH], "*");
+    }
+
+    #[test]
+    fn only_allowed_headers_come_back() {
+        let mut h = HeaderMap::new();
+        for (k, v) in [
+            ("content-type", "application/json"),
+            ("cache-control", "no-store"),
+            ("etag", "\"20261217000000000001\""),
+            ("set-cookie", "namuroh_session=stolen"),
+            ("www-authenticate", "Bearer"),
+            ("server", "node"),
+        ] {
+            h.insert(
+                header::HeaderName::from_static(k),
+                HeaderValue::from_static(v),
+            );
+        }
+        let back = allowed(&h, &FROM_SERVICE);
+        let mut names: Vec<&str> = back.keys().map(|k| k.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["cache-control", "content-type", "etag"]);
+        assert_eq!(back[header::ETAG], "\"20261217000000000001\"");
     }
 
     #[test]

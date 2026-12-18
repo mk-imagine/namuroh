@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import oracledb from "oracledb";
-import type { Page, PageSummary } from "../contract/contract.ts";
+import type { Page, PageInput, PageRecord, PageSummary } from "../contract/contract.ts";
 import { log } from "./platform/log.ts";
 
 export const DEFAULT_POOL_MAX = 2; // profile svc_app_2 (migrations/_admin/036)
@@ -98,27 +98,72 @@ async function connection(pool: oracledb.Pool, retryFor: number): Promise<oracle
   }
 }
 
+// A page and its version: the ETag's value, which changes with every write.
+export interface Versioned {
+  page: PageRecord;
+  version: string;
+}
+
+// What a conditional delete found.
+export type Removed = "deleted" | "missing" | "changed";
+
 export interface Store {
   // A published page, or null: a draft is not found too.
   published(slug: string): Promise<Page | null>;
   // Every page, published or not, by slug, at most MAX_PAGES.
   list(): Promise<PageSummary[]>;
+  // One page, published or not, with its version; null if there's none.
+  get(slug: string): Promise<Versioned | null>;
+  // A new page; null if one has the slug already.
+  create(slug: string, input: PageInput): Promise<Versioned | null>;
+  // The page replaced, if its version is still `version`; null otherwise,
+  // when it changed or is gone.
+  replace(slug: string, input: PageInput, version: string): Promise<Versioned | null>;
+  // The page deleted, if its version is still `version`.
+  remove(slug: string, version: string): Promise<Removed>;
 }
+
+// The version: updated_at in UTC to the microsecond, as text, so it is
+// compared in SQL exactly as stored, never through a JavaScript Date's
+// milliseconds. Every write moves updated_at forward by at least a
+// microsecond (BUMP), even if the clock stepped back, so no two versions of a
+// page share one.
+const VERSION = `to_char(sys_extract_utc(updated_at), 'YYYYMMDDHH24MISSFF6')`;
+const UPDATED = `to_char(sys_extract_utc(updated_at), 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')`;
+const BUMP = `greatest(systimestamp, updated_at + interval '0.000001' second)`;
 
 export class OracleStore implements Store {
   #pool: oracledb.Pool;
   #retryFor: number;
   #published: string;
   #list: string;
+  #get: string;
+  #version: string;
+  #create: string;
+  #replace: string;
+  #remove: string;
 
   constructor(pool: oracledb.Pool, cfg: DbConfig) {
     this.#pool = pool;
     this.#retryFor = cfg.retryFor;
     // The schema matched the pattern above, so it is safe in SQL text.
+    const pages = `${cfg.schema}.pages`;
     this.#published = `select slug, title, description, markdown, updated_at
-      from ${cfg.schema}.pages where slug = :slug and published`;
-    this.#list = `select slug, title, published, updated_at from ${cfg.schema}.pages
+      from ${pages} where slug = :slug and published`;
+    this.#list = `select slug, title, published, updated_at from ${pages}
       order by slug fetch first ${MAX_PAGES} rows only`;
+    this.#get = `select slug, title, description, markdown, published, ${UPDATED}, ${VERSION}
+      from ${pages} where slug = :slug`;
+    this.#version = `select ${VERSION} from ${pages} where slug = :slug`;
+    this.#create = `insert into ${pages} (slug, title, description, markdown, published)
+      values (:slug, :title, :description, :markdown, :published)
+      returning ${UPDATED}, ${VERSION} into :updated, :version`;
+    this.#replace = `update ${pages}
+      set title = :title, description = :description, markdown = :markdown, published = :published,
+          updated_at = ${BUMP}
+      where slug = :slug and ${VERSION} = :expected
+      returning ${UPDATED}, ${VERSION} into :updated, :version`;
+    this.#remove = `delete from ${pages} where slug = :slug and ${VERSION} = :expected`;
   }
 
   async #with<T>(f: (conn: oracledb.Connection) => Promise<T>): Promise<T> {
@@ -155,6 +200,70 @@ export class OracleStore implements Store {
       }));
     });
   }
+
+  get(slug: string): Promise<Versioned | null> {
+    return this.#with(async (conn) => {
+      const r = await conn.execute<[string, string, string, string, boolean, string, string]>(
+        this.#get,
+        { slug },
+        { outFormat: oracledb.OUT_FORMAT_ARRAY, fetchTypeHandler: clobAsString },
+      );
+      const row = r.rows?.[0];
+      if (!row) return null;
+      const [s, title, description, markdown, published, updated_at, version] = row;
+      return { page: { slug: s, title, description, markdown, published, updated_at }, version };
+    });
+  }
+
+  create(slug: string, input: PageInput): Promise<Versioned | null> {
+    return this.#with(async (conn) => {
+      try {
+        const r = await conn.execute(this.#create, { slug, ...binds(input), ...OUT }, { autoCommit: true });
+        return written(slug, input, r.outBinds);
+      } catch (e) {
+        if ((e as { errorNum?: number }).errorNum === 1) return null; // ORA-00001: the slug is taken
+        throw e;
+      }
+    });
+  }
+
+  replace(slug: string, input: PageInput, version: string): Promise<Versioned | null> {
+    return this.#with(async (conn) => {
+      const r = await conn.execute(this.#replace, { slug, expected: version, ...binds(input), ...OUT }, { autoCommit: true });
+      return r.rowsAffected === 1 ? written(slug, input, r.outBinds) : null;
+    });
+  }
+
+  remove(slug: string, version: string): Promise<Removed> {
+    return this.#with(async (conn) => {
+      const r = await conn.execute(this.#remove, { slug, expected: version }, { autoCommit: true });
+      if (r.rowsAffected === 1) return "deleted";
+      const now = await conn.execute<[string]>(this.#version, { slug }, { outFormat: oracledb.OUT_FORMAT_ARRAY });
+      return now.rows?.length ? "changed" : "missing";
+    });
+  }
+}
+
+// The Markdown goes as a CLOB, so a page past 32 KB binds whole.
+function binds(input: PageInput) {
+  return {
+    title: input.title,
+    description: input.description,
+    markdown: { val: input.markdown, type: oracledb.DB_TYPE_CLOB },
+    published: { val: input.published, type: oracledb.DB_TYPE_BOOLEAN },
+  };
+}
+
+const OUT = {
+  updated: { dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 40 },
+  version: { dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 40 },
+};
+
+// A write's answer: what was sent, with the time and version it was given.
+function written(slug: string, input: PageInput, out: unknown): Versioned {
+  const o = out as { updated: string[]; version: string[] };
+  const { title, description, markdown, published } = input;
+  return { page: { slug, title, description, markdown, published, updated_at: o.updated[0]! }, version: o.version[0]! };
 }
 
 // The Markdown is a CLOB: fetched as a string, in the same round trip.
