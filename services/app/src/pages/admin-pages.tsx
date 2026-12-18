@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import { call } from "../api";
-import type { PageInput, PageList as PageListBody, PageRecord } from "../contract/pages";
+import type { PageInput, PageList as PageListBody, PageRecord, Rendered } from "../contract/pages";
 import { Markdown } from "../markdown";
 import { SLUG } from "../routes";
 import { useSignedOut } from "../session";
@@ -17,6 +17,54 @@ import { useTitle } from "../title";
 
 const API = "/api/pages/all";
 const MAX_MARKDOWN = 200_000; // the contract's PageInput.markdown.maxLength
+
+// Whether the last save's file was brought up to date (ADR 0019): every save
+// and delete is followed by a render, and its answer says how that went. A
+// render failure never fails the save; the renderer's rebuild repairs the
+// file within 10 minutes, or the editor asks for a render now.
+type Render = { slug: string; rendered: boolean; deleted: boolean } | null;
+
+// A new page's editor opens at its own address, a new component: the create's
+// render result is handed over here.
+let handedOver: Render = null;
+
+function RenderStatus({ render, onRendered }: { render: Render; onRendered: (r: Render) => void }) {
+  const signedOut = useSignedOut();
+  const { url } = useLocation();
+  const [busy, setBusy] = useState(false);
+  const [again, setAgain] = useState<string | null>(null);
+  if (!render) return null;
+  if (render.rendered) {
+    return (
+      <p id="render-status" class="rendered" role="status">
+        {render.deleted ? "Its address answers not found now." : "Rendered: its address shows this version now."}
+      </p>
+    );
+  }
+  async function renderNow() {
+    if (!render || busy) return;
+    setBusy(true);
+    setAgain(null);
+    const r = await call<Rendered>("POST", `${API}/${encodeURIComponent(render.slug)}/render`);
+    setBusy(false);
+    if (r.kind === "signed-out") return signedOut(url);
+    if (r.kind === "ok" && r.body?.rendered) return onRendered({ ...render, rendered: true });
+    setAgain(r.kind === "failed" ? `The pages service answered ${r.status || "nothing"}.` : "Still not rendered.");
+  }
+  return (
+    <div id="render-status" class="not-rendered" role="alert">
+      <p>
+        {render.deleted ? "Deleted" : "Saved"}, but not rendered: the renderer didn't answer, so /{render.slug}{" "}
+        {render.deleted ? "may still show the page" : "shows its old version, or not found"} until it does. It's retried
+        within 10 minutes.
+      </p>
+      <button id="render-again" type="button" disabled={busy} onClick={() => void renderNow()}>
+        Render it now
+      </button>
+      {again && <p id="render-again-result">{again}</p>}
+    </div>
+  );
+}
 
 // What a failed call means here, for the person editing.
 function explain(status: number, error: string | null, creating: boolean): string {
@@ -112,7 +160,9 @@ type EditorState =
   | { kind: "loading" }
   | { kind: "missing"; message: string }
   // etag null: a page not yet created.
-  | { kind: "ready"; etag: string | null; saved: PageRecord | null };
+  | { kind: "ready"; etag: string | null; saved: PageRecord | null }
+  // Deleted, but its file not yet removed.
+  | { kind: "deleted"; render: Render };
 
 const EMPTY: PageInput = { title: "", description: "", markdown: "", published: false };
 
@@ -128,6 +178,11 @@ export function PageEditor({ slug }: { slug: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [render, setRender] = useState<Render>(() => {
+    const r = handedOver?.slug === slug ? handedOver : null;
+    handedOver = null;
+    return r;
+  });
 
   async function load() {
     if (creating) return;
@@ -154,6 +209,7 @@ export function PageEditor({ slug }: { slug: string | null }) {
     setBusy(true);
     setError(null);
     setStatus(null);
+    setRender(null);
     const r = await call<PageRecord>("PUT", `${API}/${encodeURIComponent(target)}`, {
       body,
       headers: state.etag === null ? { "If-None-Match": "*" } : { "If-Match": state.etag },
@@ -162,7 +218,12 @@ export function PageEditor({ slug }: { slug: string | null }) {
     if (r.kind === "signed-out") return signedOut(url);
     if (r.kind === "failed") return setError(explain(r.status, r.error, creating));
     const p = r.body!;
-    if (creating) return route(`/admin/pages/edit/${encodeURIComponent(p.slug)}`);
+    const rendered: Render = { slug: p.slug, rendered: p.rendered === true, deleted: false };
+    if (creating) {
+      handedOver = rendered;
+      return route(`/admin/pages/edit/${encodeURIComponent(p.slug)}`);
+    }
+    setRender(rendered);
     const was = state.saved?.published;
     setFields({ title: p.title, description: p.description, markdown: p.markdown, published: p.published });
     setState({ kind: "ready", etag: r.etag, saved: p });
@@ -173,15 +234,28 @@ export function PageEditor({ slug }: { slug: string | null }) {
     if (state.kind !== "ready" || state.etag === null || busy) return;
     setBusy(true);
     setError(null);
-    const r = await call<null>("DELETE", `${API}/${encodeURIComponent(slug!)}`, { headers: { "If-Match": state.etag } });
+    const r = await call<Rendered>("DELETE", `${API}/${encodeURIComponent(slug!)}`, { headers: { "If-Match": state.etag } });
     setBusy(false);
     setConfirming(false);
     if (r.kind === "signed-out") return signedOut(url);
     if (r.kind === "failed") return setError(explain(r.status, r.error, false));
+    // Not rendered: the editor stays, to say so and offer a render.
+    if (r.body?.rendered !== true) return setState({ kind: "deleted", render: { slug: slug!, rendered: false, deleted: true } });
     route("/admin/pages");
   }
 
   if (state.kind === "loading") return <p id="editor-loading">Loading…</p>;
+  if (state.kind === "deleted") {
+    return (
+      <>
+        <p id="editor-deleted">/{slug} is deleted.</p>
+        <RenderStatus render={state.render} onRendered={(r) => setState({ kind: "deleted", render: r })} />
+        <p>
+          <a href="/admin/pages">All pages</a>
+        </p>
+      </>
+    );
+  }
   if (state.kind === "missing") {
     return (
       <>
@@ -229,6 +303,7 @@ export function PageEditor({ slug }: { slug: string | null }) {
           {status}
         </p>
       )}
+      <RenderStatus render={render} onRendered={setRender} />
       <form
         id="editor"
         onSubmit={(e) => {

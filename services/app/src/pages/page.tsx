@@ -1,30 +1,47 @@
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { useRoute } from "preact-iso";
 import { getJSON } from "../api";
 import type { Page as PageBody } from "../contract/pages";
 import { Markdown } from "../markdown";
+import { type InitialHolder, InitialPage } from "../page-data";
 import { SLUG } from "../routes";
 import { useTitle } from "../title";
 import { NotFound } from "./not-found";
 
-// A page from the pages service, at /{slug}: public, so no sign-in
-// (GET /api/pages/published/{slug}, which the gateway forwards with no token).
-// Rendered with the Markdown components the pre-renderer will share (ADR
-// 0019). An address that isn't a slug, a reserved one, or one with no
-// published page is the not-found page.
+// A page from the pages service, at /{slug}: public, so no sign-in. Rendered
+// with the same Markdown components as the renderer's files (ADR 0019). An
+// address that isn't a slug, a reserved one, or one with no published page
+// is the not-found page.
 //
-// Until pages are pre-rendered (Stage 2's third slice), a direct visit gets
-// the app's server's not-found file with 404, and the app then fetches the
-// page; ADR 0019's embedded page data replaces that fetch.
+// A direct visit gets the page's pre-rendered file, which carries the page
+// itself (page-data.ts), or the not-found file, with its marker: the first
+// render takes either, with no fetch. Every later move fetches the page
+// (GET /api/pages/published/{slug}, which the gateway forwards with no token).
 const IS_SLUG = new RegExp(SLUG);
 
 type State = { kind: "loading" } | { kind: "missing" } | { kind: "failed"; status: number } | { kind: "ok"; page: PageBody };
 
+// The document's own state for this address, if it is the first render.
+function fromDocument(h: InitialHolder, slug: string): State | null {
+  if (h.used || !h.value) return null;
+  if (h.value.kind === "page" && h.value.page.slug === slug) return { kind: "ok", page: h.value.page };
+  if (h.value.kind === "missing" && h.value.path === `/${slug}`) return { kind: "missing" };
+  return null;
+}
+
 export function Page() {
   const slug = useRoute().params.slug ?? "";
   const valid = IS_SLUG.test(slug);
-  const [state, setState] = useState<State>({ kind: valid ? "loading" : "missing" });
+  const holder = useContext(InitialPage);
+  const [first] = useState(() => fromDocument(holder, slug));
+  const fromFile = useRef(first !== null);
+  const [state, setState] = useState<State>(first ?? { kind: valid ? "loading" : "missing" });
   useEffect(() => {
+    holder.used = true;
+    if (fromFile.current) {
+      fromFile.current = false;
+      return;
+    }
     if (!valid) return setState({ kind: "missing" });
     // An answer that comes after the visitor has moved on is dropped.
     let here = true;

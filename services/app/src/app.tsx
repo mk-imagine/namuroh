@@ -6,6 +6,7 @@ import { Home } from "./pages/home";
 import { Me } from "./pages/me";
 import { NotFound } from "./pages/not-found";
 import { Page } from "./pages/page";
+import { type InitialHolder, InitialPage } from "./page-data";
 import { GATEWAY_PATHS } from "./routes";
 import { SessionProvider } from "./session";
 
@@ -14,23 +15,26 @@ import { SessionProvider } from "./session";
 // /login in the browser. No route of the app may use them.
 const IN_APP = new RegExp(`^/(?!(${GATEWAY_PATHS.join("|")})(/|\\?|$))`);
 
-export function App() {
+// initial: what the document holds (page-data.ts), for the first render.
+export function App({ initial = { value: null, used: true } }: { initial?: InitialHolder }) {
   return (
-    <LocationProvider scope={IN_APP}>
-      <SessionProvider>
-        <Nav />
-        <main>
-          <SignedOutNotice />
-          <Router>
-            <Route path="/" component={Home} />
-            <Route path="/me" component={Me} />
-            <Route path="/admin" component={Admin} />
-            <Route path="/admin/*" component={Admin} />
-            <Route path="/:slug" component={Page} />
-            <Route default component={NotFound} />
-          </Router>
-        </main>
-      </SessionProvider>
-    </LocationProvider>
+    <InitialPage.Provider value={initial}>
+      <LocationProvider scope={IN_APP}>
+        <SessionProvider>
+          <Nav />
+          <main>
+            <SignedOutNotice />
+            <Router>
+              <Route path="/" component={Home} />
+              <Route path="/me" component={Me} />
+              <Route path="/admin" component={Admin} />
+              <Route path="/admin/*" component={Admin} />
+              <Route path="/:slug" component={Page} />
+              <Route default component={NotFound} />
+            </Router>
+          </main>
+        </SessionProvider>
+      </LocationProvider>
+    </InitialPage.Provider>
   );
 }

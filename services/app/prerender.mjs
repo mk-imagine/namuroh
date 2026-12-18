@@ -1,18 +1,22 @@
 // Writes a complete HTML file for each route known at build time into dist/,
-// from Vite's built index.html and the server-side bundle (ADR 0018):
+// from Vite's built index.html and the server-side bundle (ADR 0018), with
+// the same function the renderer uses for published pages (ADR 0019):
 //   dist/index.html, dist/me/index.html   each route, pre-rendered
 //   dist/404.html     the not-found page, served with status 404
 //   dist/_shell.html  the bare shell, for every address under /admin/
-// Pages' publish-time files are #195's.
+//   template.html     Vite's index.html as built, for the renderer, kept out
+//                     of dist/ so it isn't an address
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { render, routes } from "./dist-ssr/prerender.js";
+import { renderDocument, routes } from "./dist-ssr/prerender.js";
 
-const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// Read before dist/index.html is overwritten with the home page.
 const template = await readFile("dist/index.html", "utf8");
 if (!template.includes("<!--app-->") || !template.includes("<!--head-->")) {
   throw new Error("dist/index.html lacks the <!--app--> or <!--head--> marker");
 }
+await writeFile("template.html", template);
+console.log("template -> template.html");
 
 // No file per admin address, and none indexed.
 await writeFile(
@@ -22,12 +26,7 @@ await writeFile(
 console.log("shell -> dist/_shell.html");
 
 for (const r of routes) {
-  const head = r.description ? `<meta name="description" content="${escape(r.description)}" />` : "";
-  const html = template
-    .replace("<title>namuroh</title>", `<title>${escape(r.title)} · namuroh</title>`)
-    .replace("<!--head-->", head)
-    .replace("<!--app-->", await render(r.url));
   await mkdir(dirname(r.file), { recursive: true });
-  await writeFile(r.file, html);
+  await writeFile(r.file, await renderDocument(template, r));
   console.log(`pre-rendered ${r.url} -> ${r.file}`);
 }
