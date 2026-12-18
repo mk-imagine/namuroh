@@ -1,6 +1,6 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named. **Revised 2026-12-16** (proposed and accepted the same day): CI checks that `dependabot.yml` lists every manifest's folder; the driver commit says `[dependabot skip]` (#72).
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named. **Revised 2026-12-16** (proposed and accepted the same day): CI checks that `dependabot.yml` lists every manifest's folder; the driver commit says `[dependabot skip]` (#72). **Revised 2026-12-18** (proposed and accepted the same day): monthly, with each ecosystem's minor and patch updates grouped, to cut CI's Actions minutes.
 **Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
 
 ## Context
@@ -16,8 +16,8 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
 
 **Dependabot updates everything it supports,** from `.github/dependabot.yml`:
 - `docker` for every Dockerfile's `FROM` (tag and digest, quay.io included), `gomod`, `pip` (`requirements.in` compiled with hashes by pip-compile) and `github-actions`; `cargo` and `npm` as those services arrive. Each service or tool adds its folders to the file when it arrives; CI's `dependabot` job fails a PR whose `Dockerfile`, `go.mod`, `Cargo.toml`, `requirements.in` or `package.json` folder isn't listed, or whose listed folder has no such manifest (revision 2026-12-16).
-- One PR per dependency, so a break is reverted alone. **GitHub Actions updates come as one PR,** since they're low-risk.
-- **Weekly,** on Monday mornings, Pacific time. Dependabot holds each new release back by its default 3 days.
+- **Each ecosystem's minor and patch updates come as one PR** (revision 2026-12-18; one PR per dependency before), and **each major update as its own**, so a breaking change is still reverted alone. **Keycloak's image and keycloak-config-cli stay out of the docker group:** a Keycloak upgrade, its driver commit and its pre-upgrade backup stay a PR of their own (ADR 0004). **GitHub Actions updates come as one PR,** as before.
+- **Monthly,** on the 1st, at 06:00 Pacific time (revision 2026-12-18; weekly on Mondays before). Dependabot holds each new release back by its default 3 days.
 - **Oracle Free isn't updated by Dependabot.** The local image follows the release production runs (ADR 0001), by hand. `compose.yaml` gets the `docker-compose` ecosystem, with Oracle Free ignored, once it holds an image Dependabot should update, such as Redis's.
 - **Dependabot's PRs skip the PR-text check,** since their text is Dependabot's, not the template's. The check's job still runs, so the required `pr-text` check passes.
 - Its PRs' CI runs get a read-only token and no secrets, and they need none: the database and Keycloak upgrade tests run against local containers, and `namuroh-dev`'s TLS check runs after the merge. No Dependabot secrets are added.
@@ -57,6 +57,9 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 
 ## Consequences
 
+- **A grouped PR is tested as a whole** (revision 2026-12-18). CI runs every job its paths touch. If a break shows up after merging, the group is reverted whole, and the culprit is ignored or pinned in `dependabot.yml` until it's fixed.
+- **Updates wait up to a month.** Security updates don't follow the schedule: Dependabot opens them when an advisory appears, if security updates are on in the repository's settings.
+- **The cost this saves:** each Dependabot PR runs about 26 billed CI minutes (the browser test, conformance and the gateway among them), plus a release when it merges. In December 2026, before this revision, CI on PRs took about 770 minutes of run time over 81 runs.
 - **Two mechanisms, not one:** Dependabot, and the workflow for the driver files. The workflow is a short script, the same one self-hosted Renovate would have needed.
 - **Bot PRs never see secrets.** If a test on a bot PR ever needs one, it goes in Dependabot's own store, decided then.
 - **A Keycloak PR whose driver changes waits for a click** before its CI runs again.

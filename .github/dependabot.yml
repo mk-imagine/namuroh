@@ -1,6 +1,11 @@
-# Dependency updates (ADR 0016, #72): one PR per dependency, each tested by
-# CI, so a break is reverted alone. GitHub Actions updates come grouped, as
-# they're low-risk. Dependabot holds each new release back 3 days by default.
+# Dependency updates (ADR 0016, #72). Monthly, on the 1st, Pacific time, to
+# keep CI's Actions minutes down (revision 2026-12-18): each ecosystem's minor
+# and patch updates come as one PR, and each major update as its own, so a
+# breaking change is still reverted alone. Keycloak and keycloak-config-cli
+# stay out of the docker group: Keycloak's upgrade runs its own driver
+# workflow and owner run, and is reverted alone (ADR 0004). Security updates
+# don't wait for the schedule. Dependabot holds each new release back 3 days
+# by default.
 #
 # Each service or tool adds its folders here when it arrives; CI's dependabot
 # job fails a PR whose Dockerfile, go.mod, Cargo.toml, requirements.in or
@@ -24,23 +29,30 @@ updates:
       - /tools/contracts
       - /tools/migrate
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns:
+          - quay.io/keycloak/keycloak
+          - adorsys/keycloak-config-cli
 
   - package-ecosystem: gomod
     directories:
       - /services/whoami
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    groups:
+      gomod-minor-and-patch:
+        update-types: [minor, patch]
 
   # An exact pin (`=`), such as the Rust oracledb crate's beta (ADR 0002),
   # stays exact; a prerelease pin is offered newer prereleases too.
@@ -48,8 +60,7 @@ updates:
     directories:
       - /services/gateway
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
@@ -60,6 +71,9 @@ updates:
       # A range, since Dependabot counts 0.8 -> 0.10 as a minor update.
       - dependency-name: rand
         versions: [">= 0.9"]
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
 
   # package.json, and its package-lock.json, which Dependabot updates too.
   - package-ecosystem: npm
@@ -67,12 +81,14 @@ updates:
       - /services/app
       - /services/pages
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
 
   # requirements.in, compiled with hashes into requirements.txt by pip-compile.
   - package-ecosystem: pip
@@ -82,18 +98,19 @@ updates:
       - /tools/contracts
       - /tools/migrate
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    groups:
+      pip-minor-and-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "06:00"
       timezone: America/Los_Angeles
     commit-message:
