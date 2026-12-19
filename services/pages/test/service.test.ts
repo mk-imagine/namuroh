@@ -419,6 +419,27 @@ describe("editing, /all/{slug}, for the admin group", () => {
     assert.equal(store.writes, writes);
   });
 
+  it("refuses text with a lone surrogate (400), which the driver would store as U+FFFD, and writes nothing", async () => {
+    // JSON's \ud800 escape, unpaired: JSON.parse keeps it and Ajv counts it
+    // as a character, but node-oracledb writes U+FFFD in its place, so the
+    // page saved wouldn't be the page checked (ADR 0008, rule 3; #48).
+    const auth = await admin();
+    const writes = store.writes;
+    const bad = [
+      { ...PAGE, title: "a\ud800b" },
+      { ...PAGE, markdown: "x\udc00" },
+      { ...PAGE, description: "\ude00\ud83d" }, // a pair in the wrong order
+      { ...PAGE, a_field_from_the_future: "\ud800" },
+      { ...PAGE, ["\ud800"]: 1 },
+    ];
+    for (const body of bad) {
+      const r = await call("PUT", "/all/about", auth, body, { "If-Match": '"1"' });
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.deepEqual(r.body, { error: "the body holds text that isn't Unicode: a lone surrogate" });
+    }
+    assert.equal(store.writes, writes);
+  });
+
   it("takes the longest page, 200,000 characters of 4-byte Markdown, and ignores fields it doesn't know", async () => {
     const auth = await admin();
     const markdown = "😀".repeat(200_000); // 800,000 bytes in UTF-8; 400,000 UTF-16 units, 200,000 code points
