@@ -19,7 +19,7 @@ oracledb = "=26.0.0-beta.7"
 # The fetch's backoff jitter (ADR 0021); the version the oracledb crate uses.
 rand = "0.10.5"
 # typify's generated code checks string patterns with regress.
-regress = "0.10.5"
+regress = "0.12.0"
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "gzip"] }
 serde = { version = "1.0.230", features = ["derive"] }
 # float_roundtrip: without it, serde_json reads 0.9999999999999999 as 1.0, so
