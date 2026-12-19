@@ -1,6 +1,6 @@
 # Quake watch (spike, throwaway)
 
-Rust's first service, quake watch (Phase 2, Stage 3, #200), reduced to what wasn't known: a contract server in Rust (#44), Rust's token checks (#39), the beta `oracledb` crate's pool against its cap (ADR 0002, ADR 0010, #12), the outbound fetch's rules (#196), a scheduled job inside the service, and the image. It's a proof, not the service: its contract (`contract/`) is quakes-like, and its schema is made by a script, not migrations. ADR drafts are kept outside the repository, for review.
+Rust's first service, quake watch (Phase 2, Stage 3, #200), reduced to what wasn't known: a contract server in Rust (#44), Rust's token checks (#39), the beta `oracledb` crate's pool against its cap (ADR 0002, ADR 0010, #12), the outbound fetch's rules (#196), a scheduled job inside the service, and the image. It's a proof, not the service: its contract (`contract/`) is quakes-like, and its schema is made by a script, not migrations. Its results became ADR 0021 (fetching outside data) and revisions of ADRs 0002, 0007, 0008 and 0010, accepted 2026-12-19.
 
 **Status (2026-12-18):** done, on Oracle Free, locally (Linux arm64). The service passes the conformance suite, 109 of 109 with two additions for numbers and queries, and real Keycloak tokens; its job fetched USGS for real twice, and every failure was tried against a stub. Each question's answer is below, with its numbers.
 
@@ -10,7 +10,7 @@ Rust's first service, quake watch (Phase 2, Stage 3, #200), reduced to what wasn
 |---|---|---|---|
 | 1 | A contract server in Rust (#44) | **Yes.** axum 0.8, typify's types, and every body and query checked against `contract.json` with the `jsonschema` crate: **109 of 109** conformance checks, no token in the log. typify's types alone fail 17 (every number range) | ADR 0008 revision: Rust checks against the schema at runtime, and enables serde_json's `float_roundtrip`. Move the spike's number and query checks into `tools/conformance/` |
 | 2 | Token checks (#39) | **jsonwebtoken 12.0.0**, the gateway's, with a key cache of our own: 47 of 47 token checks; 50 unknown key IDs cost 1 fetch; a new key accepted at once; a slow issuer costs at most 2.0 s. Real Keycloak tokens: 9 of 9 | ADR 0007 revision: jsonwebtoken with the cache from `src/token.rs` |
-| 3 | Oracle (ADR 0002, #12) | **The crate works,** but its pool has no idle timeout and no wait timeout. Alone it held its peak (2) for 240 s idle; with the service's reaper, 0 at 69 s. With the job writing 500 rows every 10 s beside 8 readers: peak 3, the cap; 31,663 requests, all 200 | ADR 0010 revision: semaphores in front of `acquire()` (cap less one for requests, one for the job) and a reaper; an upstream issue for an idle timeout |
+| 3 | Oracle (ADR 0002, #12) | **The crate works,** but its pool has no idle timeout and no wait timeout. Alone it held its peak (2) for 240 s idle; with the service's reaper, 0 at 69 s. With the job writing 500 rows every 10 s beside 8 readers: peak 3, the cap; 31,663 requests, all 200 | ADR 0010 revision: semaphores in front of `acquire()` (cap less one for requests, one for the job) and a reaper, until the crate has an idle timeout (`oracle/rust-oracledb#72`) |
 | 4 | The outbound fetch (#196) | **reqwest with rustls holds**, against every failure tried on a stub; USGS answers `If-Modified-Since` with **304**. Its data is public domain, credit "U.S. Geological Survey"; no robots.txt (404) and no published rate limit | New ADR 0021: the fetch's rules, with each source's terms recorded |
 | 5 | The scheduled job | **A tokio interval in the service**, awaited, missed ticks skipped, a row lock across instances. SIGTERM: `docker stop` 299 ms idle, 225 ms with a fetch hanging. "As of" is in the database, read with every list | In ADR 0021 |
 | 6 | The image | **69.8 MB** uncompressed, **15.9 MB** compressed, arm64, built as CI builds the gateway (62.7 MB) | The gateway's Dockerfile pattern as it is |
@@ -204,7 +204,7 @@ Reads in the same run: `as_of` and `source_generated` on every answer; 8 quakes 
 
 ## What surprised
 
-- **The `oracledb` crate's pool has no idle timeout and no wait timeout** (beta.6 and beta.7). The service fills both gaps itself (question 3). An idle timeout belongs in the crate: worth an issue upstream, and the reaper goes when it lands.
+- **The `oracledb` crate's pool has no idle timeout and no wait timeout** (beta.6 and beta.7). The service fills both gaps itself (question 3). An idle timeout belongs in the crate, as `oracle/rust-oracledb#72` ("Support pool idle timeout and maximum connection lifetime", open since 2026-11-06) asks; the reaper goes when it lands.
 - **serde_json's default float parsing** read `0.9999999999999999` as `1.0`, so a value under a schema's minimum passed the check and was saved. `float_roundtrip` fixes it.
 - **typify doesn't enforce number ranges**, and its generated patterns need `regress` at runtime.
 - **The conformance suite had no `type: number` support and no query checks.** Both were added in the spike, as a plugin over the suite's image.

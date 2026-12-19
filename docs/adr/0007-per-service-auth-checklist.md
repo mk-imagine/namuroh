@@ -1,6 +1,6 @@
 # ADR 0007: The per-service auth checklist
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): the tests every service passes are the conformance suite, run in CI (#37); Go's helper package is built (#38). **Revised 2026-12-16** (proposed and accepted the same day): passive keys confirmed, and the rotation's runbook (#40). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript's token library is chosen and checked (#39).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-13** (proposed and accepted the same day): the tests every service passes are the conformance suite, run in CI (#37); Go's helper package is built (#38). **Revised 2026-12-16** (proposed and accepted the same day): passive keys confirmed, and the rotation's runbook (#40). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript's token library is chosen and checked (#39). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): Rust's token library is chosen and checked (#39).
 **Spike:** S3. Results in `spikes/s3/README.md`; the services were `spikes/s3/svc-go/` and `spikes/s3/svc-py/`, now under the tag `archive/spike-s3`.
 
 ## Context
@@ -33,7 +33,8 @@ Every service checks its own tokens (plan, decisions table), in Rust, Go, TypeSc
 |---|---|---|
 | Go: golang-jwt v5 with keyfunc v3 | Refreshes once per 5 minutes, waiting up to a minute | Yes, with the limit and the wait set explicitly (S3: `jwkset.HTTPClientOptions`) |
 | Python: PyJWT 2.15 | `PyJWKClient` refreshes on every unknown key ID, with no limit | PyJWT yes; its key client no. Use a small cache, like S3's B |
-| Rust: `openidconnect` 4.1 (the gateway's ID tokens) | Never refreshes | The gateway re-fetches itself (ADR 0006). Rust services need a library for access tokens. Not chosen yet |
+| Rust: `openidconnect` 4.1 (the gateway's ID tokens) | Never refreshes | The gateway re-fetches itself (ADR 0006). Not for services |
+| Rust: jsonwebtoken 12.0.0 (`rust_crypto`), the gateway's library for logout tokens | Fetches no keys: it verifies against a `JwkSet` it's given | Yes, for the signature and claims (`decode` with a `Validation`: RS256 only, `iss`, `aud`, required `exp`, `iss` and `aud`, leeway 5 s, `nbf` checked), with a small key cache of our own, like Python's and TypeScript's |
 | TypeScript: jose 6.3.1 | `createRemoteJWKSet` waits 30 s from the last fetch of any kind before refetching for an unknown key ID, and refreshes only on requests. Once its cache is past its age (10 minutes), every request waits for a refetch, up to 5 s, and is refused while the issuer is down | jose yes (`jwtVerify`, `createLocalJWKSet`); its remote key set no. Use a small cache, like Python's |
 
 **Every service passes the same tests** before it ships. These are S3's direct-call checks, run against the service:
@@ -76,6 +77,10 @@ Key rotation (#40, 2026-12-16, local stack): a token signed before the switch pa
 
 **TypeScript** (spike `spikes/ts-service`, 2026-12-17, local stack): jose's remote key set, with its defaults, refused a key published just after a fetch until 30 s had passed, and fetched nothing for 50 unknown key IDs. With its cache past its age, each of 5 requests while the issuer was down fetched again and was refused, valid tokens included; with the issuer slow, a request waited 5,001 ms. The spike's own cache (a timer every 15 minutes; on an unknown key ID, a refresh at most once a minute, counted apart, waiting at most 2 s) passed the conformance suite, 85 of 85, the rotation included, with none of the 74 tokens in its log. Real tokens from Keycloak 26.8.2, exchanged for whoami's audience: accepted; carol's, outside the group: 403; one exchanged for `account`: 401.
 
+**Rust** (spike `spikes/quakes`, 2026-12-18, Oracle Free): jsonwebtoken 12 with its own key cache (fetched at start, every 15 minutes on a timer keeping the old keys on a failure; on an unknown key ID a refresh at most once a minute, counted apart, waiting at most 2 s) passed the conformance suite's token checks at both secured operations: 34 refusals with 401 and `WWW-Authenticate: Bearer`, 4 with 403, 8 acceptances and the key rotation, with none of the suite's tokens in its log. Its unit tests against a key server that counts fetches: 50 unknown key IDs, 1 fetch; a key published right after a fetch, accepted at once; the issuer down, known keys still accepted with no fetch per request; the issuer slow (5 s), the request refused after 2.0 s, and the next unknown key ID within the minute refused at once. With the local stack's Keycloak, a user's token exchanged for an audience was accepted at both operations, and one exchanged for another audience (`account`) was refused with 401, a user in no group with 403 (`keycloak-check.sh`, 9 of 9).
+
+Two checks jsonwebtoken leaves to the caller, done in the service: `namuroh_uid` as a lowercase UUID, and the group in `groups`. jsonwebtoken refuses `alg: none` while reading the header, and HS256 with `InvalidAlgorithm` before it tries the key.
+
 The other realm's token failed at the key lookup, before the issuer check, since that realm signs with other keys. The issuer check still matters if a service's key URL is set wrong.
 
 **The conformance suite against whoami** (Go, #37, 2026-12-13, Oracle Free): every check passed, 85 in all, and the log held none of the 74 tokens sent. Broken on purpose, whoami failed the suite each time: without its group check (6 failures, the 403s), and logging the `Authorization` header (the log check).
@@ -83,13 +88,13 @@ The other realm's token failed at the key lookup, before the issuer check, since
 ## Consequences
 
 - One checklist and one test set for every language, so a new service is checked the same way, whoever writes it.
-- Python and TypeScript services carry a small key cache of their own, as S3's B does. Rust services may too, unless a better library turns up.
-- A Rust service library is still to be chosen and checked against this list (Stage 3).
+- Python and TypeScript services carry a small key cache of their own, as S3's B does.
+- Rust services carry the same small key cache, about 100 lines with jsonwebtoken (`spikes/quakes/src/token.rs`). It moves to `libs/rust/` when a second Rust service (the blog) needs it.
 
 ## Open, for Phase 1
 
 - Package S3's direct-call checks as a test every service runs in CI, every check at every service. *Done (revision 2026-12-13):* the conformance suite (#37).
 - A small helper package per language, shared by its services, holding the token check (items 1–10 and 12; item 11 is the network), so it's written once per language (ADR 0008). *Go's is built* (#38), inside whoami until a second Go service needs it (ADR 0012).
 - Paths with parameters (`/notes/{id}`) in the conformance suite: it needs example values for them, and stops with a message until it has them.
-- Choose and check the Rust and TypeScript token libraries. *TypeScript's is done (revision 2026-12-17, #39):* jose 6.3.1. Rust's waits for Stage 3.
+- Choose and check the Rust and TypeScript token libraries. *TypeScript's is done (revision 2026-12-17, #39):* jose 6.3.1. *Rust's is done (revision 2026-12-19, #39):* jsonwebtoken 12.0.0 with a key cache of its own.
 - Confirm that Keycloak publishes passive keys, and write the rotation down as a runbook. *Done (2026-12-16, #40):* confirmed locally on Keycloak 26.8.2, and the runbook is in `deploy/README.md`.
