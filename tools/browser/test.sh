@@ -47,6 +47,7 @@ compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami pages
+compose up -d --wait quakes-feed quakes
 compose up -d --wait app proxy
 compose --profile deploy run --rm -T proxy-ca >/dev/null
 compose up -d --wait redis gateway app-render
