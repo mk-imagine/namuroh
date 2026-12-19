@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): the `oracledb` crate run as a service, and its pool (#12).
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -27,7 +27,7 @@ Services don't retry a sign-in that waiting won't fix: a wrong password (`ORA-01
 | Language | Driver | Notes |
 |---|---|---|
 | Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps`. `BuildJDBC` can't read an easy-connect string (`host:port/service`), which is one more reason every environment uses a full descriptor |
-| Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.6`) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs` |
+| Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.6`) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs`. Its API is blocking: a service calls it on its runtime's blocking threads (tokio's `spawn_blocking`). Its pool (26.0.0-beta.6, and 26.0.0-beta.7) has no idle timeout and no wait timeout (ADR 0010). Ran as a service against Oracle Free in the quakes spike (2026-12-18): filtered reads, a 500-row `MERGE` in one round trip (`execute_batch`, with null magnitudes and places among the rows), deletes, and `INSERT … RETURNING … INTO` |
 | Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check |
 | TypeScript | node-oracledb, thin mode (26.1.0) | Connected to Always Free and ran queries in the DRCP spike; ran as a service against Oracle Free in the TypeScript service spike (conformance suite, 2026-12-17). Bind variables can't be named `:uid`, which Oracle reserves (`ORA-01745`) |
 
@@ -73,6 +73,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 
 - No service needs Instant Client or OpenSSL, so images stay small and need no Oracle downloads.
 - **The Rust driver is a beta, so it is pinned exactly.** Betas may break things between releases, and without `=` any `cargo update` would pull a new beta in as a side effect. Each new release comes as its own PR from Dependabot (ADR 0016, issue #72): CI runs the database tests against the local container, `namuroh-dev` gets the TLS check after the merge, and a break is rolled back by reverting that PR. If a release can't be fixed forward, try `oracle-rs` before Instant Client.
+- **26.0.0-beta.7** (2026-12-17) is the first update for #72. It removes `Config::set_user()`, `set_password()` and `set_new_password()` for `set_credentials()`, replaces chrono with jiff, and makes timestamp constructors return `Result`; its pool's settings are the same as beta.6's. The quakes spike's code uses none of the removed calls.
 - Isolation is enforced by the database, not by convention: a service's credentials cannot read another service's tables.
 - A bug or a leaked credential in a running service can damage rows, but not drop or reshape tables.
 - New tables need no grant: the schema privilege covers them.
@@ -87,4 +88,4 @@ This is simpler: one credential per service, and table names need no schema pref
 
 ## Open
 
-- **The Rust driver's pool.** S1 used one connection; the DRCP spike then used the crate's pool against Always Free (minimum 0, maximum the cap). Its idle timeout is untested (issue #12).
+- **The Rust driver's pool.** S1 used one connection; the DRCP spike then used the crate's pool against Always Free (minimum 0, maximum the cap). Its idle timeout is untested (issue #12). *Done (revision 2026-12-19, #12):* measured in the quakes spike; see ADR 0010.

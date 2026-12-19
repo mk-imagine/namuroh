@@ -1,0 +1,81 @@
+# ADR 0021: Fetching outside data from production
+
+**Status:** Accepted (2026-12-19). Proposed 2026-12-18.
+**Spike:** the quakes spike (`spikes/quakes/`), Stage 3's Stage 0 questions. Research on #196 (2026-12-17).
+
+## Context
+
+Quake watch (Stage 3) and the lottery calculator (Stage 4) are the first services to call the internet from production (#196). Until now nothing on the VM did, apart from the platform's own: Keycloak, OCI's APIs and image pulls. A fetch from production fails in ways nothing else here does: the source is down, slow, rate-limits us, changes its format, or changes its terms. The plan's rule (Stage 0) is that an outage or a changed page makes the data stale, never the page broken.
+
+The firewall blocks only the metadata endpoint for the VM's containers today (#196), so nothing on the network limits where a service may connect.
+
+## Decision
+
+**Each fetch is a job inside its service,** on a timer (tokio's `interval` in Rust; the language's equivalent elsewhere), not a separate container or the host's timer. It:
+- runs one at a time: the loop awaits each run before the next tick, and missed ticks are skipped, never bunched;
+- writes under a lock on its state row (`SELECT … FOR UPDATE NOWAIT`), so a second instance of the service, as in an overlapping deploy (#65), skips instead of writing twice;
+- waits, at start, until its interval has passed since the stored "as of" time, so a deploy or a restart doesn't fetch early;
+- on SIGTERM, drops a fetch in flight and finishes a write it has started, within Docker's 10 s;
+- holds one database session of its own, beside the requests' (ADR 0010: a service with a job takes one more for it).
+
+**Each attempt:**
+- connects within 5 s, and finishes within 30 s;
+- sends `User-Agent: namuroh-<service>/<version> (+https://namuroh.com)`, naming no person;
+- sends `If-Modified-Since` with the last `Last-Modified` the source gave, and `If-None-Match` with its last `ETag` if it gives one. A 304 is a success: the data is confirmed current, and nothing else changes;
+- accepts gzip;
+- reads at most a size cap per source (5 MiB for USGS's day feed, which is about 36 KB, 5.6 KB gzipped).
+
+**Retries,** within one run:
+- at most 3 attempts in all;
+- only on a network error, a timeout, a 5xx or a 429. Any other status, and a body that fails validation, ends the run at once: waiting won't fix them;
+- backoff of 2 s, then 4 s, each times a random 0.5–1.5;
+- `Retry-After` in seconds is honored up to 60 s; a longer one ends the run, and the next run tries again;
+- never more often than the source's own cache window (USGS: `max-age=60`). A run's interval is the schedule; retries don't add runs.
+
+**Validation, then the write:**
+- the body is checked against a JSON Schema of what the service reads from it (`feed.schema.json`), open like the contracts, before anything is written. A body that breaks it is refused whole: no partial writes;
+- a good fetch is written in one transaction: the rows upserted by the source's own ID, then old rows deleted, then the state row;
+- cleanup runs only after a good fetch. A failed one deletes nothing, so the last good data stays, however long the source is down.
+
+**The state row,** one per source, in the service's own schema:
+- `checked_ms`: when the data was last confirmed current (a good fetch or a 304). Reads return it as `as_of`, and the page shows it;
+- `fetched_ms`, the source's own timestamp (`generated_ms` for USGS), and `last_modified` (or the ETag) for the next conditional request;
+- `failures` in a row, and the `last_error`, for the alarm and for whoever looks.
+
+Pages read only the database, never the source: a reader's request never waits on an outside fetch.
+
+**Alarms on staleness, not on single failures:**
+- the data older than its source's limit: USGS 2 h (8 missed runs at 15 minutes); the lottery 36 h;
+- or 3 failed validations in a row: the source changed its format, which waiting won't fix.
+
+How the alarm reads them (a metric each service publishes, or a check like the backup's freshness check, ADR 0009) is decided with the first service's slice.
+
+**Each source's terms, robots.txt and license are recorded with the date checked, before its first fetch,** in the service's README, and checked again yearly or when the source's site changes:
+
+| Source | Checked | robots.txt | License, credit | Rate rules |
+|---|---|---|---|---|
+| USGS, `earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson` | 2026-12-18 | None: `/robots.txt` answers 404 (RFC 9309: no restrictions) | "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"; credit asked: "U.S. Geological Survey" (usgs.gov, Copyrights and Credits) | None published. The feed's page says "Updated every minute" and links a "Feed Life Cycle Policy" (`/earthquakes/feed/policy.php`) that answers 404. Responses carry `cache-control: public, max-age=60`, through CloudFront |
+| California Lottery | 2026-12-17 (#196) | Doesn't exclude `/api/` | Terms of service forbid automated use (§12, §16) | Stage 4: a stopgap behind a switch |
+
+**Egress:** a per-service allow list on the VM (only quake watch reaches `earthquake.usgs.gov`) is deferred: today any container can reach anywhere. It is worth doing before a third source, or a service that takes URLs from users.
+
+## Evidence
+
+The quakes spike, 2026-12-18 (`spikes/quakes/README.md`):
+- **USGS, 7 requests in all, spaced out** (3 by hand, 2 by the service, 2 reads of its pages for the terms): `2.5_day.geojson` answered 200 with 50 features, 36,109 bytes (5,618 gzipped), `last-modified` on the minute and `cache-control: public, max-age=60`, no ETag. The same URL with `If-Modified-Since` set to that `Last-Modified`, 23 s later, answered **304** with no body. `robots.txt` answered 404. The service's own two runs, 90 s apart, both got 200: the feed had been regenerated in between.
+- **Against a local stub** (never USGS): a 5xx got 3 attempts and then stopped; a 503 then a 200 succeeded on the second; a 429 with `Retry-After: 1` waited 1 s; `Retry-After: 3600` ended the run after one attempt; a 404 and each broken body (not JSON, a latitude of 200, a missing `time`, `features` renamed) got one attempt and wrote nothing; a hanging server was cut off by the timeout on each of 3 attempts.
+- **End to end with Oracle Free:** each failure (5xx, 429, a maintenance page, a latitude of 200) left the rows and `as_of` unchanged and counted a failure; a 304 moved `as_of` on and nothing else; 500 features were merged in one round trip, and a row older than 30 days was deleted; on SIGTERM, `docker stop` took 299 ms idle and 225 ms with a fetch hanging on a stub that never answered.
+
+## Consequences
+
+- A source down for a day shows day-old data with its date, never an error page.
+- A changed format is caught before it reaches the tables, and raises the alarm after 3 runs.
+- At 15 minutes, USGS's feed (regenerated every minute) is new at almost every run, so conditional requests will rarely save a body there. They cost nothing and are the polite default; they matter more for daily sources.
+- Each service carries its own fetch code. A helper per language (ADR 0008's helper packages) holds the retry and conditional-request logic once a second service in that language fetches.
+
+## Alternatives considered
+
+- **A separate fetcher container** writing to the service's schema: a second process and a second credential per source, for no gain at 15-minute intervals.
+- **The host's timer** (systemd) calling the service: the job's state and lock would still live in the service, with a second place to configure it.
+- **A scheduling crate** (`tokio-cron-scheduler` and the like): cron expressions and more dependencies, and overlapping runs unless guarded; an interval and an awaited loop need neither.
+- **Fetching on a reader's request** with a cache: a reader's request would wait on USGS, and an outage would fail pages.

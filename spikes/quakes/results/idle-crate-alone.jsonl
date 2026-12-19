@@ -1,0 +1,12 @@
+{"t": 0.1, "phase": "start", "sessions": 1, "pool": {"pool_open": 1, "pools_opened": 1}}
+{"t": 0.1, "phase": "start", "sessions": 1, "pool": {"pool_open": 1, "pools_opened": 1}}
+{"t": 5.1, "phase": "start", "end": true, "peak": 1, "sessions": 1, "pool": {"pool_open": 1, "pools_opened": 1}}
+{"t": 5.1, "phase": "load", "sessions": 1, "pool": {"pool_open": 1, "pools_opened": 1}}
+{"t": 5.3, "phase": "load", "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 35.3, "phase": "load", "end": true, "peak": 2, "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 35.3, "phase": "load", "requests": 27543, "statuses": {"200": 27543}, "p50_ms": 8.4, "p95_ms": 12.8, "per_s": 918.1}
+{"t": 35.3, "phase": "idle", "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 155.4, "phase": "idle", "end": true, "peak": 2, "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 155.4, "phase": "one", "status": 200, "ms": 2.6, "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 155.4, "phase": "idle-again", "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
+{"t": 275.5, "phase": "idle-again", "end": true, "peak": 2, "sessions": 2, "pool": {"pool_open": 2, "pools_opened": 1}}
