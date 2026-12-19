@@ -16,7 +16,7 @@
 # OCI_CLI replaces Oracle's CLI in Docker, and HEARTBEAT_FILE collects what
 # would be posted, for tests (backup-age-test.sh).
 set -eu
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
 [ -r "$ENV_FILE" ] || { echo "backup-age: no settings at $ENV_FILE" >&2; exit 2; }
 set -a

@@ -2,7 +2,17 @@
 # Installs the deployer on production's VM (ADR 0011, #92, #126): its code in
 # /opt/namuroh, the release key's public half, its two settings files, and
 # its timer. Run as root by infra/client/send-deployer.sh, which sends the
-# repository's files in SRC. Run it again after any change to the deployer.
+# repository's files in SRC.
+#
+# Since #233 each release record carries the deployer's own files
+# (deploy/deployer/files.txt), and the deployer installs them itself. This
+# script is still the only way to install what a release never may: the
+# release key, the settings, launch.sh and the deployer's own unit and
+# timer; and the first install, a rebuilt VM's, or an emergency's
+# (deploy/README.md, "The deployer's own files"). The code goes where the
+# deployer's own installs put it: a version in /opt/namuroh-deployer/versions,
+# named by its files' digest, with /opt/namuroh a link to it, switched by
+# one rename.
 #
 #   install-deployer.sh SRC
 #
@@ -48,20 +58,25 @@ DATA_MOUNT=/data
 DATA_STATE_DIR=$DATA_MOUNT/namuroh-deployer
 # In memory (ADR 0013).
 SECRETS_DIR=/run/namuroh/secrets
-# What the deployer runs, by their paths in the repository. It finds the
-# release tools at ../../tools/release from itself (RELEASE_TOOLS), so the
-# layout stays the repository's.
-CODE="deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh deploy/deployer/drill.sh deploy/deployer/drill.py deploy/deployer/keepalive.sh deploy/deployer/keepalive.py tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
-UNITS="namuroh-deployer.service namuroh-deployer.timer namuroh-backup-check.service namuroh-backup-check.timer namuroh-drill.service namuroh-drill.timer namuroh-keepalive.service namuroh-keepalive.timer"
+# What the deployer runs: the files deploy/deployer/files.txt lists, by
+# their paths in the repository, packed by tools/release/deployer-files.sh
+# as a release record packs them, so the same commit makes the same
+# version. It finds the release tools at ../../tools/release from itself
+# (RELEASE_TOOLS), so the layout stays the repository's.
+VERSIONS_DIR=/opt/namuroh-deployer/versions
+# Installed by hand only (#233): what runs the deployer, and falls back.
+LAUNCHER=/opt/namuroh-deployer/launch.sh
+OWN_UNITS="namuroh-deployer.service namuroh-deployer.timer"
 
 die() { echo "install-deployer.sh: $*" >&2; exit 1; }
 
 echo "== prerequisites"
-for f in $CODE deploy/cosign.pub $(for u in $UNITS; do echo "deploy/deployer/$u"; done); do
+for f in deploy/cosign.pub deploy/deployer/files.txt deploy/deployer/launch.sh tools/release/deployer-files.sh \
+  $(for u in $OWN_UNITS; do echo "deploy/deployer/$u"; done); do
   [ -f "$src/$f" ] || die "$f isn't in $src"
 done
 grep -q '^-----BEGIN PUBLIC KEY-----$' "$src/deploy/cosign.pub" || die "deploy/cosign.pub isn't a public key"
-for c in docker python3 flock base64 tar; do command -v "$c" >/dev/null || die "no $c"; done
+for c in docker python3 flock base64 tar sha256sum; do command -v "$c" >/dev/null || die "no $c"; done
 systemctl is-active --quiet docker.service || die "Docker isn't running: run docker.sh first"
 systemctl is-active --quiet namuroh-metadata-block.service ||
   die "namuroh-metadata-block.service isn't active: run metadata-block.sh first"
@@ -138,21 +153,40 @@ flock 9
 echo "ok"
 
 echo "== the deployer, in $OPT"
-stage=$(mktemp -d "$OPT.new.XXXXXX")
-for f in $CODE; do
-  case "$f" in *.py|tools/release/cosign.sh|tools/release/crane.sh) mode=644 ;; *) mode=755 ;; esac
-  install -D -o root -g root -m "$mode" "$src/$f" "$stage/$f"
-done
+install -d -m 755 "${VERSIONS_DIR%/*}" "$VERSIONS_DIR"
+install -d -m 700 "$STATE_DIR/self"
+stage=$(mktemp -d "$VERSIONS_DIR/.new.XXXXXX")
+version=$(sh "$src/tools/release/deployer-files.sh" pack "$src" "$stage") || die "the deployer's files don't pack"
+chown -R root:root "$stage"
 chmod 755 "$stage"
-if [ -d "$OPT" ] && diff -r -q "$stage" "$OPT" >/dev/null; then
-  echo "unchanged: $OPT"
+was=$(readlink -f "$OPT" 2>/dev/null || true)
+if [ -L "$OPT" ] && [ "${was##*/}" = "$version" ]; then
+  rm -rf "$stage"
+  echo "unchanged: $OPT, version $version"
 else
-  # Whole, by rename: never a mix of old and new files.
-  if [ -d "$OPT" ]; then mv "$OPT" "$OPT.old"; fi
-  mv "$stage" "$OPT"
-  rm -rf "$OPT.old"
-  echo "wrote $OPT"
+  rm -rf "${VERSIONS_DIR:?}/$version"
+  mv "$stage" "$VERSIONS_DIR/$version"
+  ln -sfn "$VERSIONS_DIR/$version" "$OPT.new"
+  if [ -L "$OPT" ]; then
+    # Whole, by one rename: never a mix of old and new files. The version
+    # before stays, for launch.sh to fall back to.
+    echo "${was##*/}" > "$STATE_DIR/self/previous"
+    mv -T "$OPT.new" "$OPT"
+  else
+    # The layout before #233, a folder: two renames, under the lock.
+    if [ -d "$OPT" ]; then mv "$OPT" "$OPT.old"; fi
+    mv -T "$OPT.new" "$OPT"
+    rm -rf "$OPT.old"
+  fi
+  echo "wrote $OPT: version $version"
 fi
+# Installed by hand, so deliberate: not on trial, and not refused.
+rm -f "$STATE_DIR/self/trial"
+if [ -f "$STATE_DIR/self/bad" ]; then
+  grep -vxF "$version" "$STATE_DIR/self/bad" > "$STATE_DIR/self/bad.new" || true
+  mv -f "$STATE_DIR/self/bad.new" "$STATE_DIR/self/bad"
+fi
+put "$LAUNCHER" 755 <"$src/deploy/deployer/launch.sh"
 put "$PUBLIC_KEY" 644 <"$src/deploy/cosign.pub"
 echo "the release key: sha256 $(sha256sum "$PUBLIC_KEY" | cut -d' ' -f1)"
 
@@ -163,6 +197,8 @@ put "$DEPLOYER_ENV" 600 <<EOF
 # the deployer reads them from Vault.
 REGISTRY=$REGISTRY
 PUBLIC_KEY=$PUBLIC_KEY
+INSTALL_LINK=$OPT
+VERSIONS_DIR=$VERSIONS_DIR
 STATE_DIR=$STATE_DIR
 DATA_STATE_DIR=$DATA_STATE_DIR
 SECRETS_DIR=$SECRETS_DIR
@@ -189,8 +225,12 @@ EOF
 env -i sh -c 'set -a; . "$1"' sh "$DEPLOYER_ENV" || die "$DEPLOYER_ENV doesn't read as sh"
 
 echo "== its timer"
-for u in $UNITS; do
+# Its own unit and timer from SRC; the release's units from the version.
+for u in $OWN_UNITS; do
   put "/etc/systemd/system/$u" 644 <"$src/deploy/deployer/$u"
+done
+for f in "$OPT"/deploy/deployer/*.service "$OPT"/deploy/deployer/*.timer; do
+  put "/etc/systemd/system/${f##*/}" 644 <"$f"
 done
 systemctl daemon-reload
 # The service has no [Install] section: the timer starts it. Starting the

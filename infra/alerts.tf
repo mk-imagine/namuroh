@@ -138,6 +138,29 @@ resource "oci_monitoring_alarm" "keycloak_down" {
   is_enabled       = true
 }
 
+# The deployer's own files (#233): deployer_files_ok, posted with deploy_ok
+# by every run from /opt/namuroh (deploy/deployer/deployer.sh), 1 when the
+# installed files are the version the running record carries, else 0. A
+# deploy installs them from the record, so a 0 that lasts means one wasn't:
+# its files were refused, launch.sh fell back from a version that failed,
+# send-deployer.sh sent another commit's, or the record predates #233. The
+# same post as deploy_ok, so deployer_silent covers it going silent; a VM
+# still on the layout before #233 posts none, and never fires it.
+resource "oci_monitoring_alarm" "deployer_files_stale" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the deployer's files aren't the running release's"
+  namespace             = "namuroh"
+  # Every run for an hour: the deploy that installs them posts 1 at once.
+  query            = "deployer_files_ok[1h]{source = \"deployer\"}.max() < 1"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "For an hour, the deployer's own files on production's VM (deployer.sh, the drill, the backups' check, the keep-alive, their units) haven't been the ones the running release carries, so the next drill may not understand the schema it restores. Over WireGuard: sudo journalctl -u namuroh-deployer -n 100 (says why); cat /var/lib/namuroh-deployer/self/bad. See deploy/README.md, \"The deployer's own files\"."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
 # The backups' outside check (ADR 0009, #50): backup_age_hours, the newest
 # dump's age, posted hourly from the VM (deploy/deployer/backup-age.sh).
 resource "oci_monitoring_alarm" "backups_stale" {

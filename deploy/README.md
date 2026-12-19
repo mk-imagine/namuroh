@@ -7,7 +7,10 @@ What production runs from: the deployer, production's compose file, and the publ
 | `cosign.pub` | The release key's public half. The VM gets the same file |
 | `deployer/deployer.sh` | The deployer: deploys the newest signed release record, whole and in order |
 | `deployer/plan.py` | Its reading of a record: the images it lists, and the allowlist for its compose file |
-| `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
+| `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot, through `launch.sh`. Installed by hand only (`send-deployer.sh`) |
+| `deployer/files.txt` | The deployer's own files each release record carries, and the deployer installs from it (#233): below, [The deployer's own files](#the-deployers-own-files) |
+| `deployer/self-install.sh` | How the deployer installs them: checked, staged, self-tested, then switched by one rename |
+| `deployer/launch.sh` | What the unit runs: the deployer, and the fallback to the version before when a new one keeps failing. Installed by hand only |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
 | `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, Keycloak's index check, Keycloak's memory and quake watch's data's age (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
@@ -19,7 +22,7 @@ What production runs from: the deployer, production's compose file, and the publ
 
 A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothing runs between deploys. Each run reads `namuroh-release:main`; if that record isn't running yet, it deploys it:
 
-1. **Verifies** the record's signature, then every image it lists: signed by `cosign.pub`, from `main`.
+1. **Verifies** the record's signature, then every image it lists: signed by `cosign.pub`, from `main`. Then **installs the deployer's own files** the record carries, for the next run (#233, [below](#the-deployers-own-files)).
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013). A service may also name `<name>.version`: the same read's version number (#169), so the two always agree.
@@ -61,6 +64,9 @@ deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahea
 | `PROJECT` | The Compose project, `namuroh` by default |
 | `METADATA_HOST`, `METADATA_PORT` | The endpoint no container may reach: `169.254.169.254`, `80` |
 | `RUN_DIR` | Where each run's scratch space goes, `/run` by default: the registry sign-in stays in memory |
+| `INSTALL_LINK`, `VERSIONS_DIR` | `/opt/namuroh`, a link to the installed version of the deployer's files in `/opt/namuroh-deployer/versions` (#233). Unset (tests): a run installs nothing, and posts no `deployer_files_ok` |
+| `UNIT_DIR`, `SYSTEMCTL` | Where the release's units go, `/etc/systemd/system`, and `systemctl` (tests replace both) |
+| `TRIAL_RUNS` | `launch.sh`'s count of failed runs before it falls back, 3 |
 
 The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI with Compose (the sandbox), busybox (the metadata check), and Oracle's CLI (Vault, on the host's network, which the firewall rule leaves alone). Dependabot doesn't read those pins, so they're updated by hand.
 
@@ -68,7 +74,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
-deploy/deployer/test.sh                                          # 115 checks
+deploy/deployer/test.sh                                          # 196 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
@@ -81,10 +87,43 @@ deploy/deployer/test.sh                                          # 115 checks
 - **Keycloak** (#206): a first install backs up nothing. An upgrade backs up the schema after the migrations, then runs the owner run. A backup that fails or runs out of time stops the deploy before the owner run, Keycloak still running, the same container. A repair of a release an older deployer deployed with Keycloak held back restores what ran, and a deploy of that record then upgrades. A Keycloak older than its schema is kept as it runs, also across a deploy of the running record. A rebuild at the schema's version runs the owner run, with no backup.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
 - **`keycloak_up`** (#175): 1 while Keycloak runs and passes its healthcheck; 0 when its healthcheck fails (its stand-in's readiness file removed), and when it's stopped and the run fails before it could start it; nothing from a pass that finds the lock taken while Keycloak is stopped, as during an owner run. The next run starts a stopped Keycloak again, and posts 1.
+- **The deployer's own files** (#233), run through `launch.sh` from a link, as on the VM: a record with new ones installs them by one rename, keeping the version before, writes a new unit and enables its new timer, and the next run is the new version's. A record signed with another key installs nothing. A signed record with an altered file, a key, a path out of the deployer's folders, or a `release.json` naming other files, deploys but installs nothing, the release key unchanged. After a fallback, `deployer_files_ok` is 0. A new `deployer.sh` that doesn't parse, or fails its self-test, is never installed, with nothing left half-staged. One that passes both and then fails three runs is rolled back by `launch.sh`, its units with it, and isn't installed again. A fixed release then installs.
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
 
 CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf` or `infra/database.tf`.
+
+## The deployer's own files
+
+**Each release record carries them** (#233): the files `deployer/files.txt` lists, in the record's `deployer/` folder, signed with it. That's `deployer.sh`, `plan.py`, `self-install.sh`, the drill's, the backups' check's and the keep-alive's scripts and units, and the release tools the deployer verifies with. `release.json` names their version: the SHA-256 of their `files.sha256` (`tools/release/deployer-files.sh`). A change to any of them publishes a record (`tools/release/changed.py`). So the deploy that brings a migration also brings the drill that understands it.
+
+**A deploy installs them,** after it verifies the record and before its deploy steps, with the running version's own `self-install.sh`. It:
+1. checks them: exactly the files `files.sha256` lists, each matching, each a path in `deploy/deployer/` or `tools/release/`, no key, and nothing only `send-deployer.sh` installs;
+2. stages them whole in `/opt/namuroh-deployer/versions/.new.*`, and checks each script parses (`sh -n` or `bash -n`) and each Python file; then the new `deployer.sh self-test` must pass;
+3. points `/opt/namuroh` at `/opt/namuroh-deployer/versions/<version>` by one rename, so every file switches at once, and keeps the version before;
+4. writes the release's units that changed to `/etc/systemd/system`, runs `systemctl daemon-reload`, and enables and starts a new timer. A unit the release dropped is named in the log, to remove by hand.
+
+**The run that installs keeps its own files to the end:** each script finds its folder by its real path, not the link. The next run, five minutes later, is the new version's. So is the next drill, backup check and keep-alive. A refusal doesn't stop the deploy: the installed files stay, and the log says why.
+
+**A new version is on trial** (`/var/lib/namuroh-deployer/self/trial`) until a run of it verifies a record or ends well. If it fails 3 runs in a row first, `launch.sh` points `/opt/namuroh` back at the version before, under the deploy lock, and lists the failed version in `self/bad`. The deployer won't install that version again; a newer release brings another. To try it again, remove its line from `self/bad`. A rollback (`deployer.sh rollback`) installs the older record's files too, as it brings back the rest of that record. A repair after a reboot installs nothing.
+
+**`deployer_files_ok`,** posted with every heartbeat, is 1 when the installed version is the one the running record carries, and 0 otherwise. The log says which versions differ. The alarm "the deployer's files aren't the running release's" (`infra/alerts.tf`) fires after an hour of 0s. Causes: a refused install, a fallback, `send-deployer.sh` from another commit, or a running record from before #233, which carries none. To install the running record's files again, run `sudo /opt/namuroh/deploy/deployer/deployer.sh deploy <the running record>`.
+
+**What a release never installs,** so only `infra/client/send-deployer.sh` (and `infra/host/install-deployer.sh`, which it runs) does:
+- **the release key's public half,** `/etc/namuroh/cosign.pub`: the trust root. A release must never change the key that verifies releases, so a new key is always a manual step. The deployer also refuses to install if `PUBLIC_KEY` is inside the files a release installs;
+- **`launch.sh`, and the deployer's own unit and timer:** what runs the deployer and falls back. A broken release can't break its own fallback;
+- **the settings,** `/etc/namuroh/deployer.env` and `settings.env`;
+- **`install-deployer.sh` itself,** and the VM's setup scripts in `infra/host/`.
+
+The registry token stays in Vault (`deployer-registry-token`), set by hand (ADR 0013).
+
+**When `send-deployer.sh` is needed:**
+- the first install, on a new or rebuilt VM;
+- **once after #233 merges**, to bring the layout (`/opt/namuroh` as a link), `launch.sh` and the deployer's new unit; until then the old deployer deploys but installs nothing;
+- a new release key, or a change to `launch.sh`, the deployer's own unit or timer, `install-deployer.sh`, or a setting;
+- an emergency: the deployer can't verify or install a record, or a fix must reach the VM before a release can. Send from a clean `main`. A checkout other than the running record's commit keeps `deployer_files_ok` at 0 until the next record deploys.
+
+`send-deployer.sh` installs the same version a record of that commit would, and takes it off trial and out of `self/bad`: an install by hand is deliberate.
 
 ## The restore drill
 

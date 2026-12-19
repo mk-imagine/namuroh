@@ -1,8 +1,18 @@
 #!/bin/sh
 # Installs or updates the deployer on production's VM (ADR 0011, #126): sends
-# the deployer, the release tools it uses, its systemd units and the release
-# key's public half, from this checkout, then runs
+# the deployer, the release tools it uses, its systemd units, launch.sh and
+# the release key's public half, from this checkout, then runs
 # infra/host/install-deployer.sh there as root.
+#
+# Since #233 a deploy installs the deployer's own files from the release
+# record (deploy/deployer/files.txt), so this is needed only for what a
+# release never installs, or when the deployer can't install them itself
+# (deploy/README.md, "The deployer's own files"): the first install, and
+# the first after #233; a rebuilt VM; a new release key; a change to
+# launch.sh, the deployer's own unit or timer, or install-deployer.sh; a
+# new setting; and an emergency, when no release can reach the VM. Send
+# from a clean main: a checkout other than the running record's commit
+# leaves deployer_files_ok at 0 until the next record deploys.
 #
 #   VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \
 #     DB_DSN='(description=...)' infra/client/send-deployer.sh
@@ -19,15 +29,10 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 host=${NAMUROH_SSH:-namuroh}
-files="infra/host/install-deployer.sh deploy/cosign.pub
-deploy/deployer/deployer.sh deploy/deployer/plan.py deploy/deployer/backup-age.sh
-deploy/deployer/drill.sh deploy/deployer/drill.py
-deploy/deployer/keepalive.sh deploy/deployer/keepalive.py
+# What a release never installs, then what each record carries.
+files="infra/host/install-deployer.sh deploy/cosign.pub deploy/deployer/files.txt deploy/deployer/launch.sh
 deploy/deployer/namuroh-deployer.service deploy/deployer/namuroh-deployer.timer
-deploy/deployer/namuroh-backup-check.service deploy/deployer/namuroh-backup-check.timer
-deploy/deployer/namuroh-drill.service deploy/deployer/namuroh-drill.timer
-deploy/deployer/namuroh-keepalive.service deploy/deployer/namuroh-keepalive.timer
-tools/release/verify.sh tools/release/cosign.sh tools/release/crane.sh"
+$(grep -Ev '^[[:space:]]*(#|$)' "$root/deploy/deployer/files.txt" | awk '{ print $2 }')"
 
 # shellcheck disable=SC2029 # callers build their commands on this Mac on purpose
 vm() {

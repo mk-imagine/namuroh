@@ -11,8 +11,10 @@ record, so the next run releases its changes too. An image changed when a
 file under one of its paths (images.json) changed between the two commits.
 Every image is released when there is no usable BEFORE (no record yet, one
 that didn't verify, or a manual run) or when images.json itself changed. A
-record is published when any image is released, or production's compose
-file (under deploy/release/) changed. Standard library only.
+record is published when any image is released, production's compose
+file (under deploy/release/) changed, or one of the deployer's own files
+the record carries (deploy/deployer/files.txt, or the list itself; #233).
+Standard library only.
 """
 
 from __future__ import annotations
@@ -24,10 +26,17 @@ import sys
 from pathlib import Path
 
 IMAGES = Path(__file__).with_name("images.json")
+DEPLOYER_LIST = "deploy/deployer/files.txt"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # What the record carries besides the digests (ADR 0011): production's
-# compose file.
+# compose file, and the deployer's own files (#233).
 RECORD_FILES = "deploy/release/"
+
+
+def deployer_files(text: str) -> set[str]:
+    """The paths files.txt lists ("MODE PATH" lines), and the list itself."""
+    lines = (line.split() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    return {parts[1] for parts in lines} | {DEPLOYER_LIST}
 
 
 def changed_files(before: str, after: str) -> list[str] | None:
@@ -46,8 +55,8 @@ def pick(images: list[dict], files: list[str] | None) -> list[dict]:
     return [i for i in images if any(f.startswith(p) for f in files for p in i["paths"])]
 
 
-def needs_record(chosen: list[dict], files: list[str] | None) -> bool:
-    return bool(chosen) or files is None or any(f.startswith(RECORD_FILES) for f in files)
+def needs_record(chosen: list[dict], files: list[str] | None, deployer: set[str] = frozenset()) -> bool:
+    return bool(chosen) or files is None or any(f.startswith(RECORD_FILES) or f in deployer for f in files)
 
 
 def main(argv: list[str]) -> int:
@@ -58,7 +67,8 @@ def main(argv: list[str]) -> int:
     files = changed_files(argv[0], argv[1])
     chosen = pick(images, files)
     print("images=" + json.dumps(chosen, separators=(",", ":")))
-    print(f"record={'true' if needs_record(chosen, files) else 'false'}")
+    deployer = deployer_files((IMAGES.resolve().parents[2] / DEPLOYER_LIST).read_text())
+    print(f"record={'true' if needs_record(chosen, files, deployer) else 'false'}")
     print(f"releasing: {', '.join(i['name'] for i in chosen) or 'nothing'}", file=sys.stderr)
     return 0
 

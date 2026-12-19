@@ -15,7 +15,7 @@
 # OCI_CLI replaces Oracle's CLI, and KEEPALIVE_WORK_BASE the work folder's
 # parent, for tests (keepalive-test.sh).
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
 [ -r "$ENV_FILE" ] || { echo "keepalive: no settings at $ENV_FILE" >&2; exit 2; }
 set -a

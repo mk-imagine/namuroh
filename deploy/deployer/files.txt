@@ -1,0 +1,28 @@
+# The deployer's own files that each release record carries (#233), signed
+# with it, and that the deployer installs from it on the VM: MODE PATH, a
+# file a line, by its path in the repository, which is its path under
+# /opt/namuroh. tools/release/deployer-files.sh packs and checks them.
+#
+# Never here, so a release can't change them: the release key's public half
+# (deploy/cosign.pub, the trust root), the deployer's own unit and timer,
+# and launch.sh, which falls back to the previous version when a new
+# deployer fails. Those come only from infra/client/send-deployer.sh
+# (deploy/README.md, "The deployer's own files").
+755 deploy/deployer/deployer.sh
+644 deploy/deployer/plan.py
+755 deploy/deployer/self-install.sh
+755 deploy/deployer/backup-age.sh
+755 deploy/deployer/drill.sh
+644 deploy/deployer/drill.py
+755 deploy/deployer/keepalive.sh
+644 deploy/deployer/keepalive.py
+644 deploy/deployer/namuroh-backup-check.service
+644 deploy/deployer/namuroh-backup-check.timer
+644 deploy/deployer/namuroh-drill.service
+644 deploy/deployer/namuroh-drill.timer
+644 deploy/deployer/namuroh-keepalive.service
+644 deploy/deployer/namuroh-keepalive.timer
+755 tools/release/verify.sh
+644 tools/release/cosign.sh
+644 tools/release/crane.sh
+755 tools/release/deployer-files.sh
