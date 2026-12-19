@@ -2,8 +2,8 @@
 # The backups' outside check (ADR 0009, #50; ADR 0015): the newest dump's age,
 # in hours, posted as the metric backup_age_hours (source backup-check), for
 # the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
-# drill's and the keep-alive's ages, Keycloak's index check, and Keycloak's
-# memory, below. systemd runs it hourly as
+# drill's and the keep-alive's ages, Keycloak's index check, Keycloak's
+# memory, and quake watch's data's age, below. systemd runs it hourly as
 # root (namuroh-backup-check.timer), beside the deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
@@ -210,6 +210,34 @@ EOF
   echo "backup-age: Keycloak's memory: retained heap ${heap_ratio:-?} of its cap, anonymous ${anon_ratio:-?} of its limit; in the hour: ${oom_kills:-?} OOM kills (all containers), ${restarts:-?} restarts, ${gc_pause:-?} s paused for GC, ${full_gcs:-?} full GCs"
 fi
 
+# Quake watch's data (ADR 0021, "Alarms on staleness"), from the running
+# quakes container:
+# - quakes_age_hours: hours since its job last confirmed the data current;
+# - quakes_invalid_runs: its runs in a row whose body failed validation.
+# The service keeps both in memory and answers on its loopback-only
+# listener, so this costs no database session and needs no credential. Its
+# image is distroless, with no shell: `docker exec` runs its binary's
+# feed-status, which prints one line, "AGE_HOURS INVALID_RUNS", or exits 1
+# when it can't say yet (its job hasn't read the state since its start).
+# No running quakes container, an answer that fails, or one that isn't that
+# line posts neither value, saying why, so a deploy's restart never fires
+# the alarm; quakes_silent, an absence alarm, covers a service that stays
+# down or can't answer.
+quakes_age=""; quakes_invalid=""
+qk="$(dkr ps -q --filter "label=com.docker.compose.project=${PROJECT:-namuroh}" \
+  --filter label=com.docker.compose.service=quakes 2>/dev/null | head -1)" || qk=""
+if [ -z "$qk" ]; then
+  echo "backup-age: no running quakes service, so no feed status to report"
+# At most 30 s, so a quakes service that hangs can't hold up the backup's age.
+elif ! timeout 30 "${DOCKER_CLI:-docker}" exec "$qk" /quakes feed-status > "$work/quakes" 2> "$work/quakes.err"; then
+  echo "backup-age: the quakes service can't give its feed status: $(head -c 300 "$work/quakes.err" | tr '\n' ' ')" >&2
+elif [ "$(grep -c '' "$work/quakes")" != 1 ] || ! grep -qxE '[0-9]+(\.[0-9]+)? [0-9]+' "$work/quakes"; then
+  echo "backup-age: the quakes service's feed status isn't 'AGE_HOURS INVALID_RUNS': '$(head -c 300 "$work/quakes" | tr '\n' ' ')'" >&2
+else
+  read -r quakes_age quakes_invalid < "$work/quakes"
+  echo "backup-age: quake watch's data was last confirmed $quakes_age hours ago; $quakes_invalid invalid runs in a row"
+fi
+
 # The keep-alive's age, in hours (ADR 0001, #90): since its last pass
 # (keepalive.sh writes STATE_DIR/keepalive-passed), or, before the first,
 # since it was installed (STATE_DIR/keepalive-installed). Posted hourly
@@ -228,7 +256,8 @@ fi
 for m in "backup_age_hours $age" "drill_age_days $drill_age" "keycloak_indexes_ok $indexes_ok" \
     "keepalive_age_hours $keepalive_age" "keycloak_heap_live_ratio $heap_ratio" \
     "keycloak_anon_ratio $anon_ratio" "oom_kills $oom_kills" "keycloak_restarts $restarts" \
-    "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs"; do
+    "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs" \
+    "quakes_age_hours $quakes_age" "quakes_invalid_runs $quakes_invalid"; do
   case "$m" in *' ') ;; *) echo "$m" >> "$work/post" ;; esac
 done
 if [ -n "${HEARTBEAT_FILE:-}" ]; then

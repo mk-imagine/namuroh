@@ -32,6 +32,8 @@ locals {
     "db-svc-keycloak-runtime",
     "db-svc-pages-owner",
     "db-svc-pages-runtime",
+    "db-svc-quakes-owner",
+    "db-svc-quakes-runtime",
     "keycloak-bootstrap-admin",
     "keycloak-client-gateway",
     "redis-gateway",
