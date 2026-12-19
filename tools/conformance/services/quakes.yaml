@@ -1,0 +1,40 @@
+# Quake watch under the conformance suite (#37), added to the root
+# compose.yaml by tools/conformance/run.sh. Paths are from the repository's
+# root. Its one operation, GET /quakes, is public, so the service checks no
+# token and the suite signs none; run.sh starts the stand-in issuer for every
+# service all the same. The service's job fetches compose.yaml's quakes-feed,
+# the local stand-in for USGS's feed, never USGS.
+services:
+  issuer:
+    build: tools/conformance
+    entrypoint: ["python", "/suite/issuer.py", "serve"]
+    volumes: ["keys:/keys"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/keys')"]
+      interval: 1s
+      retries: 30
+
+  quakes:
+    depends_on:
+      quakes-feed: { condition: service_healthy }
+      issuer: { condition: service_healthy }
+    # The rest, the password file and the feed's address included, comes
+    # from compose.yaml's quakes.
+
+  suite:
+    build: tools/conformance
+    profiles: [tools]
+    volumes:
+      - keys:/keys
+      - ./contracts/quakes:/contract:ro
+    environment:
+      TARGET_URL: http://quakes:8080
+      CONTRACT_DIR: /contract
+      # Read only by the token helpers, which a contract with no secured
+      # operation never calls; set as for any service, for the first that is.
+      ISSUER: https://issuer.conformance.test/realms/namuroh
+      AUDIENCE: quakes
+      GROUP: quakes
+
+volumes:
+  keys:
