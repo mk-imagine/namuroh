@@ -6,7 +6,7 @@ publish = false
 
 # Build-time only: turns contract.json into src/contract.rs.
 [dependencies]
-typify = "=0.10.2"
+typify = "=0.11.0"
 schemars = "=0.8.22"
 serde_json = "1"
 rustfmt-wrapper = "0.2.1"
