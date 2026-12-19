@@ -12,7 +12,14 @@
 #   previous digest for each image it didn't release; an unsigned image, one
 #   signed for another commit, or a missing one, publishes nothing and leaves main where it was; and
 #   last-record.sh finds the last record's commit, or none for a record that
-#   doesn't verify.
+#   doesn't verify;
+#   the deployer's own files (#233): every record carries them in deployer/,
+#   exactly as deploy/deployer/files.txt lists them, each matching
+#   files.sha256, whose version release.json names; a list naming a key,
+#   the deployer's own unit or launch.sh, a path outside the deployer's
+#   folders, or leaving out deployer.sh publishes nothing; and
+#   deployer-files.sh check refuses an altered file, a file it doesn't list,
+#   and a missing one.
 # Removes everything afterward. Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
@@ -112,13 +119,31 @@ record() { RELEASED="$1" COSIGN_PRIVATE_KEY="$(cat "$WORK/keys/A/cosign.key")" C
 last() { "$HERE/last-record.sh" registry:5000 "$WORK/keys/$1/cosign.pub" 2>/dev/null; }
 # shellcheck disable=SC2329 # run through expect
 last_is() { last "$1" | grep -qx "commit=$2"; }
+# The deployer's files as this checkout's files.txt lists them (#233), and
+# their version.
+mkdir "$WORK/deployer-files"
+DEPLOYER="$("$HERE/deployer-files.sh" pack "$HERE/../.." "$WORK/deployer-files")"
 # shellcheck disable=SC2329 # run through expect
-main_lists() { # COMMIT A_REF B_REF: the record tagged main, and its compose file
+main_lists() { # COMMIT A_REF B_REF: the record tagged main, its compose file, and the deployer's files
   CRANE_WORK='' crane export registry:5000/namuroh-release:main - > "$WORK/rec.tar" 2>/dev/null &&
   tar -tf "$WORK/rec.tar" | grep -qx compose.yaml &&
-  tar -xOf "$WORK/rec.tar" release.json | python3 -I -c 'import json, sys
-r = json.load(sys.stdin); want = {"commit": sys.argv[1], "images": {"a": sys.argv[2], "b": sys.argv[3]}}
-sys.exit(0 if r == want else f"recorded {r}")' "$1" "$2" "$3"; }
+  rm -rf "$WORK/rec" && mkdir "$WORK/rec" && tar -xf "$WORK/rec.tar" -C "$WORK/rec" &&
+  [ "$("$HERE/deployer-files.sh" check "$WORK/rec/deployer")" = "$DEPLOYER" ] &&
+  diff -r "$WORK/deployer-files" "$WORK/rec/deployer" &&
+  python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))
+want = {"commit": sys.argv[2], "deployer": {"version": sys.argv[5]}, "images": {"a": sys.argv[3], "b": sys.argv[4]}}
+sys.exit(0 if r == want else f"recorded {r}")' "$WORK/rec/release.json" "$1" "$2" "$3" "$DEPLOYER"; }
+# A checkout whose files.txt is changed by FILTER (a sed script), for records.
+# shellcheck disable=SC2329 # run through expect
+source_with() {
+  rm -rf "$WORK/src" && mkdir -p "$WORK/src/deploy/deployer" && cp -R "$WORK/deployer-files/." "$WORK/src/" &&
+  cp "$HERE/../../deploy/deployer/files.txt" "$WORK/src/deploy/deployer/" &&
+  sed -i "$1" "$WORK/src/deploy/deployer/files.txt" && cp "$HERE/../../deploy/cosign.pub" "$WORK/src/deploy/" &&
+  cp "$HERE/../../deploy/deployer/launch.sh" "$HERE/../../deploy/deployer/namuroh-deployer.service" "$WORK/src/deploy/deployer/"
+}
+# shellcheck disable=SC2329 # run through expect
+record_from() { DEPLOYER_SOURCE="$WORK/src" record "$@"; }
 
 label="record: none yet, so last-record says none";      expect pass last_is A none
 label="record: a first record needs every image";        expect fail record '[{"name":"a"}]' none "$X"
@@ -134,6 +159,29 @@ label="record: one signed for another commit, nothing";   expect fail record '[{
 label="record: a missing image publishes nothing";        expect fail record '[{"name":"a"}]' "$PREV" "$Z"
 label="record: main still lists Y";                       expect pass main_lists "$Y" "$AY" "$BX"
 label="record: one that doesn't verify counts as none";   expect pass last_is B none
+
+# --- The deployer's own files (#233) ------------------------------------------
+# Y's a again, which verifies, so each refusal below is the list's.
+PREV="$(last A | sed -n 's/^previous=//p')"
+source_with 's/^x//'
+label="record: the list as it is, from a copy: publishes"; expect pass record_from '[{"name":"a"}]' "$PREV" "$Y"
+for bad in "deploy/cosign.pub" "deploy/deployer/namuroh-deployer.service" "deploy/deployer/launch.sh" \
+  "deploy/deployer/../../deploy/cosign.pub" "deploy/deployer/testdata/images.json" "deploy/release/compose.yaml"; do
+  source_with "\$a 644 $bad"
+  label="record: a list naming $bad publishes nothing"; expect fail record_from '[{"name":"a"}]' "$PREV" "$Y"
+done
+source_with '/ deploy\/deployer\/deployer.sh$/d'
+label="record: a list leaving out deployer.sh publishes nothing"; expect fail record_from '[{"name":"a"}]' "$PREV" "$Y"
+label="record: main still lists Y, and the deployer's files"; expect pass main_lists "$Y" "$AY" "$BX"
+# check, on a copy of the files a record carries.
+cp -R "$WORK/deployer-files" "$WORK/df"
+label="deployer-files: check passes the files as packed"; expect pass "$HERE/deployer-files.sh" check "$WORK/df"
+echo "# altered" >> "$WORK/df/deploy/deployer/drill.sh"
+label="deployer-files: an altered file is refused";       expect fail "$HERE/deployer-files.sh" check "$WORK/df"
+rm -rf "$WORK/df" && cp -R "$WORK/deployer-files" "$WORK/df" && echo x > "$WORK/df/deploy/deployer/extra.sh"
+label="deployer-files: a file it doesn't list is refused"; expect fail "$HERE/deployer-files.sh" check "$WORK/df"
+rm -rf "$WORK/df" && cp -R "$WORK/deployer-files" "$WORK/df" && rm "$WORK/df/tools/release/verify.sh"
+label="deployer-files: a missing file is refused";         expect fail "$HERE/deployer-files.sh" check "$WORK/df"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

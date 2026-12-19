@@ -16,9 +16,14 @@
 #                            the older release lacks, and stops unless told
 #                            to accept them. The timer then holds there until
 #                            main names a newer record
+#   deployer.sh self-test    exit 0 if this copy can run here: run by the
+#                            deployer before it installs a record's copy
+#                            (self-install.sh, #233); touches nothing
 #
 # Each deploy:
 #   1. verifies the record's signature (main), then every image it lists;
+#      then installs the deployer's own files the record carries (#233,
+#      self-install.sh), which the next run uses; this run keeps its own;
 #   2. renders the record's compose file in a sandbox (no network, nothing but
 #      the record), and refuses anything but ordinary container settings
 #      (plan.py check);
@@ -36,7 +41,9 @@
 # Settings: DEPLOYER_ENV (default /etc/namuroh/deployer.env), written by the
 # VM's setup script (#126); see deploy/README.md.
 set -eu
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# By its real path, not INSTALL_LINK's: a run keeps its own version's files
+# even when it installs a newer one (#233).
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
 [ -r "$ENV_FILE" ] || { echo "deployer: no settings at $ENV_FILE" >&2; exit 2; }
 set -a
@@ -57,9 +64,27 @@ OCI_CLI_IMAGE="ghcr.io/oracle/oci-cli:20261209@sha256:4e34755e9e7515190a359b1e2e
 say() { echo "deployer: $*"; }
 die() { echo "deployer: $*" >&2; exit 1; }
 
+# Before a record's copy of the deployer is installed, it must show it can
+# run here (self-install.sh): its settings read, its own files there, the
+# commands it needs. Nothing is written, locked or posted.
+if [ "${1:-}" = self-test ]; then
+  for f in "$HERE/plan.py" "$HERE/self-install.sh" "$RELEASE_TOOLS/verify.sh" "$RELEASE_TOOLS/cosign.sh" \
+    "$RELEASE_TOOLS/crane.sh" "$RELEASE_TOOLS/deployer-files.sh"; do
+    [ -f "$f" ] || die "self-test: no $f"
+  done
+  for c in docker python3 flock sha256sum; do command -v "$c" >/dev/null || die "self-test: no $c"; done
+  # With no arguments, plan.py prints its usage and exits 2; anything else
+  # means it doesn't load.
+  rc=0; python3 -I "$HERE/plan.py" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || die "self-test: plan.py doesn't load (exit $rc)"
+  say "self-test passed: $HERE"
+  exit 0
+fi
+
 mkdir -p "$STATE_DIR/records"
 exec 9>"$STATE_DIR/lock"
-flock -n 9 || die "another deploy is running"
+# 75, not 1: launch.sh counts a new version's failures, and this is none.
+flock -n 9 || { echo "deployer: another deploy is running" >&2; exit 75; }
 
 # A heartbeat after every run (ADR 0015): deploy_ok, 1 when the run ended
 # well (deployed, repaired, or up to date) and 0 when it failed, in the
@@ -109,15 +134,58 @@ keycloak_up() {
 # lives here, never on disk. On the way out, the heartbeat and keycloak_up,
 # then the scratch space goes.
 WORK="$(mktemp -d "${RUN_DIR:-/run}/namuroh-deployer.XXXXXX")"
+# The version this run is, when it runs from INSTALL_LINK (#233): only then
+# does it install the deployer's files and post deployer_files_ok.
+SELF_ROOT=""
+# deployer_files_ok (#233), posted with every heartbeat when this run is
+# INSTALL_LINK's: 1 when the installed deployer's files are the version the
+# running record carries, else 0, saying which: after send-deployer.sh from
+# another commit, a refused install, a fallback, or a record from before
+# #233.
+files_ok() {
+  rec="$(cat "$STATE_DIR/current" 2>/dev/null || true)"
+  json="$STATE_DIR/records/${rec##*@sha256:}/files/release.json"
+  want="$(python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))
+print(r.get("deployer", {}).get("version", ""), r.get("commit", ""))' "$json" 2>/dev/null || true)"
+  have="$(readlink -f "$INSTALL_LINK" || true)"
+  if [ -n "$rec" ] && [ "${want%% *}" = "${have##*/}" ]; then echo 1; return; fi
+  echo "deployer: the installed deployer's files, version ${have##*/}, aren't the running record's (version ${want%% *}${want:+, commit ${want#* }}; record ${rec:-none}): deploy/README.md, \"The deployer's own files\"" >&2
+  echo 0
+}
 finish() {
   rc=$?
   if [ "$rc" -eq 0 ]; then ok=1; else ok=0; fi
-  heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)"
+  if [ -n "$SELF_ROOT" ]; then
+    heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)" deployer_files_ok "$(files_ok)"
+  else
+    heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)"
+  fi
   rm -rf "${WORK:?}"
   exit "$rc"
 }
 trap finish EXIT
 DEPLOY_DIR="$HERE"
+if [ -n "${INSTALL_LINK:-}" ]; then
+  : "${VERSIONS_DIR:?set VERSIONS_DIR with INSTALL_LINK}"
+  root="$(cd "$DEPLOY_DIR/../.." && pwd -P)"
+  if [ "$(readlink -f "$INSTALL_LINK" || true)" = "$root" ]; then
+    SELF_ROOT="$root"
+    # Its own units, so a fallback (launch.sh) brings back its version's.
+    DEPLOYER_ENV="$ENV_FILE" "$DEPLOY_DIR/self-install.sh" units "$SELF_ROOT" ||
+      echo "deployer: couldn't make the units match this version's" >&2
+  else
+    say "running from $root, not $INSTALL_LINK's version: this run leaves the deployer's files alone"
+  fi
+fi
+# A version installed from a record is on trial until a run of it gets this
+# far (#233): launch.sh falls back after it fails TRIAL_RUNS times first.
+confirm_self() {
+  [ -n "$SELF_ROOT" ] && [ -f "$STATE_DIR/self/trial" ] || return 0
+  [ "$(cut -d' ' -f1 "$STATE_DIR/self/trial")" = "${SELF_ROOT##*/}" ] || return 0
+  rm -f "$STATE_DIR/self/trial"
+  say "this deployer, version ${SELF_ROOT##*/}, verified a record: it works, so no fallback"
+}
 # crane.sh and cosign.sh take HERE as their own folder.
 HERE="$RELEASE_TOOLS"
 # shellcheck source=tools/release/crane.sh
@@ -211,6 +279,22 @@ deploy() {
       die "image $name doesn't verify; nothing deployed: $(tail -1 "$WORK/err")"
   done < "$RECORD/images"
   say "verified the record and its $(wc -l < "$RECORD/images") images"
+  confirm_self
+
+  # 1b. The deployer's own files, from the verified record (#233), for the
+  #     next run; this one goes on with its own. A repair restores what
+  #     runs, and leaves them be, so does a run outside INSTALL_LINK. A
+  #     refusal doesn't stop the deploy: deployer_files_ok says so.
+  if [ -n "$SELF_ROOT" ] && [ "${SKIP_MIGRATIONS:-}" != repair ]; then
+    want="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("deployer", {}).get("version", ""))' \
+      "$RECORD/files/release.json")"
+    if [ -z "$want" ] || [ ! -d "$RECORD/files/deployer" ]; then
+      say "the record carries no deployer files (it predates #233): the installed ones stay"
+    elif ! DEPLOYER_ENV="$ENV_FILE" "$DEPLOY_DIR/self-install.sh" install "$RECORD/files/deployer" "$want" 2>"$WORK/err"; then
+      cat "$WORK/err" >&2
+      say "the record's deployer files weren't installed; the installed ones stay: $(tail -1 "$WORK/err")"
+    fi
+  fi
 
   # 2. Rendered in the sandbox, and checked.
   cp "$RECORD/images" "$RECORD/deploying"

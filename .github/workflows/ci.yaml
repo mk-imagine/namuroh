@@ -62,7 +62,7 @@ jobs:
             echo "app=$(match '^(services/app/|contracts/whoami/|contracts/pages/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(tools/fixtures/|services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
-            echo "release=$(match '^(tools/release/|\.github/workflows/(ci|release)\.yaml$)')"
+            echo "release=$(match '^(tools/release/|deploy/deployer/|\.github/workflows/(ci|release)\.yaml$)')"
             echo "deployer=$(match '^(deploy/|tools/release/|infra/vault\.tf$|infra/database\.tf$|\.github/workflows/ci\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
@@ -328,11 +328,12 @@ jobs:
           deploy/deployer/drill.sh deploy/deployer/drill-test.sh deploy/deployer/backup-age.sh
           deploy/deployer/backup-age-test.sh deploy/deployer/keepalive.sh deploy/deployer/keepalive-test.sh
 
-      - name: shellcheck the deployer and its test (#175)
+      - name: shellcheck the deployer and its test (#175), and its own install (#233)
         run: >-
           docker run --rm -v "$PWD":/mnt:ro -w /mnt
           koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
-          -x deploy/deployer/deployer.sh deploy/deployer/test.sh
+          -x deploy/deployer/deployer.sh deploy/deployer/test.sh deploy/deployer/self-install.sh
+          deploy/deployer/launch.sh tools/release/deployer-files.sh
 
       - name: The backups' outside check, with a stand-in CLI (#50)
         run: deploy/deployer/backup-age-test.sh

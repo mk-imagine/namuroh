@@ -3,8 +3,12 @@
 #   tools/release/record.sh REGISTRY PUBLIC_KEY PREVIOUS COMMIT REF
 # PREVIOUS is last-record.sh's previous= (or none); RELEASED, in the
 # environment, is the changes job's list of images this run released. The
-# record is release.json (record.py), plus production's compose file from
-# deploy/release/ (RECORD_SOURCE for tests). It is pushed as
+# record is release.json (record.py), production's compose file from
+# deploy/release/ (RECORD_SOURCE for tests), and the deployer's own files
+# in deployer/ (#233): those deploy/deployer/files.txt lists, packed by
+# deployer-files.sh, whose version release.json names (DEPLOYER_SOURCE, a
+# checkout's root, for tests; RECORD_DEPLOYER_DIR, a folder taken as it
+# is, and RECORD_DEPLOYER_VERSION, for tests of a bad one). It is pushed as
 # REGISTRY/namuroh-release:sha-COMMIT, signed (sign.sh, with the signing
 # key's secrets), verified, and only then tagged main, which the deployer
 # polls.
@@ -13,6 +17,7 @@ set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REGISTRY="$1"; KEY="$2"; PREVIOUS="$3"; COMMIT="$4"; REF="$5"
 SOURCE="${RECORD_SOURCE:-$HERE/../../deploy/release}"
+DEPLOYER_SOURCE="${DEPLOYER_SOURCE:-$HERE/../..}"
 : "${RELEASED:?the images this run released, as JSON}"
 CRANE_WORK="$(mktemp -d)"
 # shellcheck disable=SC2064 # expand now: the folder to remove is this one
@@ -36,8 +41,15 @@ for name in $(printf '%s' "$RELEASED" | python3 -I -c 'import json, sys; print("
   echo "$name $REGISTRY/namuroh-$name@$digest" >> "$W/released"
 done
 
-mkdir "$W/layer"
-python3 -I "$HERE/record.py" "$prev" "$W/released" "$COMMIT" "$REGISTRY" > "$W/layer/release.json"
+mkdir -p "$W/layer/deployer"
+if [ -n "${RECORD_DEPLOYER_DIR:-}" ]; then
+  cp -R "$RECORD_DEPLOYER_DIR/." "$W/layer/deployer/"
+  deployer="$(sha256sum < "$W/layer/deployer/files.sha256" | cut -c1-64)"
+else
+  deployer="$(sh "$HERE/deployer-files.sh" pack "$DEPLOYER_SOURCE" "$W/layer/deployer")"
+fi
+deployer="${RECORD_DEPLOYER_VERSION:-$deployer}"
+python3 -I "$HERE/record.py" "$prev" "$W/released" "$COMMIT" "$REGISTRY" "$deployer" > "$W/layer/release.json"
 if [ -d "$SOURCE" ]; then
   find "$SOURCE" -maxdepth 1 -type f ! -name release.json -exec cp {} "$W/layer/" \;
 fi

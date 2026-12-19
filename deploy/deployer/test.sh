@@ -32,7 +32,20 @@
 #   and keycloak_up (#175): 1 while Keycloak runs and its latest healthcheck
 #   passed, 0 when its healthcheck fails or it's stopped and the run can't
 #   start it, and nothing at all from a pass that finds a deploy holding the
-#   lock, as while an owner run has Keycloak stopped.
+#   lock, as while an owner run has Keycloak stopped;
+#   the deployer's own files (#233), run through launch.sh from a link to
+#   an installed version: a record with new ones installs them by one
+#   rename, keeping the version before, writes a new unit and enables its
+#   new timer; the next run is the new version's, and ends its trial; a
+#   record signed with another key installs nothing; a signed record with
+#   an altered file, a key (the trust root) or a path out of the folder,
+#   or naming other files than it carries, deploys but installs nothing,
+#   with the key unchanged; a new deployer.sh that
+#   doesn't parse, or fails its self-test, is never installed, nothing
+#   left half-staged; one that passes both and then fails three runs is
+#   rolled back by launch.sh, its units with it, and never installed again;
+#   a fixed release then installs, names the unit it dropped, and keeps
+#   two versions.
 # Its own registry, keys, Compose project and volumes, removed afterward.
 # Needs only Docker (and python3, flock, which a VM has).
 set -eu
@@ -161,6 +174,7 @@ said() { grep -q "$1" "$WORK/out"; }
 ok() { deployer "$@"; }
 refused() { ! deployer "$@"; }
 is() { [ "$1" = "$2" ]; }
+not_in() { ! grep -q "$1" "$2"; }
 # The last heartbeat posted (ADR 0015): 1 for a run that ended well, 0 not.
 posted() { grep "^$1 " "$WORK/heartbeats" 2>/dev/null | tail -1; }
 beat() { [ "$(posted deploy_ok)" = "deploy_ok $1" ]; }
@@ -392,6 +406,205 @@ echo x > "$WORK/vault/dump_secret.version"
 check "a version that isn't a number: refused" refused deploy "$R6"
 check "  ... saying why" said "secret dump_secret's version number isn't one"
 check "  ... leaving the value as it was" is "$(cat "$WORK/secrets/dump_secret")" "dump-v2"
+
+# --- The deployer's own files, from the record (#233) -------------------------
+# Laid out as install-deployer.sh lays them: INSTALL_LINK a link to a version
+# in VERSIONS_DIR, this checkout's files, with the units it installed; runs
+# through launch.sh, with a stand-in for systemctl that logs each call.
+echo 2 > "$WORK/vault/dump_secret.version"
+OPT="$WORK/opt"
+mkdir -p "$OPT/versions" "$WORK/units"
+# pack SRC: the version of the deployer's files a checkout at SRC holds,
+# packed in WORK/packed/VERSION.
+pack() {
+  rm -rf "$WORK/pack" && mkdir -p "$WORK/pack" "$WORK/packed" &&
+    v="$("$ROOT/tools/release/deployer-files.sh" pack "$1" "$WORK/pack")" &&
+    rm -rf "${WORK:?}/packed/$v" && mv "$WORK/pack" "$WORK/packed/$v" && echo "$v"
+}
+V0="$(pack "$ROOT")"
+cp -R "$WORK/packed/$V0" "$OPT/versions/$V0"
+ln -s "$OPT/versions/$V0" "$OPT/namuroh"
+cp "$HERE/launch.sh" "$OPT/launch.sh"
+cp "$OPT/namuroh/deploy/deployer/"*.service "$OPT/namuroh/deploy/deployer/"*.timer "$WORK/units/"
+printf '#!/bin/sh\necho "$*" >> "%s/systemctl.log"\n' "$WORK" > "$WORK/systemctl"
+chmod 755 "$WORK/systemctl"
+self_settings() {
+  settings 192.0.2.1 80
+  cat >> "$WORK/deployer.env" <<EOF
+INSTALL_LINK=$OPT/namuroh
+VERSIONS_DIR=$OPT/versions
+UNIT_DIR=$WORK/units
+SYSTEMCTL=$WORK/systemctl
+EOF
+}
+self_settings
+cp "$WORK/keys/A/cosign.pub" "$WORK/key-before"
+launch() { DEPLOYER_ENV="$WORK/deployer.env" "$OPT/launch.sh" "$@" > "$WORK/out" 2>&1; }
+launch_fails() { ! launch "$@"; }
+installed() { v="$(readlink "$OPT/namuroh")"; echo "${v##*/}"; }
+files_ok() { [ "$(posted deployer_files_ok)" = "deployer_files_ok $1" ]; }
+systemctl_said() { grep -qx "$1" "$WORK/systemctl.log" 2>/dev/null; }
+trial() { cat "$WORK/state/self/trial" 2>/dev/null || echo none; }
+no_stage() { [ -z "$(find "$OPT/versions" -maxdepth 1 -name '.new.*')" ]; }
+# checkout NAME: a checkout of the deployer's files alone, to change.
+checkout() {
+  d="$WORK/src-$1"
+  rm -rf "$d" && mkdir -p "$d/deploy/deployer" && cp -R "$WORK/packed/$V0/." "$d/" && rm "$d/files.sha256" &&
+    cp "$ROOT/deploy/deployer/files.txt" "$d/deploy/deployer/" && echo "$d"
+}
+# commit N: a made-up commit for the Nth record here.
+commit() { printf 'c%039d' "$1"; }
+# The images as they run, so a record changes nothing but what a test does.
+ALL="keycloak=v2-2 keycloak-config=v2-2 migrate=v2-1 whoami=v3-1"
+# shellcheck disable=SC2086 # the images are words
+from() { # KEY COMMIT SOURCE: a record carrying SOURCE's deployer files
+  export DEPLOYER_SOURCE="$3"
+  release "$1" "$2" release $ALL
+  unset DEPLOYER_SOURCE
+}
+
+check "deployer files: a run through launch.sh, up to date" launch
+check "  ... posts deployer_files_ok 1: the installed files are the running record's" files_ok 1
+check "  ... the units already match: systemd untouched" test ! -e "$WORK/systemctl.log"
+check "deployer files: a run outside INSTALL_LINK leaves them alone" ok
+check "  ... saying so" said "this run leaves the deployer's files alone"
+
+# A release changing the drill, and adding a unit and its timer.
+S1="$(checkout s1)"
+echo "# the drill, changed by a release (#233 test)" >> "$S1/deploy/deployer/drill.sh"
+for u in service timer; do
+  sed 's/backups: post the newest one.s age/a test unit (#233)/' "$S1/deploy/deployer/namuroh-backup-check.$u" > "$S1/deploy/deployer/namuroh-test.$u"
+  echo "644 deploy/deployer/namuroh-test.$u" >> "$S1/deploy/deployer/files.txt"
+done
+V1="$(pack "$S1")"
+R8="$(from A "$(commit 8)" "$S1")"
+check "a record with new deployer files: deploys" launch
+check "  ... installing them" said "installed the deployer's files, version $V1"
+check "  ... INSTALL_LINK now names them" is "$(installed)" "$V1"
+check "  ... so the drill is the record's" grep -q "changed by a release" "$OPT/namuroh/deploy/deployer/drill.sh"
+check "  ... the version before kept, for a fallback" is "$(cat "$WORK/state/self/previous")" "$V0"
+check "  ... and still there" test -f "$OPT/versions/$V0/deploy/deployer/deployer.sh"
+check "  ... the new unit and timer written" test -f "$WORK/units/namuroh-test.timer"
+check "  ... systemd reloaded" systemctl_said daemon-reload
+check "  ... the new timer enabled and started" systemctl_said "enable --now namuroh-test.timer"
+check "  ... and no other" is "$(grep -c enable "$WORK/systemctl.log")" 1
+check "  ... the new version on trial: the run was the older one's" is "$(trial)" "$V1 0"
+check "  ... deployer_files_ok 1" files_ok 1
+check "  ... nothing half-staged" no_stage
+check "  ... R8 current" is "$(current)" "$R8"
+check "the next run: the new version, up to date" launch
+check "  ... ends well, so its trial ends" is "$(trial)" none
+check "  ... saying so" said "version $V1 ended well"
+
+# Refusals: each deploys the record, if it verifies, and installs nothing.
+S2="$(checkout s2)"
+echo "# never installed (#233 test)" >> "$S2/deploy/deployer/drill.sh"
+from B "$(commit 9)" "$S2" >/dev/null
+check "deployer files in a record signed with another key: refused" launch_fails
+check "  ... not installed" is "$(installed)" "$V1"
+check "  ... the drill as it was" not_in "never installed" "$OPT/namuroh/deploy/deployer/drill.sh"
+
+# A record holding files that don't match its own files.sha256.
+cp -R "$WORK/packed/$V1" "$WORK/altered"
+echo "# altered after packing (#233 test)" >> "$WORK/altered/deploy/deployer/drill.sh"
+export RECORD_DEPLOYER_DIR="$WORK/altered"
+# shellcheck disable=SC2086 # the images are words
+R10="$(release A "$(commit 10)" release $ALL)"
+unset RECORD_DEPLOYER_DIR
+check "an altered deployer file in a signed record: the release deploys" launch
+check "  ... its files refused" said "drill.sh doesn't match files.sha256: altered"
+check "  ... not installed" is "$(installed)" "$V1"
+check "  ... deployer_files_ok 1: the installed files are the version its signed files.sha256 names" files_ok 1
+check "  ... R10 current" is "$(current)" "$R10"
+
+# A record that carries a key, to replace the trust root; one that reaches
+# for it by a path; and one whose release.json names other files.
+n=100
+for bad in deploy/cosign.pub deploy/deployer/cosign.pub "deploy/deployer/../../../keys/A/cosign.pub"; do
+  rm -rf "$WORK/keyed" && cp -R "$WORK/packed/$V1" "$WORK/keyed"
+  case "$bad" in *..*) ;; *) mkdir -p "$WORK/keyed/${bad%/*}" && cp "$WORK/keys/B/cosign.pub" "$WORK/keyed/$bad" ;; esac
+  echo "644 $(sha256sum < "$WORK/keys/B/cosign.pub" | cut -c1-64) $bad" >> "$WORK/keyed/files.sha256"
+  export RECORD_DEPLOYER_DIR="$WORK/keyed"
+  n=$((n + 1))
+  # shellcheck disable=SC2086 # the images are words
+  release A "$(commit "$n")" release $ALL >/dev/null
+  unset RECORD_DEPLOYER_DIR
+  check "a signed record carrying a key as $bad: the release deploys" launch
+  check "  ... its files refused" said "deployer-files.sh: "
+  check "  ... not installed" is "$(installed)" "$V1"
+  check "  ... the release key unchanged" cmp -s "$WORK/keys/A/cosign.pub" "$WORK/key-before"
+done
+export RECORD_DEPLOYER_DIR="$WORK/packed/$V1" RECORD_DEPLOYER_VERSION="$V0"
+# shellcheck disable=SC2086 # the images are words
+release A "$(commit 12)" release $ALL >/dev/null
+unset RECORD_DEPLOYER_DIR RECORD_DEPLOYER_VERSION
+check "release.json naming other deployer files than it carries: refused" launch
+check "  ... saying why" said "release.json names deployer version $V0, but its files are $V1"
+
+# A broken new deployer.sh: one that doesn't parse, and one whose
+# self-test fails, are never installed.
+S3="$(checkout s3)"
+printf 'if then\n' >> "$S3/deploy/deployer/deployer.sh"
+from A "$(commit 13)" "$S3" >/dev/null
+check "a new deployer.sh that doesn't parse: the release deploys" launch
+check "  ... it isn't installed" said "deploy/deployer/deployer.sh doesn't parse"
+check "  ... INSTALL_LINK as it was" is "$(installed)" "$V1"
+check "  ... nothing half-staged" no_stage
+S4="$(checkout s4)"
+# shellcheck disable=SC2016 # the script's own text
+sed -i 's/^  say "self-test passed: $HERE"$/  die "self-test: broken on purpose (#233 test)"/' "$S4/deploy/deployer/deployer.sh"
+from A "$(commit 14)" "$S4" >/dev/null
+check "a new deployer.sh whose self-test fails: the release deploys" launch
+check "  ... it isn't installed" said "the new deployer's self-test failed, so it isn't installed: deployer: self-test: broken on purpose"
+check "  ... INSTALL_LINK as it was" is "$(installed)" "$V1"
+check "  ... nothing half-staged" no_stage
+
+# One that passes both, then fails every run: launch.sh falls back after
+# three, to the version before, whose units come back with it.
+S5="$(checkout s5)"
+cp "$S1/deploy/deployer/namuroh-test.service" "$S1/deploy/deployer/namuroh-test.timer" "$S5/deploy/deployer/"
+cp "$S1/deploy/deployer/files.txt" "$S5/deploy/deployer/files.txt"
+cp "$S1/deploy/deployer/drill.sh" "$S5/deploy/deployer/drill.sh"
+# shellcheck disable=SC2016 # the script's own text
+sed -i 's/^mkdir -p "$STATE_DIR\/records"$/die "broken on purpose (#233 test)"/' "$S5/deploy/deployer/deployer.sh"
+echo "# changed by the broken release (#233 test)" >> "$S5/deploy/deployer/namuroh-drill.timer"
+V5="$(pack "$S5")"
+R15="$(from A "$(commit 15)" "$S5")"
+check "a new deployer.sh that fails at run time: deployed, and installed" launch
+check "  ... INSTALL_LINK names it" is "$(installed)" "$V5"
+check "  ... its unit written" grep -q "the broken release" "$WORK/units/namuroh-drill.timer"
+check "  ... on trial" is "$(trial)" "$V5 0"
+check "its first run fails" launch_fails
+check "  ... 1 of 3" is "$(trial)" "$V5 1"
+check "its second run fails" launch_fails
+check "  ... 2 of 3" is "$(trial)" "$V5 2"
+check "its third run fails" launch_fails
+check "  ... and launch.sh falls back" said "FALLBACK: the deployer's new version, $V5, failed 3 runs in a row"
+check "  ... INSTALL_LINK back on the version before" is "$(installed)" "$V1"
+check "  ... the failed version marked" grep -qx "$V5" "$WORK/state/self/bad"
+check "  ... its trial over" is "$(trial)" none
+check "the next run: the version before, up to date" launch
+check "  ... its own units back" cmp -s "$WORK/units/namuroh-drill.timer" "$OPT/versions/$V1/deploy/deployer/namuroh-drill.timer"
+check "  ... systemd reloaded" is "$(tail -1 "$WORK/systemctl.log")" daemon-reload
+check "  ... deployer_files_ok 0: the running record carries the failed version" files_ok 0
+check "  ... R15 still current" is "$(current)" "$R15"
+check "a deploy of R15 again: runs" launch deploy "$R15"
+check "  ... but won't install the failed version" said "a fallback rolled it back"
+check "  ... INSTALL_LINK as it was" is "$(installed)" "$V1"
+
+# A fixed release, without the test unit: installed, and confirmed.
+S6="$(checkout s6)"
+echo "# fixed (#233 test)" >> "$S6/deploy/deployer/deployer.sh"
+V6="$(pack "$S6")"
+R16="$(from A "$(commit 16)" "$S6")"
+check "a fixed release: deployed and installed" launch
+check "  ... INSTALL_LINK names it" is "$(installed)" "$V6"
+check "  ... naming the unit it dropped" said "unit namuroh-test.timer is no longer in the release"
+check "  ... versions kept: its own and the one before" is "$(find "$OPT/versions" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "$(printf '%s\n' "$V1" "$V6" | sort | tr '\n' ' ')"
+check "its first run: up to date, and confirmed" launch
+check "  ... deployer_files_ok 1" files_ok 1
+check "  ... R16 current" is "$(current)" "$R16"
+check "  ... no trial" is "$(trial)" none
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

@@ -1,6 +1,9 @@
 # The deployer (ADR 0011, #92): one run deploys namuroh-release:main if it
-# isn't running yet. Started by namuroh-deployer.timer; installed by the VM's
-# setup script (#126) with the deployer in /opt/namuroh.
+# isn't running yet. Started by namuroh-deployer.timer. Through launch.sh,
+# which falls back to the deployer's version before when one a release
+# installed keeps failing (#233). This unit, its timer and launch.sh are
+# installed by hand only (infra/client/send-deployer.sh), never by a
+# release; the deployer itself is in /opt/namuroh.
 [Unit]
 Description=namuroh's deployer: the newest signed release, whole and in order
 Wants=network-online.target
@@ -9,6 +12,6 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/namuroh/deploy/deployer/deployer.sh
+ExecStart=/opt/namuroh-deployer/launch.sh
 # A Keycloak upgrade's owner run takes minutes; the whole deploy, more.
 TimeoutStartSec=45min

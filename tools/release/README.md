@@ -2,17 +2,18 @@
 
 Releasing images (ADR 0011, #91). After a push to `main`, `.github/workflows/release.yaml` builds each changed image for arm64, pushes it to `ghcr.io/mk-imagine/namuroh-<name>`, signs its digest with cosign, and verifies the signature as the VM will. **A release is a digest**; the tags `sha-<commit>` and `main` are labels for people.
 
-The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-release`, one small signed image holding `release.json` (the commit, and a digest for every image) and production's compose file from `deploy/release/`. It's tagged `main` only once it verifies, and the deployer polls that tag, so production gets whole releases, in order. If any image's job fails, no record is published.
+The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-release`, one small signed image holding `release.json` (the commit, a digest for every image, and the version of the deployer's files), production's compose file from `deploy/release/`, and the deployer's own files in `deployer/`, as `deploy/deployer/files.txt` lists them (#233), which the deployer installs (`deploy/README.md`, "The deployer's own files"). It's tagged `main` only once it verifies, and the deployer polls that tag, so production gets whole releases, in order. If any image's job fails, no record is published.
 
 **What a push releases:** each image changed since the **last record's commit**, not since the push's own "before". GitHub keeps only the newest run waiting behind a running one, and cancels the rest, so a cancelled run's changes, or a failed run's, are released by the next. A manual run, or a last record that's missing or doesn't verify (say, after a key rotation), releases every image.
 
 | File | What |
 |---|---|
 | `images.json` | Each released image: its build context, its Dockerfile's target if not the last stage (`app-render` is the app's `render` target), any named build contexts, and the paths whose changes rebuild it. Two images from one context share its paths, so they're always released together |
-| `changed.py` | Which images changed since the last record's commit, and whether a record is due: every image when there's no usable last commit or `images.json` itself changed |
+| `changed.py` | Which images changed since the last record's commit, and whether a record is due: every image when there's no usable last commit or `images.json` itself changed; a record also when the compose file, or one of the deployer's files `deploy/deployer/files.txt` lists, changed |
 | `last-record.sh` | The last record, verified, and the commit it recorded; or none, with a warning |
 | `record.py` | Writes `release.json`: this run's digests, and the previous record's for every image the run didn't release. Refuses an image `images.json` doesn't list, a reference outside the registry, and a record missing an image |
-| `record.sh` | Publishes the record: verifies each released image for this commit, pushes the record as `sha-<commit>`, signs and verifies it, then tags it `main` |
+| `record.sh` | Publishes the record: verifies each released image for this commit, packs the deployer's files, pushes the record as `sha-<commit>`, signs and verifies it, then tags it `main` |
+| `deployer-files.sh` | Packs the deployer's files into the record's `deployer/`, with `files.sha256`, and checks such a folder; their version is `files.sha256`'s SHA-256. Refuses a key, a path outside `deploy/deployer/` and `tools/release/`, and what only `send-deployer.sh` installs. The deployer runs it before it installs a record's files |
 | `sign.sh` | Signs one digest with the private key, recording `commit=<sha>` and `ref=refs/heads/main` as annotations; the empty `signing-config.json` keeps signatures off Sigstore's public log |
 | `check-key.sh` | Run first, before anything is built or pushed: the private key must decrypt with its password and be the private half of `deploy/cosign.pub`, or the run stops in seconds |
 | `verify.sh` | Exit 0 only for a digest signed by the given public key with `ref=refs/heads/main`, and the given commit if one is passed. The deployer (#92) uses it before every deploy |
@@ -50,11 +51,11 @@ The private key never touches namurim or the repository (ADR 0001, ADR 0011).
 ## Tests
 
 ```sh
-tools/release/test.sh                                         # sign, verify and records, 28 checks
+tools/release/test.sh                                         # sign, verify and records, 41 checks
 python3 -m unittest discover -s tools/release -p 'test_*.py'  # which images a push releases; records
 ```
 
-`test.sh` (28 checks) checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign; and `check-key.sh` passes the right key and password for its public key, and refuses a wrong password, a trailing newline, and another key's public key. For release records: the first needs every image; a later one keeps the previous digest of each image it didn't release; an unsigned image, one signed for another commit, or a missing one publishes nothing and leaves `main` where it was; and `last-record.sh` finds the last record's commit, or none for a record that doesn't verify. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/`.
+`test.sh` (41 checks) checks that a release signed for `main` and a commit verifies, and that verification refuses another commit, another key, an unsigned image, a signature recording another branch, and a tag in place of a digest; a wrong password can't sign; and `check-key.sh` passes the right key and password for its public key, and refuses a wrong password, a trailing newline, and another key's public key. For release records: the first needs every image; a later one keeps the previous digest of each image it didn't release; an unsigned image, one signed for another commit, or a missing one publishes nothing and leaves `main` where it was; and `last-record.sh` finds the last record's commit, or none for a record that doesn't verify. Every record carries the deployer's files exactly as `files.txt` lists them, matching `files.sha256`, whose version `release.json` names (#233); a list naming a key, the deployer's own unit or `launch.sh`, a path outside the deployer's folders, or leaving out `deployer.sh` publishes nothing; and `deployer-files.sh check` refuses an altered file, an unlisted one and a missing one. cosign runs with no route to the internet, so signing can't reach the public log. `SHOW_REASONS=1` prints why each refusal happened. CI's `release-tools` job runs both on PRs that touch `tools/release/` or `deploy/deployer/`.
 
 ## Not yet
 

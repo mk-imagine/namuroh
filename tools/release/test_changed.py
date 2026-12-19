@@ -8,6 +8,7 @@ from pathlib import Path
 import changed
 
 IMAGES = json.loads(Path(changed.__file__).with_name("images.json").read_text())
+ROOT = Path(changed.__file__).resolve().parents[2]
 
 
 def names(files):
@@ -76,6 +77,18 @@ class Pick(unittest.TestCase):
         self.assertTrue(changed.needs_record([], ["deploy/release/compose.yaml"]))
         self.assertTrue(changed.needs_record([], None))
         self.assertFalse(changed.needs_record([], ["docs/adr/0011-ci-and-releases.md", "deploy/README.md", "deploy/cosign.pub"]))
+
+    def test_a_record_for_the_deployers_own_files(self):
+        # #233: the record carries them, so a change to one must publish one.
+        listed = changed.deployer_files((ROOT / changed.DEPLOYER_LIST).read_text())
+        for f in ["deploy/deployer/drill.sh", "deploy/deployer/drill.py", "deploy/deployer/namuroh-drill.timer",
+                  "tools/release/verify.sh", "deploy/deployer/files.txt"]:
+            with self.subTest(f=f):
+                self.assertTrue(changed.needs_record([], [f], listed))
+        # Installed by hand only, so no record: the key, launch.sh, the deployer's own unit; and tests.
+        self.assertFalse(changed.needs_record([], ["deploy/cosign.pub", "deploy/deployer/launch.sh",
+                                                   "deploy/deployer/namuroh-deployer.service",
+                                                   "deploy/deployer/test.sh"], listed))
 
     def test_build_contexts_name_folders(self):
         # build-push-action takes one name=path a line (release.yaml).

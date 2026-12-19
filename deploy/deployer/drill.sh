@@ -22,7 +22,7 @@
 # The VM may manage Autonomous Databases in namuroh-drill only, whose quota
 # allows one Always Free database and nothing paid (infra/drill.tf).
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
 [ -r "$ENV_FILE" ] || { echo "drill: no settings at $ENV_FILE" >&2; exit 2; }
 set -a
