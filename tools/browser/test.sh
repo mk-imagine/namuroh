@@ -8,7 +8,10 @@
 # restarted, when sessions must survive (#33). Between them, this script
 # checks the published volume and the renderer's network, and rewrites one
 # file as an older release's would be. Afterward, the gateway's log must show
-# one refresh for the 20 requests at once (#32). Needs only Docker.
+# one refresh for the 20 requests at once (#32). The stack's proxy allows the
+# browser's sign-ins more than production's limit (compose.yaml here); the
+# limit is checked against a fresh proxy with production's (#213). Needs only
+# Docker.
 set -eu
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -17,9 +20,10 @@ ENV_FILE="$(mktemp)"
 LOG="$(mktemp)"
 # Short access tokens, so the test sees a refresh within a minute.
 export KC_GATEWAY_TOKEN_LIFESPAN=45
-compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
+compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -f "$ROOT/tools/browser/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
+  docker rm -f "$RUN_ID-limit" >/dev/null 2>&1 || true
   compose --profile deploy down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
   docker volume rm -f "$RUN_ID-state" >/dev/null 2>&1 || true
   docker rmi -f "$RUN_ID" >/dev/null 2>&1 || true
@@ -120,19 +124,26 @@ printf '%s\n' "$back" | sed 's/^/after an emptied volume: /'
 printf '%s\n' "$back" | grep -qx '200 /about' || fail "the renderer's start didn't write about's file again"
 printf '%s\n' "$back" | grep -qx '404 /published-while-down' || fail "a deleted page's address answers"
 
-# Rate limits (#36), from a client of their own, so the browser's sign-ins
-# aren't counted: past 20 a minute, /login gets 429. Behind the split
-# between the gateway and the app, so rate_limit runs before handle
-# (ADR 0018). First, a minute for the
-# browser's sign-ins to leave the window, since a new container may reuse an
-# address the browser had: then some must be let through, not only refused.
-sleep 61
-codes=$(docker run --rm --network "${RUN_ID}_default" --entrypoint sh "$RUN_ID" -c \
-  'for i in $(seq 25); do curl -sk -o /dev/null -w "%{http_code}\n" https://namuroh.test/login; done')
+# Rate limits (#36): past 20 a minute, /login gets 429. The stack's proxy
+# allows the browser more (compose.yaml here), so the check runs against a
+# fresh proxy of its own (#213): the same image and Caddyfile, with no RATE_
+# variable, so production's limits, and no counts from earlier clients. It
+# sits on the same network with the same upstreams, behind the split between
+# the gateway and the app, so rate_limit runs before handle (ADR 0018).
+# Fresh, it lets exactly 20 of 25 through.
+docker run -d --rm --name "$RUN_ID-limit" --network "${RUN_ID}_default" \
+  -e SITE_HOST=namuroh.test -e AUTH_HOST=auth.namuroh.test -e TLS_MODE=local \
+  "$(docker inspect -f '{{.Image}}' "$(compose ps -q proxy)")" >/dev/null
+# shellcheck disable=SC2016 # expanded by the container's shell
+codes=$(docker run --rm --network "${RUN_ID}_default" -e LIMIT="$RUN_ID-limit" --entrypoint sh "$RUN_ID" -c '
+  get() { curl -sk --connect-to "namuroh.test:443:$LIMIT:443" -o /dev/null -w "%{http_code}\n" "https://namuroh.test$1"; }
+  for i in $(seq 30); do [ "$(get /healthz)" = 200 ] && break; sleep 1; done
+  for i in $(seq 25); do get /login; done')
+docker rm -f "$RUN_ID-limit" >/dev/null
 limited=$(printf '%s\n' "$codes" | grep -c '^429$' || true)
-passed=$(( 25 - limited ))
+passed=$(printf '%s\n' "$codes" | grep -c '^30[0-9]$' || true)
 echo "rate limit: $passed of 25 sign-in requests let through, $limited refused with 429"
-if [ "$limited" -lt 1 ] || [ "$passed" -gt 20 ] || [ "$passed" -lt 1 ]; then
+if [ "$passed" -ne 20 ] || [ "$limited" -ne 5 ]; then
   echo "FAIL: /login isn't limited to 20 a minute per address (#36)" >&2
   status=1
 fi
