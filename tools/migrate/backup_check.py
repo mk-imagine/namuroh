@@ -157,6 +157,24 @@ with admin() as conn:
         writes = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_PAGES_APP|"))
         check(writes == [f"SVC_PAGES_APP|SVC_PAGES.PAGES|{p}" for p in ("DELETE", "INSERT", "UPDATE")],
               f"its fingerprint holds the pages runtime user's object grants: {writes}")
+        # Quake watch's schema (Stage 3, ADR 0021): its quakes (none until the
+        # job's first fetch) and its one seeded feed_state row, its binary
+        # doubles and NUMBER(15) times hashed with the rest, and both users.
+        check("SVC_QUAKES.QUAKES" in stored["tables"]
+              and stored["tables"].get("SVC_QUAKES.FEED_STATE", "").split(":")[0] == "1"
+              and {"SVC_QUAKES", "SVC_QUAKES_APP"} <= {u.split("|")[0] for u in stored["users"]},
+              f"its fingerprint holds quake watch's schema, its feed_state row, and both its users:"
+              f" quakes {stored['tables'].get('SVC_QUAKES.QUAKES')},"
+              f" feed_state {stored['tables'].get('SVC_QUAKES.FEED_STATE')}")
+        # Its runtime user's grants are object grants on its two tables alone
+        # (svc_quakes/005, 006), and no schema privilege (#224): one would also
+        # reach the schema's migration history.
+        grants = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_QUAKES_APP|"))
+        check(grants == ["SVC_QUAKES_APP|SVC_QUAKES.FEED_STATE|SELECT", "SVC_QUAKES_APP|SVC_QUAKES.FEED_STATE|UPDATE"]
+              + [f"SVC_QUAKES_APP|SVC_QUAKES.QUAKES|{p}" for p in ("DELETE", "INSERT", "SELECT", "UPDATE")],
+              f"its fingerprint holds quake watch's runtime user's object grants: {grants}")
+        schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_QUAKES_APP|")]
+        check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")
 
         # Calling db_backup's invoker-rights function directly, as ADMIN,
         # needs ADMIN to let it inherit ADMIN's privileges: for this check

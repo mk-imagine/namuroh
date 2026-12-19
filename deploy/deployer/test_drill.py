@@ -1,8 +1,10 @@
 """The restore drill's offline parts (ADR 0009, #51, #52): the fingerprint
-comparison, the import's expected errors, the runner's settings, the token
+comparison and one user's object grants, the import's expected errors,
+the runner's settings and the secrets drill.sh reads for them, the token
 and signing-key readers, the dump's password version and Vault's secret
-bundle (#169), and the drill's database version against production's. The rest needs a database and runs only on
-the VM (deploy/README.md, The restore drill).
+bundle (#169), and the drill's database version against production's. The
+rest needs a database and runs only on the VM (deploy/README.md, The
+restore drill).
   python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
 """
 
@@ -49,6 +51,20 @@ class Compare(unittest.TestCase):
         del copy["quotas"]
         drill.compare(self.source(), copy)
         self.assertTrue(any(not ok and "quotas" in what for ok, what in drill.checks))
+
+
+class ObjectGrants(unittest.TestCase):
+    GRANTS = ["SVC_PAGES_APP|SVC_PAGES.PAGES|INSERT", "SVC_QUAKES_APP|SVC_QUAKES.QUAKES|SELECT",
+              "SVC_QUAKES_APP|SVC_QUAKES.FEED_STATE|UPDATE", "SVC_QUAKES_APPX|SVC_QUAKES.QUAKES|SELECT"]
+
+    def test_one_users_grants_alone_in_order(self):
+        self.assertEqual(drill.object_grants({"object grants": self.GRANTS}, "SVC_QUAKES_APP"),
+                         ["SVC_QUAKES_APP|SVC_QUAKES.FEED_STATE|UPDATE", "SVC_QUAKES_APP|SVC_QUAKES.QUAKES|SELECT"])
+
+    def test_a_fingerprint_without_them_has_none(self):
+        # A backup taken before _admin/038 has no "object grants" at all.
+        self.assertEqual(drill.object_grants({}, "SVC_QUAKES_APP"), [])
+        self.assertEqual(drill.object_grants({"object grants": self.GRANTS}, "SVC_NOBODY"), [])
 
 
 class Restore(unittest.TestCase):
@@ -107,6 +123,16 @@ class Restore(unittest.TestCase):
         self.assertEqual(env["MIG_BACKUP_BUCKET_URI"], "none")
         self.assertEqual(env["MIG_BACKUP_JOB_ENABLED"], "FALSE")
         self.assertTrue(all(v.startswith("/work/secrets/") for k, v in env.items() if k.endswith("_FILE")))
+
+    def test_drill_sh_reads_every_secret_the_runner_gets(self):
+        """Each secret file runner_env names is one drill.sh reads from Vault,
+        but for the ADMIN password it makes and the version beside the dump
+        password's."""
+        env = drill.runner_env(Path("/work"), "dsn")
+        named = {Path(v).name for k, v in env.items() if k.endswith("_FILE")} - {"drill-admin", "db-backup-dump.version"}
+        sh = (ROOT / "deploy/deployer/drill.sh").read_text()
+        loop = re.search(r"^for s in (.*?); do$", sh, re.M | re.S).group(1)
+        self.assertLessEqual(named, set(loop.replace("\\\n", " ").split()))
 
 
 class DumpVersion(unittest.TestCase):  # 169

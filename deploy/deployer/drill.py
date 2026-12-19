@@ -12,8 +12,10 @@ python-oracledb and the migrations:
   drill.py restore WORK    then: import the dump with that password,
       fingerprint the copy with the nightly job's own function, sign in as
       whoami's runtime user and write a row, as the pages service's and read
-      its pages, and last, a full migration run
-      must find nothing to apply (#52).
+      its pages and write one, uncommitted, as quake watch's and read its
+      quakes and feed state and update the latter, uncommitted, with its
+      object grants named against the backup's; and last, a full migration
+      run must find nothing to apply (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
       with a random password, add a temporary password-login client, sign
@@ -135,6 +137,8 @@ def runner_env(work: Path, dsn: str) -> dict[str, str]:
         "MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-runtime"),
         "MIG_SVC_PAGES_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-owner"),
         "MIG_SVC_PAGES_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-runtime"),
+        "MIG_SVC_QUAKES_PASSWORD_FILE": str(secrets_dir / "db-svc-quakes-owner"),
+        "MIG_SVC_QUAKES_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-quakes-runtime"),
         "MIG_BACKUP_BUCKET_URI": "none",
         "MIG_BACKUP_JOB_ENABLED": "FALSE",
         "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
@@ -181,6 +185,11 @@ def compare(source: dict, copy: dict) -> None:
             sa, sb = set(a or []), set(b or [])
             diff = [f"-{x}" for x in sorted(sa - sb)] + [f"+{x}" for x in sorted(sb - sa)]
         check(False, f"the copy's {key} differ from the backup's: {', '.join(diff[:20])}")
+
+
+def object_grants(fingerprint: dict, grantee: str) -> list[str]:
+    """A fingerprint's object grants to one user (_admin/038), in order."""
+    return sorted(g for g in fingerprint.get("object grants") or [] if g.split("|")[0] == grantee)
 
 
 def newest_dump(objects: dict) -> str | None:
@@ -297,6 +306,11 @@ def restore(work: Path) -> None:
         copy = json.loads(cur.callfunc("db_backup.fingerprint", oracledb.DB_TYPE_CLOB, []).read())
         cur.execute("revoke inherit privileges on user admin from db_backup")
         compare(source, copy)
+        # compare() covers every object grant; quake watch's runtime user's,
+        # by name, as they're all it has (svc_quakes/005, 006; #224).
+        want, got = object_grants(source, "SVC_QUAKES_APP"), object_grants(copy, "SVC_QUAKES_APP")
+        check(bool(want) and got == want,
+              f"the copy's object grants to SVC_QUAKES_APP match the backup's ({len(got)}; backup {len(want)})")
 
     try:
         with connect("SVC_WHOAMI_APP", secret(work, "db-svc-whoami-runtime"), dsn, tries=1) as conn:
@@ -323,6 +337,22 @@ def restore(work: Path) -> None:
             conn.rollback()
     except Exception as e:
         check(False, f"the pages service's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
+    try:
+        with connect("SVC_QUAKES_APP", secret(work, "db-svc-quakes-runtime"), dsn, tries=1) as conn:
+            cur = conn.cursor()
+            # Its quakes (the last 30 days', or none) and the feed's state row,
+            # locked as the job locks it before a write.
+            cur.execute("select count(*) from svc_quakes.quakes")
+            cur.fetchone()
+            cur.execute("select checked_ms from svc_quakes.feed_state where source = 'usgs' for update nowait")
+            check(len(cur.fetchall()) == 1, "quake watch's runtime user signs in to the copy and reads quakes and feed_state")
+            # And writes the state, through its object grant (svc_quakes/006),
+            # uncommitted.
+            cur.execute("update svc_quakes.feed_state set failures = failures + 1 where source = 'usgs'")
+            check(cur.rowcount == 1, "quake watch's runtime user updates feed_state in the copy")
+            conn.rollback()
+    except Exception as e:
+        check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
     # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
     again = migrate(work, dsn, "apply")
