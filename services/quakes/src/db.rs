@@ -104,7 +104,7 @@ pub struct Written {
     pub ms: u128,
 }
 
-/// GET /quakes's filters, as the service reads them from the contract's
+/// GET /recent's filters, as the service reads them from the contract's
 /// QuakeQuery.
 #[derive(Clone, Debug, Default)]
 pub struct Filter {

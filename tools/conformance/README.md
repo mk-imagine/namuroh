@@ -33,7 +33,7 @@ Every conditional write, an operation that takes `If-Match` (RFC 9110, section 1
 
 To call a conditional write that should go ahead, the suite reads the page's `ETag` with the GET on the same path, which the contract must have, and sends it as `If-Match`; when the GET finds nothing, it sends `If-None-Match: *`. A DELETE on its example path is preceded by the PUT on that path with a valid body, so each call has something to delete. A status the contract gives no body, such as 204, must come with none.
 
-A query parameter (`/quakes?min_magnitude=4.5`) also takes its value from its `example` (or its schema's `examples`). Every operation with one gets, with a valid token if it's secured:
+A query parameter (`/recent?min_magnitude=4.5`) also takes its value from its `example` (or its schema's `examples`). Every operation with one gets, with a valid token if it's secured:
 - **Accepted, matching the contract:** each parameter's example alone; all of them together, with a parameter the operation doesn't declare, which is ignored as unknown fields are; and each bound of a number or integer, since `minimum` and `maximum` are inclusive.
 - **400 with the error shape,** if the operation lists 400, for each value that breaks a parameter's schema by one rule: for a number or integer, not a number, not an integer (for an integer), and just past each bound (by one for an integer, by the nearest double for a number); for a string, its length limits, a `pattern` broken by a character outside it, and for `format: date-time`, not a date-time, a date with no time, and a time with no offset (RFC 3339 requires one); and each parameter given twice.
 

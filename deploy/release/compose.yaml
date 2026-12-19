@@ -171,7 +171,7 @@ services:
       retries: 30
 
   # Quake watch (Stage 3): USGS's earthquakes, fetched by a job inside the
-  # service every 15 minutes (ADR 0021), read from its own schema. GET /quakes
+  # service every 15 minutes (ADR 0021), read from its own schema. GET /recent
   # is public through the gateway (PUBLIC_READS). Production alone names
   # USGS's address; the local stack's is a stand-in.
   quakes:
@@ -284,7 +284,7 @@ services:
       SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
       # Forwarded with no token, signed in or not: published pages, and the
       # quakes list.
-      PUBLIC_READS: pages=/published/*,quakes=/quakes
+      PUBLIC_READS: pages=/published/*,quakes=/recent
     secrets: [keycloak-client-gateway, redis-gateway]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

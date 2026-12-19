@@ -293,6 +293,12 @@ To see the values now, over WireGuard:
 ssh namuroh 'sudo docker exec namuroh-quakes-1 /quakes feed-status; sudo docker logs namuroh-quakes-1 2>&1 | grep -E "fetch|feed" | tail'
 ```
 
+After a deploy, the public list answers with no session: three quakes, `as_of` set, and `Cache-Control: public, max-age=60`. Any other path of the service, signed out, is the gateway's 401.
+```sh
+curl -si 'https://namuroh.com/api/quakes/recent?limit=3'
+curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/api/quakes/places   # 401
+```
+
 ## Keycloak's admin console
 
 The web reaches only the namuroh realm: Caddy answers 404 for Keycloak's admin console, its admin API and the master realm (#141). Keycloak publishes its port on the VM's loopback alone, `127.0.0.1:8081`, and its console's address (`KC_HOSTNAME_ADMIN`) and the master realm's `frontendUrl` (`services/keycloak/realm/production/master.json`) are both `http://localhost:8081`, so the console and its sign-in stay on that address.

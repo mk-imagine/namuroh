@@ -240,7 +240,7 @@ services:
 
   # Quake watch (Stage 3), Rust's first service: USGS's earthquakes, fetched
   # by a job inside the service every 15 minutes (ADR 0021) and read from its
-  # own schema. GET /quakes is public (PUBLIC_READS on the gateway). Locally
+  # own schema. GET /recent is public (PUBLIC_READS on the gateway). Locally
   # the job fetches the stand-in below, never USGS: only production's
   # compose file names USGS's address.
   quakes:
@@ -396,7 +396,7 @@ services:
       SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
       # Forwarded with no token, signed in or not: published pages, and the
       # quakes list.
-      PUBLIC_READS: pages=/published/*,quakes=/quakes
+      PUBLIC_READS: pages=/published/*,quakes=/recent
     secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

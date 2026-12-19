@@ -237,7 +237,7 @@ impl<'de> ::serde::Deserialize<'de> for QuakePlace {
             })
     }
 }
-#[doc = "GET /quakes's query parameters, as one object: the service reads each as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property. Every filter is optional; together they narrow the list."]
+#[doc = "GET /recent's query parameters, as one object: the service reads each as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property. Every filter is optional; together they narrow the list."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default)]
 pub struct QuakeQuery {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]

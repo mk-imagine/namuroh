@@ -10,13 +10,13 @@ info:
     Survey". For demonstration and entertainment purposes only, not for
     safety decisions. The shapes are in contract.json (ADR 0008). Paths are
     as the service serves them; the gateway forwards /api/quakes/{path} to
-    them, and GET /quakes with no token, signed in or not (PUBLIC_READS).
+    them, and GET /recent with no token, signed in or not (PUBLIC_READS).
     Every other operation, when there is one, needs a token for the quakes
     audience (ADR 0007).
 security:
   - bearer: []
 paths:
-  /quakes:
+  /recent:
     get:
       operationId: listQuakes
       summary: Recent quakes, newest first, filtered by magnitude, a box and time. Public.

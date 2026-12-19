@@ -4,7 +4,7 @@
   "description": "Quake watch (Phase 2, Stage 3): recent earthquakes from the U.S. Geological Survey's public GeoJSON feed (earthquake.usgs.gov, the past day's quakes of magnitude 2.5 and up), fetched every 15 minutes and kept 30 days. Data: U.S. Geological Survey, in the U.S. public domain; credit \"U.S. Geological Survey\". For demonstration and entertainment purposes only, not for safety decisions. Schemas stay open: readers ignore fields they don't know.",
   "$defs": {
     "QuakeQuery": {
-      "description": "GET /quakes's query parameters, as one object: the service reads each as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property. Every filter is optional; together they narrow the list.",
+      "description": "GET /recent's query parameters, as one object: the service reads each as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property. Every filter is optional; together they narrow the list.",
       "type": "object",
       "properties": {
         "min_magnitude": { "type": "number", "minimum": -2, "maximum": 10, "description": "Only quakes of at least this magnitude. A quake with no magnitude yet never matches.", "examples": [4.5] },

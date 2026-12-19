@@ -1,4 +1,4 @@
-//! The routes. `GET /quakes` (and HEAD) is public: the gateway forwards it
+//! The routes. `GET /recent` (and HEAD) is public: the gateway forwards it
 //! with no token (PUBLIC_READS, ADR 0020), and the service reads none. Every
 //! other path answers 401, as pages' do without a valid token, so a caller
 //! learns nothing about which paths exist; this slice has no token check,
@@ -26,12 +26,12 @@ pub struct App {
     pub contract: Contract,
 }
 
-/// GET /quakes's page size with no `limit`.
+/// GET /recent's page size with no `limit`.
 pub const DEFAULT_LIMIT: u64 = 100;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/quakes", get(quakes))
+        .route("/recent", get(recent))
         .fallback(|| async { error(StatusCode::UNAUTHORIZED, "unauthorized") })
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(app)
@@ -89,7 +89,7 @@ pub fn filter(contract: &Contract, raw: Option<&str>) -> Result<Filter, String> 
     })
 }
 
-async fn quakes(State(app): State<Arc<App>>, RawQuery(raw): RawQuery) -> Response {
+async fn recent(State(app): State<Arc<App>>, RawQuery(raw): RawQuery) -> Response {
     let f = match filter(&app.contract, raw.as_deref()) {
         Ok(f) => f,
         Err(why) => return error(StatusCode::BAD_REQUEST, &why),

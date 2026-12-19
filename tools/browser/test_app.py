@@ -257,14 +257,14 @@ def test_public_page_through_the_gateway(browser: Browser):
 
 def test_quakes_are_public_through_the_gateway(browser: Browser):
     """Quake watch's list is public (Stage 3, slice 1): the gateway forwards
-    GET /api/quakes/quakes, query and all, with no session and no token, and
+    GET /api/quakes/recent, query and all, with no session and no token, and
     the job has filled it from the stand-in feed (never USGS). Every other
     path of the service is the gateway's 401, signed out: the public read is
-    /quakes alone, not /* (ADR 0020)."""
+    /recent alone, not /* (ADR 0020); the old path, /quakes, is unknown."""
     ctx = browser.new_context(ignore_https_errors=True)
     deadline = time.monotonic() + 60
     while True:
-        r = ctx.request.get(f"{SITE}/api/quakes/quakes?limit=5", max_redirects=0)
+        r = ctx.request.get(f"{SITE}/api/quakes/recent?limit=5", max_redirects=0)
         assert r.status == 200 and r.headers["content-type"] == "application/json", (r.status, r.text())
         body = r.json()
         if body.get("as_of") or time.monotonic() > deadline:
@@ -274,20 +274,21 @@ def test_quakes_are_public_through_the_gateway(browser: Browser):
     assert len(body["quakes"]) == 5 and body["next"], body
     assert r.headers["cache-control"] == "public, max-age=60", r.headers
     assert "set-cookie" not in r.headers, r.headers
-    nxt = ctx.request.get(f"{SITE}/api/quakes/quakes?limit=5&cursor={body['next']}").json()
+    nxt = ctx.request.get(f"{SITE}/api/quakes/recent?limit=5&cursor={body['next']}").json()
     assert {q["id"] for q in nxt["quakes"]}.isdisjoint(q["id"] for q in body["quakes"]), nxt
-    big = ctx.request.get(f"{SITE}/api/quakes/quakes?min_magnitude=4.5&limit=500").json()
+    big = ctx.request.get(f"{SITE}/api/quakes/recent?min_magnitude=4.5&limit=500").json()
     assert big["quakes"] and all(q["magnitude"] >= 4.5 for q in big["quakes"]), big
-    assert ctx.request.head(f"{SITE}/api/quakes/quakes").status == 200
-    bad = ctx.request.get(f"{SITE}/api/quakes/quakes?limit=501", max_redirects=0)
+    assert ctx.request.head(f"{SITE}/api/quakes/recent").status == 200
+    bad = ctx.request.get(f"{SITE}/api/quakes/recent?limit=501", max_redirects=0)
     assert bad.status == 400 and "error" in bad.json(), (bad.status, bad.text())
     not_signed_in = {"error": "not signed in"}
-    for path in ("/api/quakes/quakes/x", "/api/quakes/places", "/api/quakes/feed",
-                 "/api/quakes/places/1/quakes", "/api/quakes/quakes/../feed"):
+    for path in ("/api/quakes/quakes", "/api/quakes/recent/x", "/api/quakes/places",
+                 "/api/quakes/feed", "/api/quakes/places/1/recent",
+                 "/api/quakes/recent/../feed"):
         r = ctx.request.get(f"{SITE}{path}", max_redirects=0)
         assert r.status == 401 and r.json() == not_signed_in, (path, r.status, r.text())
     for method in ("POST", "PUT", "DELETE"):
-        r = ctx.request.fetch(f"{SITE}/api/quakes/quakes", method=method, max_redirects=0,
+        r = ctx.request.fetch(f"{SITE}/api/quakes/recent", method=method, max_redirects=0,
                               headers={"Origin": SITE})
         assert r.status == 401 and r.json() == not_signed_in, (method, r.status, r.text())
     ctx.close()
