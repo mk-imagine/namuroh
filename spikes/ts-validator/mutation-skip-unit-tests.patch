@@ -1,0 +1,12 @@
+--- a/services/pages/Dockerfile
++++ b/services/pages/Dockerfile
+@@ -33,7 +33,8 @@
+ COPY test-db/ test-db/
+ COPY --from=gen /gen/contract/contract.ts contract/contract.ts
+ COPY --from=contract contract.json contract/contract.json
+-RUN tsc -p tsconfig.json && node --test --test-reporter=spec test/
++# MUTATION (#48 spike): the unit tests catch the mutation, so they are skipped to reach the conformance suite.
++RUN tsc -p tsconfig.json && (node --test --test-reporter=spec test/ || true)
+ 
+ FROM test AS test-db
+ ENTRYPOINT ["node", "--test", "--test-reporter=spec", "--test-concurrency=1", "test-db/"]

@@ -1,0 +1,4 @@
+tools/conformance/run.sh pages, 2026-12-19, with mutation-no-body-check.patch and mutation-skip-unit-tests.patch applied
+20 of 221 failed, all in test_bodies.py, the same 20 as with every Ajv check off:
+  17 answered 500, 2 answered 200 and 1 answered 201 (the 3 saved, as above)
+The log held none of the 353 tokens the suite sent.

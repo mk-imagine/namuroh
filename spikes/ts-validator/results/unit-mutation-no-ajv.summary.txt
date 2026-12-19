@@ -1,0 +1,20 @@
+  ✖ answers 400 for a slug that breaks the contract, on every method, without asking the store (7.31187ms)
+  ✖ answers 400 for a slug that breaks the contract, reserved ones included, without asking the store (4.661074ms)
+  ✖ doesn't call the renderer for a refused write (24.403527ms)
+  ✖ pages through more than 200, each page once, and refuses an after that isn't a slug (400) (9.061468ms)
+  ✖ refuses a body that breaks the contract (400), whatever the conditions, and writes nothing (13.332662ms)
+  ✖ renders again on request, for the admin group, changing no page: POST /all/{slug}/render (17.704337ms)
+ℹ fail 6
+ℹ pass 29
+ℹ tests 35
+✖ GET /published, the list, public (17.948496ms)
+✖ GET /published/{slug}, public (536.972812ms)
+✖ answers 400 for a slug that breaks the contract, on every method, without asking the store (7.31187ms)
+✖ answers 400 for a slug that breaks the contract, reserved ones included, without asking the store (4.661074ms)
+✖ doesn't call the renderer for a refused write (24.403527ms)
+✖ editing, /all/{slug}, for the admin group (258.0887ms)
+✖ failing tests:
+✖ pages through more than 200, each page once, and refuses an after that isn't a slug (400) (9.061468ms)
+✖ refuses a body that breaks the contract (400), whatever the conditions, and writes nothing (13.332662ms)
+✖ rendering after a save (ADR 0019) (89.815442ms)
+✖ renders again on request, for the admin group, changing no page: POST /all/{slug}/render (17.704337ms)

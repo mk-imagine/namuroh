@@ -1,0 +1,7 @@
+tools/conformance/run.sh pages, unchanged, 2026-12-19: 221 passed, 0 failed
+  test_auth: 116 passed
+  test_bodies: 25 passed
+  test_conditional: 5 passed
+  test_public: 70 passed
+  test_responses: 5 passed
+ok: pages's log holds none of the 353 tokens the suite sent

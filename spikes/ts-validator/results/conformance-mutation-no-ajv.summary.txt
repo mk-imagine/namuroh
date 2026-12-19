@@ -1,0 +1,14 @@
+tools/conformance/run.sh pages, 2026-12-19, with mutation-no-ajv.patch and mutation-skip-unit-tests.patch applied
+85 of 221 failed; the log held none of the 353 tokens the suite sent.
+
+test_bodies.py, 20 of 25 failed (null, not JSON, two values, an empty body and the unknown field passed):
+  17 answered 500 (the database refused): an array, a string, each of the 4 fields missing or null,
+     title/description/markdown shorter than 1, title longer than 200, description longer than 300,
+     markdown and published of the wrong type
+  3 were saved: title of the wrong type (5) 201, answering "title": 5; description of the wrong type (5) 200;
+     markdown longer than 200000 200
+test_public.py, 65 path-parameter checks failed (5 routes x 13 values: ABOUT or A-NEW-PAGE, 65 characters, 11 reserved slugs):
+  PUT /all/{reserved} answered 201 for all 11 reserved slugs: each was saved and published
+  DELETE /all/{reserved} and POST /all/{slug}/render answered 200 ("rendered": false: the renderer's own slug check refused them)
+  GET /published/{slug} and GET /all/{slug} answered 404 instead of 400
+  answers by status over the 65: 200 x24, 201 x11, 404 x28, 500 x2 (the database's slug check constraint)
