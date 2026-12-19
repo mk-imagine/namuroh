@@ -1,0 +1,43 @@
+/* Frames and columns: pages read in a column of about 70ch; the admin area
+   uses the wide frame. */
+@layer layout {
+  #app {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100vh;
+  }
+
+  .site-header > .frame,
+  main {
+    inline-size: min(100% - 2 * var(--gutter), var(--frame-wide));
+    margin-inline: auto;
+  }
+
+  main {
+    flex: 1;
+    padding-block: var(--space-7) var(--space-8);
+  }
+
+  /* A page, the home page, the not-found page, a notice: one readable column. */
+  main > * {
+    max-inline-size: var(--measure);
+    margin-inline: auto;
+  }
+  main > * + * { margin-block-start: var(--space-4); }
+
+  /* The admin area uses the whole frame. */
+  main > #admin { max-inline-size: none; }
+
+  /* The editor beside its preview; stacked on narrow screens. */
+  .editor-layout {
+    display: grid;
+    gap: var(--space-6);
+    align-items: start;
+  }
+  @media (min-width: 64rem) {
+    .editor-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    /* The delete confirmation stays under the form, beside the preview. */
+    .editor-layout > :is(#editor, #confirm-delete) { grid-column: 1; }
+    .editor-layout > #preview { grid-column: 2; grid-row: 1 / span 2; }
+  }
+}

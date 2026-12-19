@@ -1,6 +1,6 @@
 # ADR 0019: Pre-rendering published pages
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0020:** the pages service's paths. **Revised 2026-12-18** (proposed and accepted the same day): pre-rendering, the third slice (#199). The published list, how a save reports its render, a re-render on request, the renderer's network, DELETE's answer, and a healthcheck that writes no log line (the pages service and whoami). Revises ADR 0020 (the routes table: DELETE answers 200; two routes added) and resolves its Open item, "Rendering on publish".
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0020:** the pages service's paths. **Revised 2026-12-18** (proposed and accepted the same day): pre-rendering, the third slice (#199). The published list, how a save reports its render, a re-render on request, the renderer's network, DELETE's answer, and a healthcheck that writes no log line (the pages service and whoami). Revises ADR 0020 (the routes table: DELETE answers 200; two routes added) and resolves its Open item, "Rendering on publish". **Revised 2026-12-19 by ADR 0023:** every file links the site's stylesheet, and none carries a `style` attribute.
 **Spike:** prerender. Results in `spikes/prerender/README.md`.
 **Revises:** ADR 0018's Open section, "Pre-rendering at publish time" (#195).
 
@@ -36,6 +36,11 @@ The Phase 2 plan pre-renders pages, and later blog posts, when they are publishe
 - The app's first render uses it, with no fetch.
 - **Once running, the app fetches a page's Markdown** (`GET /api/pages/published/{slug}`) and renders it with the same components as the renderer, so the two can't drift. This costs marked in the browser: the script is 27 kB gzipped, against 8.6 kB without it.
 - **Why not pre-rendered fragments:** two render paths in the browser (injected HTML, and demonstrations mounted into it by query), and a service's HTML put straight into the page.
+
+**Every file links the site's stylesheet, and carries no inline style** (ADR 0023).
+- The stylesheet's `<link>` comes from Vite's built `index.html`, the template every file is rendered from, so the app's own routes, the shell, the not-found file and each published page link the same hashed file. The kept assets (above) cover an older release's stylesheet too.
+- No component rendered on the server uses Preact's `style` prop: it would be written as a `style` attribute, which the CSP refuses. Dynamic styles are set after hydration, through the CSSOM, or by classes.
+- `renderDocument` refuses a document whose template links no stylesheet, or whose HTML has a `style` attribute, so neither the build nor the renderer writes one.
 
 **Markdown is rendered to Preact elements.**
 - marked tokenizes; the app maps tokens to elements.

@@ -5,6 +5,7 @@
 import { Lexer, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import "./markdown.css";
 
 const SAFE_HREF = /^(?:https?:|mailto:|\/(?!\/)|#)/i;
 

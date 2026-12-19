@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- A negative control for the CSP check: an inline <style> and a style
+     attribute, which default-src 'self' must refuse. If the browser reports
+     no violation here, the header isn't being enforced and a clean result on
+     the real screens would mean nothing. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CSP control</title>
+    <style>body { background: red; }</style>
+  </head>
+  <body>
+    <p style="color: red">If this is red, inline styles were allowed.</p>
+  </body>
+</html>

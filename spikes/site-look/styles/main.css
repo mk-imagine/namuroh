@@ -1,0 +1,18 @@
+/* The entry stylesheet. The first statement fixes the layers' order for
+   everything after it, whatever order the files arrive in: a later layer
+   wins over an earlier one, whatever the specificity. In the app this file
+   is imported first by main.tsx, so the order statement leads the bundle;
+   here, in the static spike, it pulls the other files in with @import. */
+@layer reset, tokens, base, layout, components, utilities;
+
+@import url("reset.css");
+@import url("base.css");
+@import url("layout.css");
+@import url("components/seal.css");
+@import url("components/nav.css");
+@import url("components/prose.css");
+@import url("components/button.css");
+@import url("components/field.css");
+@import url("components/notice.css");
+@import url("components/editor.css");
+@import url("utilities.css");

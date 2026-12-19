@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>About · namuroh</title>
+    <link rel="stylesheet" href="../styles/main.css" />
+    <link rel="stylesheet" href="tokens.css" />
+  </head>
+  <body>
+{{HEADER}}
+    <main>
+      <article id="page">
+        <h1>About</h1>
+        <p>namuroh is a personal site and a small workshop: notes on computational neuroscience, the learning algorithms brains might run, and the services that keep this place going, written in several languages. 나무 means tree. Trees grow slowly, from many rings, and the ones on the ridge grow bent by the wind and keep going.</p>
+        <p>Everything here is built in the open, to be taught from and learned from. If something is unclear, that is a bug in the writing; <a href="/contact">tell me</a> and I will fix it.</p>
+        <h2>What you will find</h2>
+        <ul>
+          <li>Worked notes on plasticity rules, from Hebb to three-factor learning.</li>
+          <li>Small demonstrations that run in the page, such as the quake watch.</li>
+          <li>How the site itself is built: its decisions, recorded as <code>ADR</code>s.</li>
+        </ul>
+        <h2>A rule, in code</h2>
+        <p>The simplest Hebbian update strengthens a weight when both sides fire together:</p>
+        <pre><code>def hebb(w, pre, post, lr=0.01):
+    """Cells that fire together wire together."""
+    return w + lr * pre * post</code></pre>
+        <blockquote>
+          <p>When an axon of cell A is near enough to excite a cell B and repeatedly or persistently takes part in firing it, some growth process or metabolic change takes place in one or both cells.</p>
+        </blockquote>
+        <p>The rest is perseverance: one ring at a time.</p>
+      </article>
+    </main>
+  </body>
+</html>

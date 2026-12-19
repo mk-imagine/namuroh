@@ -1,0 +1,3332 @@
+{
+  "a": {
+    "name": "Hanji and ink",
+    "colors": {
+      "light": {
+        "bg": "#f8f3eb",
+        "surface": "#eee7dc",
+        "rule": "#ccc3b5",
+        "border": "#767471",
+        "text": "#272117",
+        "muted": "#5d574d",
+        "link": "#96372d",
+        "link-hover": "#6b1f18",
+        "accent": "#96372d",
+        "on-accent": "#fbf8f3",
+        "focus": "#af3d32",
+        "seal": "#a43c31",
+        "on-seal": "#f9f4ee",
+        "error-bg": "#ffe4e0",
+        "error-text": "#68231c",
+        "ok": "#3a5351"
+      },
+      "dark": {
+        "bg": "#1b1812",
+        "surface": "#26221b",
+        "rule": "#423c34",
+        "border": "#7b7a76",
+        "text": "#e8e0d4",
+        "muted": "#b2aa9d",
+        "link": "#ea998d",
+        "link-hover": "#f6c3bb",
+        "accent": "#e1897d",
+        "on-accent": "#191610",
+        "focus": "#f49385",
+        "seal": "#a7463b",
+        "on-seal": "#f5f1ea",
+        "error-bg": "#3e1f1a",
+        "error-text": "#f6c3bb",
+        "ok": "#a5c5c3"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "surface": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "rule": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "border": [
+        "#6b6a67",
+        "5.jpg, distant mountain ink wash"
+      ],
+      "text": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "muted": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "link": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "link-hover": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "accent": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-accent": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "surface": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "rule": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "border": [
+        "#6b6a67",
+        "5.jpg, distant mountain ink wash"
+      ],
+      "text": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "muted": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "link": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "link-hover": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "accent": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-accent": [
+        "#2d271d",
+        "5.jpg, darkest strokes of the calligraphy"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bfb5a5",
+        "5.jpg, open paper above the mountains"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#272117",
+        "bg": "#f8f3eb",
+        "ratio": 14.44,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#272117",
+        "bg": "#eee7dc",
+        "ratio": 12.99,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#5d574d",
+        "bg": "#f8f3eb",
+        "ratio": 6.48,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#5d574d",
+        "bg": "#eee7dc",
+        "ratio": 5.82,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#96372d",
+        "bg": "#f8f3eb",
+        "ratio": 6.6,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#96372d",
+        "bg": "#eee7dc",
+        "ratio": 5.93,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#6b1f18",
+        "bg": "#f8f3eb",
+        "ratio": 10.36,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#fbf8f3",
+        "bg": "#96372d",
+        "ratio": 6.88,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#96372d",
+        "bg": "#f8f3eb",
+        "ratio": 6.6,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#767471",
+        "bg": "#f8f3eb",
+        "ratio": 4.22,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#af3d32",
+        "bg": "#f8f3eb",
+        "ratio": 5.38,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#af3d32",
+        "bg": "#eee7dc",
+        "ratio": 4.84,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f9f4ee",
+        "bg": "#a43c31",
+        "ratio": 5.87,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#68231c",
+        "bg": "#ffe4e0",
+        "ratio": 9.44,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#3a5351",
+        "bg": "#f8f3eb",
+        "ratio": 7.5,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#3a5351",
+        "bg": "#eee7dc",
+        "ratio": 6.74,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#af3d32",
+        "bg": "#ffe4e0",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#96372d",
+        "bg": "#ffe4e0",
+        "ratio": 6.05,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#e8e0d4",
+        "bg": "#1b1812",
+        "ratio": 13.53,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#e8e0d4",
+        "bg": "#26221b",
+        "ratio": 12.09,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#b2aa9d",
+        "bg": "#1b1812",
+        "ratio": 7.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#b2aa9d",
+        "bg": "#26221b",
+        "ratio": 6.88,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#ea998d",
+        "bg": "#1b1812",
+        "ratio": 7.96,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#ea998d",
+        "bg": "#26221b",
+        "ratio": 7.11,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#f6c3bb",
+        "bg": "#1b1812",
+        "ratio": 11.33,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#191610",
+        "bg": "#e1897d",
+        "ratio": 6.94,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#e1897d",
+        "bg": "#1b1812",
+        "ratio": 6.81,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#7b7a76",
+        "bg": "#1b1812",
+        "ratio": 4.12,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#f49385",
+        "bg": "#1b1812",
+        "ratio": 7.89,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#f49385",
+        "bg": "#26221b",
+        "ratio": 7.05,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f5f1ea",
+        "bg": "#a7463b",
+        "ratio": 5.21,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#3e1f1a",
+        "ratio": 9.49,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a5c5c3",
+        "bg": "#1b1812",
+        "ratio": 9.59,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a5c5c3",
+        "bg": "#26221b",
+        "ratio": 8.57,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#f49385",
+        "bg": "#3e1f1a",
+        "ratio": 6.61,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#ea998d",
+        "bg": "#3e1f1a",
+        "ratio": 6.67,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#96372d",
+        "bg": "#68231c",
+        "ratio": 0.1,
+        "need": 60,
+        "pass": false
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#ea998d",
+        "bg": "#f6c3bb",
+        "ratio": 0.2,
+        "need": 60,
+        "pass": false
+      }
+    ]
+  },
+  "b": {
+    "name": "Mineral",
+    "colors": {
+      "light": {
+        "bg": "#fbf2e6",
+        "surface": "#f1e6d7",
+        "rule": "#d3c5b2",
+        "border": "#627981",
+        "text": "#312413",
+        "muted": "#665849",
+        "link": "#1b6176",
+        "link-hover": "#34582c",
+        "accent": "#395d32",
+        "on-accent": "#fcf8f1",
+        "focus": "#18748e",
+        "seal": "#a04035",
+        "on-seal": "#faf4ec",
+        "error-bg": "#ffe4e0",
+        "error-text": "#6e2921",
+        "ok": "#34582c"
+      },
+      "dark": {
+        "bg": "#0f1d22",
+        "surface": "#17282e",
+        "rule": "#2e434b",
+        "border": "#668692",
+        "text": "#ece3d6",
+        "muted": "#baafa0",
+        "link": "#8bc8df",
+        "link-hover": "#b5dfad",
+        "accent": "#92c089",
+        "on-accent": "#0c181d",
+        "focus": "#a1d597",
+        "seal": "#ad4c41",
+        "on-seal": "#f7f1e9",
+        "error-bg": "#41211d",
+        "error-text": "#f6c3bb",
+        "ok": "#a9d1a0"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "surface": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "rule": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "muted": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ],
+      "accent": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ],
+      "on-accent": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "focus": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "surface": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "rule": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "muted": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ],
+      "accent": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ],
+      "on-accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "focus": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#312413",
+        "bg": "#fbf2e6",
+        "ratio": 13.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#312413",
+        "bg": "#f1e6d7",
+        "ratio": 12.24,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#665849",
+        "bg": "#fbf2e6",
+        "ratio": 6.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#665849",
+        "bg": "#f1e6d7",
+        "ratio": 5.57,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#1b6176",
+        "bg": "#fbf2e6",
+        "ratio": 6.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#1b6176",
+        "bg": "#f1e6d7",
+        "ratio": 5.65,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#34582c",
+        "bg": "#fbf2e6",
+        "ratio": 7.35,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#fcf8f1",
+        "bg": "#395d32",
+        "ratio": 7.12,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#395d32",
+        "bg": "#fbf2e6",
+        "ratio": 6.8,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#627981",
+        "bg": "#fbf2e6",
+        "ratio": 4.14,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#18748e",
+        "bg": "#fbf2e6",
+        "ratio": 4.82,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#18748e",
+        "bg": "#f1e6d7",
+        "ratio": 4.34,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#faf4ec",
+        "bg": "#a04035",
+        "ratio": 5.86,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#6e2921",
+        "bg": "#ffe4e0",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#34582c",
+        "bg": "#fbf2e6",
+        "ratio": 7.35,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#34582c",
+        "bg": "#f1e6d7",
+        "ratio": 6.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#18748e",
+        "bg": "#ffe4e0",
+        "ratio": 4.44,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#1b6176",
+        "bg": "#ffe4e0",
+        "ratio": 5.77,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#ece3d6",
+        "bg": "#0f1d22",
+        "ratio": 13.55,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#ece3d6",
+        "bg": "#17282e",
+        "ratio": 11.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#baafa0",
+        "bg": "#0f1d22",
+        "ratio": 7.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#baafa0",
+        "bg": "#17282e",
+        "ratio": 7.05,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#8bc8df",
+        "bg": "#0f1d22",
+        "ratio": 9.37,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#8bc8df",
+        "bg": "#17282e",
+        "ratio": 8.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#b5dfad",
+        "bg": "#0f1d22",
+        "ratio": 11.58,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#0c181d",
+        "bg": "#92c089",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#92c089",
+        "bg": "#0f1d22",
+        "ratio": 8.3,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#668692",
+        "bg": "#0f1d22",
+        "ratio": 4.42,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#a1d597",
+        "bg": "#0f1d22",
+        "ratio": 10.24,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#a1d597",
+        "bg": "#17282e",
+        "ratio": 9.05,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f7f1e9",
+        "bg": "#ad4c41",
+        "ratio": 4.81,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#41211d",
+        "ratio": 9.21,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a9d1a0",
+        "bg": "#0f1d22",
+        "ratio": 10.1,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a9d1a0",
+        "bg": "#17282e",
+        "ratio": 8.93,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#a1d597",
+        "bg": "#41211d",
+        "ratio": 8.55,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#8bc8df",
+        "bg": "#41211d",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#1b6176",
+        "bg": "#6e2921",
+        "ratio": 166.9,
+        "need": 60,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#8bc8df",
+        "bg": "#f6c3bb",
+        "ratio": 165.1,
+        "need": 60,
+        "pass": true
+      }
+    ]
+  },
+  "c": {
+    "name": "Stone and pine, on manuscript paper",
+    "colors": {
+      "light": {
+        "bg": "#f5f6f0",
+        "surface": "#e9ebe2",
+        "rule": "#c6d5d3",
+        "border": "#657674",
+        "text": "#211f18",
+        "muted": "#5a5851",
+        "link": "#335b58",
+        "link-hover": "#272419",
+        "accent": "#2d4f4d",
+        "on-accent": "#f8f9f4",
+        "focus": "#af3d32",
+        "seal": "#a43c31",
+        "on-seal": "#f5f6f0",
+        "error-bg": "#ffe4e0",
+        "error-text": "#6e2921",
+        "ok": "#325452"
+      },
+      "dark": {
+        "bg": "#141b1a",
+        "surface": "#1e2625",
+        "rule": "#303a3a",
+        "border": "#738483",
+        "text": "#e4e5df",
+        "muted": "#adafa8",
+        "link": "#a3cecb",
+        "link-hover": "#f1f2ed",
+        "accent": "#9dc7c4",
+        "on-accent": "#171612",
+        "focus": "#ed8c7f",
+        "seal": "#ad4c41",
+        "on-seal": "#f1f2ed",
+        "error-bg": "#3e1f1a",
+        "error-text": "#f6c3bb",
+        "ok": "#a3cecb"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "surface": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "rule": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "border": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "text": [
+        "#38362e",
+        "5.jpg, pine needles"
+      ],
+      "muted": [
+        "#38362e",
+        "5.jpg, pine needles"
+      ],
+      "link": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "link-hover": [
+        "#38362e",
+        "5.jpg, pine needles"
+      ],
+      "accent": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "on-accent": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "surface": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "rule": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "border": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "text": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "muted": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "link": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "link-hover": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "accent": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "on-accent": [
+        "#6b6a67",
+        "5.jpg, distant mountain ink wash"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#e8eae0",
+        "5.jpg, the mounting paper's border"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#211f18",
+        "bg": "#f5f6f0",
+        "ratio": 15.17,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#211f18",
+        "bg": "#e9ebe2",
+        "ratio": 13.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#5a5851",
+        "bg": "#f5f6f0",
+        "ratio": 6.55,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#5a5851",
+        "bg": "#e9ebe2",
+        "ratio": 5.92,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#335b58",
+        "bg": "#f5f6f0",
+        "ratio": 6.96,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#335b58",
+        "bg": "#e9ebe2",
+        "ratio": 6.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#272419",
+        "bg": "#f5f6f0",
+        "ratio": 14.29,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#f8f9f4",
+        "bg": "#2d4f4d",
+        "ratio": 8.49,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#2d4f4d",
+        "bg": "#f5f6f0",
+        "ratio": 8.27,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#657674",
+        "bg": "#f5f6f0",
+        "ratio": 4.39,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#af3d32",
+        "bg": "#f5f6f0",
+        "ratio": 5.46,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#af3d32",
+        "bg": "#e9ebe2",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f5f6f0",
+        "bg": "#a43c31",
+        "ratio": 5.91,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#6e2921",
+        "bg": "#ffe4e0",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#325452",
+        "bg": "#f5f6f0",
+        "ratio": 7.65,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#325452",
+        "bg": "#e9ebe2",
+        "ratio": 6.91,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#af3d32",
+        "bg": "#ffe4e0",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#335b58",
+        "bg": "#ffe4e0",
+        "ratio": 6.27,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#e4e5df",
+        "bg": "#141b1a",
+        "ratio": 13.79,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#e4e5df",
+        "bg": "#1e2625",
+        "ratio": 12.19,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#adafa8",
+        "bg": "#141b1a",
+        "ratio": 7.89,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#adafa8",
+        "bg": "#1e2625",
+        "ratio": 6.97,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#a3cecb",
+        "bg": "#141b1a",
+        "ratio": 10.19,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#a3cecb",
+        "bg": "#1e2625",
+        "ratio": 9.01,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#f1f2ed",
+        "bg": "#141b1a",
+        "ratio": 15.53,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#171612",
+        "bg": "#9dc7c4",
+        "ratio": 9.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#9dc7c4",
+        "bg": "#141b1a",
+        "ratio": 9.49,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#738483",
+        "bg": "#141b1a",
+        "ratio": 4.46,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#ed8c7f",
+        "bg": "#141b1a",
+        "ratio": 7.21,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#ed8c7f",
+        "bg": "#1e2625",
+        "ratio": 6.37,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f1f2ed",
+        "bg": "#ad4c41",
+        "ratio": 4.8,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#3e1f1a",
+        "ratio": 9.49,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a3cecb",
+        "bg": "#141b1a",
+        "ratio": 10.19,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a3cecb",
+        "bg": "#1e2625",
+        "ratio": 9.01,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#ed8c7f",
+        "bg": "#3e1f1a",
+        "ratio": 6.12,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#a3cecb",
+        "bg": "#3e1f1a",
+        "ratio": 8.65,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#335b58",
+        "bg": "#6e2921",
+        "ratio": 160.3,
+        "need": 60,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#a3cecb",
+        "bg": "#f6c3bb",
+        "ratio": 162.4,
+        "need": 60,
+        "pass": true
+      }
+    ]
+  },
+  "d": {
+    "name": "Silk, azurite and seal (the blend)",
+    "colors": {
+      "light": {
+        "bg": "#fbf2e6",
+        "surface": "#f1e6d7",
+        "rule": "#d3c5b2",
+        "border": "#627981",
+        "text": "#312413",
+        "muted": "#665849",
+        "link": "#1b6176",
+        "link-hover": "#004153",
+        "accent": "#145569",
+        "on-accent": "#fcf8f1",
+        "focus": "#af3d32",
+        "seal": "#a04035",
+        "on-seal": "#faf4ec",
+        "error-bg": "#ffe4e0",
+        "error-text": "#6e2921",
+        "ok": "#34582c"
+      },
+      "dark": {
+        "bg": "#0f1d22",
+        "surface": "#17282e",
+        "rule": "#2e434b",
+        "border": "#668692",
+        "text": "#ece3d6",
+        "muted": "#baafa0",
+        "link": "#8bc8df",
+        "link-hover": "#bce2f1",
+        "accent": "#85c2d8",
+        "on-accent": "#0c181d",
+        "focus": "#ed8c7f",
+        "seal": "#ad4c41",
+        "on-seal": "#f7f1e9",
+        "error-bg": "#41211d",
+        "error-text": "#f6c3bb",
+        "ok": "#a9d1a0"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "surface": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "rule": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "muted": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "on-accent": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "surface": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "rule": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "muted": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "on-accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#312413",
+        "bg": "#fbf2e6",
+        "ratio": 13.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#312413",
+        "bg": "#f1e6d7",
+        "ratio": 12.24,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#665849",
+        "bg": "#fbf2e6",
+        "ratio": 6.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#665849",
+        "bg": "#f1e6d7",
+        "ratio": 5.57,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#1b6176",
+        "bg": "#fbf2e6",
+        "ratio": 6.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#1b6176",
+        "bg": "#f1e6d7",
+        "ratio": 5.65,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#004153",
+        "bg": "#fbf2e6",
+        "ratio": 10.07,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#fcf8f1",
+        "bg": "#145569",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#145569",
+        "bg": "#fbf2e6",
+        "ratio": 7.48,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#627981",
+        "bg": "#fbf2e6",
+        "ratio": 4.14,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#af3d32",
+        "bg": "#fbf2e6",
+        "ratio": 5.36,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#af3d32",
+        "bg": "#f1e6d7",
+        "ratio": 4.82,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#faf4ec",
+        "bg": "#a04035",
+        "ratio": 5.86,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#6e2921",
+        "bg": "#ffe4e0",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#34582c",
+        "bg": "#fbf2e6",
+        "ratio": 7.35,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#34582c",
+        "bg": "#f1e6d7",
+        "ratio": 6.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#af3d32",
+        "bg": "#ffe4e0",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#1b6176",
+        "bg": "#ffe4e0",
+        "ratio": 5.77,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#ece3d6",
+        "bg": "#0f1d22",
+        "ratio": 13.55,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#ece3d6",
+        "bg": "#17282e",
+        "ratio": 11.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#baafa0",
+        "bg": "#0f1d22",
+        "ratio": 7.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#baafa0",
+        "bg": "#17282e",
+        "ratio": 7.05,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#8bc8df",
+        "bg": "#0f1d22",
+        "ratio": 9.37,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#8bc8df",
+        "bg": "#17282e",
+        "ratio": 8.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#bce2f1",
+        "bg": "#0f1d22",
+        "ratio": 12.54,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#0c181d",
+        "bg": "#85c2d8",
+        "ratio": 9.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#85c2d8",
+        "bg": "#0f1d22",
+        "ratio": 8.78,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#668692",
+        "bg": "#0f1d22",
+        "ratio": 4.42,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#ed8c7f",
+        "bg": "#0f1d22",
+        "ratio": 7.1,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#ed8c7f",
+        "bg": "#17282e",
+        "ratio": 6.28,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f7f1e9",
+        "bg": "#ad4c41",
+        "ratio": 4.81,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#41211d",
+        "ratio": 9.21,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a9d1a0",
+        "bg": "#0f1d22",
+        "ratio": 10.1,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a9d1a0",
+        "bg": "#17282e",
+        "ratio": 8.93,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#ed8c7f",
+        "bg": "#41211d",
+        "ratio": 5.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#8bc8df",
+        "bg": "#41211d",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#1b6176",
+        "bg": "#6e2921",
+        "ratio": 166.9,
+        "need": 60,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#8bc8df",
+        "bg": "#f6c3bb",
+        "ratio": 165.1,
+        "need": 60,
+        "pass": true
+      }
+    ]
+  },
+  "d-stone": {
+    "name": "D with stone blue-green links",
+    "colors": {
+      "light": {
+        "bg": "#fbf2e6",
+        "surface": "#f1e6d7",
+        "rule": "#d3c5b2",
+        "border": "#657674",
+        "text": "#312413",
+        "muted": "#665849",
+        "link": "#335b58",
+        "link-hover": "#1a3c3a",
+        "accent": "#2d4f4d",
+        "on-accent": "#fcf8f1",
+        "focus": "#af3d32",
+        "seal": "#a04035",
+        "on-seal": "#faf4ec",
+        "error-bg": "#ffe4e0",
+        "error-text": "#6e2921",
+        "ok": "#34582c"
+      },
+      "dark": {
+        "bg": "#0f1d22",
+        "surface": "#17282e",
+        "rule": "#2e434b",
+        "border": "#668692",
+        "text": "#ece3d6",
+        "muted": "#baafa0",
+        "link": "#8bc8df",
+        "link-hover": "#bce2f1",
+        "accent": "#85c2d8",
+        "on-accent": "#0c181d",
+        "focus": "#ed8c7f",
+        "seal": "#ad4c41",
+        "on-seal": "#f7f1e9",
+        "error-bg": "#41211d",
+        "error-text": "#f6c3bb",
+        "ok": "#a9d1a0"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "surface": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "rule": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "border": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "text": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "muted": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "link": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "link-hover": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "accent": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "on-accent": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "surface": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "rule": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "muted": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "on-accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#312413",
+        "bg": "#fbf2e6",
+        "ratio": 13.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#312413",
+        "bg": "#f1e6d7",
+        "ratio": 12.24,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#665849",
+        "bg": "#fbf2e6",
+        "ratio": 6.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#665849",
+        "bg": "#f1e6d7",
+        "ratio": 5.57,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#335b58",
+        "bg": "#fbf2e6",
+        "ratio": 6.82,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#335b58",
+        "bg": "#f1e6d7",
+        "ratio": 6.13,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#1a3c3a",
+        "bg": "#fbf2e6",
+        "ratio": 10.82,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#fcf8f1",
+        "bg": "#2d4f4d",
+        "ratio": 8.49,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#2d4f4d",
+        "bg": "#fbf2e6",
+        "ratio": 8.11,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#657674",
+        "bg": "#fbf2e6",
+        "ratio": 4.31,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#af3d32",
+        "bg": "#fbf2e6",
+        "ratio": 5.36,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#af3d32",
+        "bg": "#f1e6d7",
+        "ratio": 4.82,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#faf4ec",
+        "bg": "#a04035",
+        "ratio": 5.86,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#6e2921",
+        "bg": "#ffe4e0",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#34582c",
+        "bg": "#fbf2e6",
+        "ratio": 7.35,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#34582c",
+        "bg": "#f1e6d7",
+        "ratio": 6.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#af3d32",
+        "bg": "#ffe4e0",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#335b58",
+        "bg": "#ffe4e0",
+        "ratio": 6.27,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#ece3d6",
+        "bg": "#0f1d22",
+        "ratio": 13.55,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#ece3d6",
+        "bg": "#17282e",
+        "ratio": 11.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#baafa0",
+        "bg": "#0f1d22",
+        "ratio": 7.98,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#baafa0",
+        "bg": "#17282e",
+        "ratio": 7.05,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#8bc8df",
+        "bg": "#0f1d22",
+        "ratio": 9.37,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#8bc8df",
+        "bg": "#17282e",
+        "ratio": 8.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#bce2f1",
+        "bg": "#0f1d22",
+        "ratio": 12.54,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#0c181d",
+        "bg": "#85c2d8",
+        "ratio": 9.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#85c2d8",
+        "bg": "#0f1d22",
+        "ratio": 8.78,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#668692",
+        "bg": "#0f1d22",
+        "ratio": 4.42,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#ed8c7f",
+        "bg": "#0f1d22",
+        "ratio": 7.1,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#ed8c7f",
+        "bg": "#17282e",
+        "ratio": 6.28,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f7f1e9",
+        "bg": "#ad4c41",
+        "ratio": 4.81,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#41211d",
+        "ratio": 9.21,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a9d1a0",
+        "bg": "#0f1d22",
+        "ratio": 10.1,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a9d1a0",
+        "bg": "#17282e",
+        "ratio": 8.93,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#ed8c7f",
+        "bg": "#41211d",
+        "ratio": 5.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#8bc8df",
+        "bg": "#41211d",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#335b58",
+        "bg": "#6e2921",
+        "ratio": 160.3,
+        "need": 60,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#8bc8df",
+        "bg": "#f6c3bb",
+        "ratio": 165.1,
+        "need": 60,
+        "pass": true
+      }
+    ]
+  },
+  "d-slate": {
+    "name": "D with the slate night",
+    "colors": {
+      "light": {
+        "bg": "#fbf2e6",
+        "surface": "#f1e6d7",
+        "rule": "#d3c5b2",
+        "border": "#627981",
+        "text": "#312413",
+        "muted": "#665849",
+        "link": "#1b6176",
+        "link-hover": "#004153",
+        "accent": "#145569",
+        "on-accent": "#fcf8f1",
+        "focus": "#af3d32",
+        "seal": "#a04035",
+        "on-seal": "#faf4ec",
+        "error-bg": "#ffe4e0",
+        "error-text": "#6e2921",
+        "ok": "#34582c"
+      },
+      "dark": {
+        "bg": "#141b1a",
+        "surface": "#1e2625",
+        "rule": "#303a3a",
+        "border": "#738483",
+        "text": "#ece3d6",
+        "muted": "#baafa0",
+        "link": "#8bc8df",
+        "link-hover": "#bce2f1",
+        "accent": "#85c2d8",
+        "on-accent": "#111817",
+        "focus": "#ed8c7f",
+        "seal": "#ad4c41",
+        "on-seal": "#f7f1e9",
+        "error-bg": "#41211d",
+        "error-text": "#f6c3bb",
+        "ok": "#a9d1a0"
+      }
+    },
+    "sources": {
+      "bg": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "surface": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "rule": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "border": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "text": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "muted": [
+        "#4c3a24",
+        "6.jpg, darkest strokes of the calligraphy"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "on-accent": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "sources_dark": {
+      "bg": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "surface": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "rule": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "border": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "text": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "muted": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "link": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "link-hover": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "accent": [
+        "#557b89",
+        "6.jpg, bluest azurite on the peaks"
+      ],
+      "on-accent": [
+        "#6a7675",
+        "5.jpg, bluest stone wash on the rocks"
+      ],
+      "focus": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "seal": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "on-seal": [
+        "#bca380",
+        "6.jpg, silk in the calligraphy field"
+      ],
+      "error-bg": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "error-text": [
+        "#9f554b",
+        "6.jpg, the red cord holding the gold chest"
+      ],
+      "ok": [
+        "#799673",
+        "6.jpg, greenest malachite on the ridges"
+      ]
+    },
+    "contrast": [
+      {
+        "mode": "light",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#312413",
+        "bg": "#fbf2e6",
+        "ratio": 13.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#312413",
+        "bg": "#f1e6d7",
+        "ratio": 12.24,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#665849",
+        "bg": "#fbf2e6",
+        "ratio": 6.2,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#665849",
+        "bg": "#f1e6d7",
+        "ratio": 5.57,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#1b6176",
+        "bg": "#fbf2e6",
+        "ratio": 6.28,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#1b6176",
+        "bg": "#f1e6d7",
+        "ratio": 5.65,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#004153",
+        "bg": "#fbf2e6",
+        "ratio": 10.07,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#fcf8f1",
+        "bg": "#145569",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#145569",
+        "bg": "#fbf2e6",
+        "ratio": 7.48,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#627981",
+        "bg": "#fbf2e6",
+        "ratio": 4.14,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#af3d32",
+        "bg": "#fbf2e6",
+        "ratio": 5.36,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#af3d32",
+        "bg": "#f1e6d7",
+        "ratio": 4.82,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#faf4ec",
+        "bg": "#a04035",
+        "ratio": 5.86,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#6e2921",
+        "bg": "#ffe4e0",
+        "ratio": 8.7,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#34582c",
+        "bg": "#fbf2e6",
+        "ratio": 7.35,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#34582c",
+        "bg": "#f1e6d7",
+        "ratio": 6.61,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#af3d32",
+        "bg": "#ffe4e0",
+        "ratio": 4.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#1b6176",
+        "bg": "#ffe4e0",
+        "ratio": 5.77,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on bg",
+        "what": "body text",
+        "fg": "#ece3d6",
+        "bg": "#141b1a",
+        "ratio": 13.75,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "text on surface",
+        "what": "code and quotes",
+        "fg": "#ece3d6",
+        "bg": "#1e2625",
+        "ratio": 12.16,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on bg",
+        "what": "secondary text",
+        "fg": "#baafa0",
+        "bg": "#141b1a",
+        "ratio": 8.1,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "muted on surface",
+        "what": "secondary text on surface",
+        "fg": "#baafa0",
+        "bg": "#1e2625",
+        "ratio": 7.16,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on bg",
+        "what": "links",
+        "fg": "#8bc8df",
+        "bg": "#141b1a",
+        "ratio": 9.51,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on surface",
+        "what": "links on surface",
+        "fg": "#8bc8df",
+        "bg": "#1e2625",
+        "ratio": 8.41,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link-hover on bg",
+        "what": "hovered links",
+        "fg": "#bce2f1",
+        "bg": "#141b1a",
+        "ratio": 12.72,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-accent on accent",
+        "what": "primary button text",
+        "fg": "#111817",
+        "bg": "#85c2d8",
+        "ratio": 9.17,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "accent on bg",
+        "what": "primary button against page",
+        "fg": "#85c2d8",
+        "bg": "#141b1a",
+        "ratio": 8.91,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "border on bg",
+        "what": "input and button borders",
+        "fg": "#738483",
+        "bg": "#141b1a",
+        "ratio": 4.46,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on bg",
+        "what": "focus ring",
+        "fg": "#ed8c7f",
+        "bg": "#141b1a",
+        "ratio": 7.21,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on surface",
+        "what": "focus ring on surface",
+        "fg": "#ed8c7f",
+        "bg": "#1e2625",
+        "ratio": 6.37,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "on-seal on seal",
+        "what": "seal mark",
+        "fg": "#f7f1e9",
+        "bg": "#ad4c41",
+        "ratio": 4.81,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "error-text on error-bg",
+        "what": "error notice",
+        "fg": "#f6c3bb",
+        "bg": "#41211d",
+        "ratio": 9.21,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on bg",
+        "what": "status text",
+        "fg": "#a9d1a0",
+        "bg": "#141b1a",
+        "ratio": 10.25,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "ok on surface",
+        "what": "status notice",
+        "fg": "#a9d1a0",
+        "bg": "#1e2625",
+        "ratio": 9.06,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "focus on error-bg",
+        "what": "focus ring inside an error notice",
+        "fg": "#ed8c7f",
+        "bg": "#41211d",
+        "ratio": 5.93,
+        "need": 3.0,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link on error-bg",
+        "what": "link inside an error notice",
+        "fg": "#8bc8df",
+        "bg": "#41211d",
+        "ratio": 7.83,
+        "need": 4.5,
+        "pass": true
+      },
+      {
+        "mode": "light",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#1b6176",
+        "bg": "#6e2921",
+        "ratio": 166.9,
+        "need": 60,
+        "pass": true
+      },
+      {
+        "mode": "dark",
+        "pair": "link vs error-text hue",
+        "what": "hue difference, degrees",
+        "fg": "#8bc8df",
+        "bg": "#f6c3bb",
+        "ratio": 165.1,
+        "need": 60,
+        "pass": true
+      }
+    ]
+  }
+}

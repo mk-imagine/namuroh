@@ -1,6 +1,6 @@
 # ADR 0018: The single-page app, and how it is served
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out. **Revised 2026-12-17 by ADR 0020:** a service's declared public reads pass the gateway with no sign-in.
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out. **Revised 2026-12-17 by ADR 0020:** a service's declared public reads pass the gateway with no sign-in. **Revised 2026-12-19 by ADR 0023:** no inline style either: the site's styles are Vite's hashed stylesheet.
 **Spike:** spa-serving. Results in `spikes/spa-serving/README.md`.
 
 ## Context
@@ -21,7 +21,7 @@ The Phase 2 plan makes the public site a single-page app, served as a service of
 - Every address under `/admin/` gets the bare shell, 200; the app renders it. The admin area isn't indexed and has no file per address.
 - Anything else gets the pre-rendered not-found page, with status 404. The shell and that page aren't addresses of their own.
 - HTML is `Cache-Control: no-cache`; Vite's hashed assets are cached a year, immutable.
-- A CSP of `default-src 'self'`; Vite emits no inline script.
+- A CSP of `default-src 'self'`; Vite emits no inline script. No inline style either (ADR 0023): the site's styles are one hashed stylesheet that Vite builds and links, and no HTML carries a `<style>` element or a `style` attribute. Script may still set styles through the CSSOM, which the CSP allows.
 
 **Routing is Caddy's, by path, on the site's one name** (ADR 0017's proxy):
 - To the gateway: `/login`, `/callback`, `/logout`, `/backchannel-logout`, `/healthz` and `/api/*`.

@@ -1,0 +1,45 @@
+/* The top bar: the site's name and its links. */
+@layer components {
+  .site-header {
+    border-block-end: var(--header-rule);
+    background: var(--color-bg);
+  }
+  .site-header > .frame {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-5);
+    padding-block: var(--space-4);
+  }
+  /* A strip under the rule, for a candidate that draws one (C: wongoji). */
+  .site-header::after {
+    content: "";
+    display: block;
+    block-size: var(--header-band-size);
+    background: var(--header-band);
+    opacity: 0.8;
+  }
+
+  .site-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    padding: 0;
+    list-style: none;
+  }
+  .site-nav a {
+    color: var(--color-muted);
+    text-decoration-color: transparent;
+    font-size: var(--text-sm);
+    letter-spacing: 0.02em;
+  }
+  .site-nav a:hover { color: var(--color-link); text-decoration-color: currentColor; }
+  .site-nav a[aria-current="page"] {
+    color: var(--color-text);
+    text-decoration-color: var(--color-seal);
+    text-decoration-thickness: 2px;
+  }
+  .site-nav form { display: contents; }
+}

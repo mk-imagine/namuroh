@@ -1,0 +1,42 @@
+/* A page's body as markdown.tsx renders it, in the app, the pre-rendered
+   files and the editor's preview alike. */
+@layer components {
+  :is(main > article, #preview-page) > * + * { margin-block-start: var(--space-4); }
+  :is(main > article, #preview-page) > h1 { margin-block-end: var(--space-5); }
+  :is(main > article, #preview-page) > h2 { margin-block-start: var(--space-7); }
+  :is(main > article, #preview-page) > h3 { margin-block-start: var(--space-6); }
+  :is(main > article, #preview-page) > :is(h2, h3) + * { margin-block-start: var(--space-3); }
+
+  :is(main > article, #preview-page) :is(ul, ol) { padding-inline-start: 1.4em; }
+  :is(main > article, #preview-page) li + li { margin-block-start: var(--space-1); }
+  :is(main > article, #preview-page) li::marker { color: var(--color-muted); }
+
+  :is(main > article, #preview-page) :not(pre) > code {
+    background: var(--color-surface);
+    padding: 0.1em 0.35em;
+    border-radius: var(--radius-sm);
+  }
+  :is(main > article, #preview-page) pre {
+    background: var(--color-surface);
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius-md);
+    border-inline-start: var(--rule-thick) solid var(--color-rule);
+    overflow-x: auto;
+    line-height: 1.5;
+    font-size: var(--text-sm);
+  }
+  :is(main > article, #preview-page) blockquote {
+    border-inline-start: var(--quote-rule);
+    padding-inline-start: var(--space-5);
+    color: var(--color-muted);
+    font-style: italic;
+  }
+
+  /* A demonstration's slot: its loading line, until the app mounts it. */
+  .demo {
+    padding: var(--space-4) var(--space-5);
+    border: var(--rule-thin) dashed var(--color-rule);
+    border-radius: var(--radius-md);
+    color: var(--color-muted);
+  }
+}

@@ -1,0 +1,21 @@
+/* Notices: role="alert" for what went wrong, role="status" for what went
+   right. Keyed on the roles the app already sets. */
+@layer components {
+  [role="alert"], [role="status"]:is(p, div) {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-sm);
+    border-inline-start: var(--rule-thick) solid;
+  }
+  [role="alert"] {
+    background: var(--color-error-bg);
+    color: var(--color-error-text);
+    border-color: var(--color-seal);
+  }
+  [role="alert"] > * + * { margin-block-start: var(--space-3); }
+  [role="alert"] button { background: var(--color-bg); }
+  [role="status"]:is(p, div) {
+    background: var(--color-surface);
+    color: var(--color-ok);
+    border-color: var(--color-ok);
+  }
+}

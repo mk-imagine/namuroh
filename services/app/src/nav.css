@@ -1,0 +1,82 @@
+/* The top bar (nav.tsx): the site's name, its seal, and the links. */
+@layer components {
+  .site-header {
+    border-block-end: var(--header-rule);
+    background: var(--color-bg);
+  }
+  .site-header > .frame {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-5);
+    padding-block: var(--space-4);
+  }
+  /* A strip under the rule, for a candidate that draws one (C: wongoji). */
+  .site-header::after {
+    content: "";
+    display: block;
+    block-size: var(--header-band-size);
+    background: var(--header-band);
+    opacity: 0.8;
+  }
+
+  .site-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    padding: 0;
+    list-style: none;
+  }
+  .site-nav a {
+    color: var(--color-muted);
+    text-decoration-color: transparent;
+    font-size: var(--text-sm);
+    letter-spacing: 0.02em;
+  }
+  .site-nav a:hover { color: var(--color-link); text-decoration-color: currentColor; }
+  .site-nav a[aria-current="page"] {
+    color: var(--color-text);
+    text-decoration-color: var(--color-seal);
+    text-decoration-thickness: 2px;
+  }
+  .site-nav form { display: contents; }
+}
+/* The site's mark: a small square seal, cinnabar on paper, in the place a
+   painter's seal sits beside the signature. Text, not an image: 나무, "tree",
+   stacked like a seal's carved characters. */
+@layer components {
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--color-text);
+    text-decoration: none;
+    font-family: var(--font-heading);
+    font-weight: 650;
+    font-size: var(--text-lg);
+    letter-spacing: 0.01em;
+  }
+  .brand:hover { color: var(--color-text); }
+
+  .seal {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    background: var(--color-seal);
+    color: var(--color-on-seal);
+    border-radius: var(--seal-shape);
+    /* The seal's carved border, inset. */
+    outline: 1px solid var(--color-on-seal);
+    outline-offset: -4px;
+    font-family: var(--font-body);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.05;
+  }
+}
