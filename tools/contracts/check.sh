@@ -1,6 +1,8 @@
 #!/bin/sh
 # The contracts check (ADR 0008, #85), the same locally and in CI:
-#   1. every contract under contracts/ is valid (validate.py);
+#   1. every contract under contracts/ is valid (validate.py), and compiles
+#      under Ajv's strict mode, as the TypeScript services load it (ajv/,
+#      ADR 0008, rule 3);
 #   2. every image the check builds is pinned by digest (#41), since the
 #      generators and their formatters shape the generated code;
 #   3. each service's committed generated code matches what its pinned
@@ -27,7 +29,7 @@ RUN_ID="contracts-check-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 TMP="$(mktemp -d)"
 # shellcheck disable=SC2329 # called by the EXIT trap; shellcheck 0.11 misses that when a script ends in exit "$var"
 cleanup() {
-  docker rmi -f "$RUN_ID" >/dev/null 2>&1 || true
+  docker rmi -f "$RUN_ID" "$RUN_ID-ajv" >/dev/null 2>&1 || true
   rm -rf "${TMP:?}"
 }
 trap cleanup EXIT
@@ -37,6 +39,12 @@ failed=0
 echo "== The contracts are valid"
 docker build -q -t "$RUN_ID" "$ROOT/tools/contracts" >/dev/null
 docker run --rm --network none -v "$CONTRACTS:/contracts:ro" "$RUN_ID" || failed=1
+
+# Ajv is JavaScript, so its check runs in a Node image of its own beside the
+# Python validator's, in this same step.
+echo "== The contracts compile under Ajv's strict mode"
+docker build -q -t "$RUN_ID-ajv" "$ROOT/tools/contracts/ajv" >/dev/null
+docker run --rm --network none -v "$CONTRACTS:/contracts:ro" "$RUN_ID-ajv" || failed=1
 
 # Prints each image a Dockerfile pulls by tag alone: every FROM that isn't
 # scratch or an earlier stage, and any # syntax= line, needs @sha256.
@@ -56,11 +64,11 @@ unpinned() {
 }
 
 echo "== The images are pinned by digest"
-for dockerfile in "$ROOT/tools/contracts/Dockerfile" "$SERVICES"/*/Dockerfile; do
+for dockerfile in "$ROOT/tools/contracts/Dockerfile" "$ROOT/tools/contracts/ajv/Dockerfile" "$SERVICES"/*/Dockerfile; do
   [ -f "$dockerfile" ] || continue
   case "$dockerfile" in
     "$SERVICES"/*) name="services/$(basename "$(dirname "$dockerfile")")/Dockerfile" ;;
-    *) name="tools/contracts/Dockerfile" ;;
+    *) name="${dockerfile#"$ROOT"/}" ;;
   esac
   bad="$(unpinned "$dockerfile")"
   if [ -n "$bad" ]; then
