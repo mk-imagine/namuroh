@@ -1,0 +1,73 @@
+/* Elements, unclassed: what the Markdown renderer's output and the plain
+   admin markup get with no class at all. */
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-body);
+    font-size: 100%;
+    line-height: var(--leading-body);
+  }
+  body { font-size: var(--text-base); }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading);
+    line-height: var(--leading-tight);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h1 { font-size: var(--text-3xl); }
+  h2 { font-size: var(--text-xl); }
+  h3 { font-size: var(--text-lg); }
+  h4 { font-size: var(--text-base); }
+
+  p, li { text-wrap: pretty; }
+
+  /* The example transition: color and underline ease with the motion
+     tokens, so reduced motion makes them instant. */
+  a {
+    color: var(--color-link);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    transition:
+      color var(--duration-fast) var(--ease-standard),
+      text-decoration-color var(--duration-fast) var(--ease-standard);
+  }
+  a:hover {
+    color: var(--color-link-hover);
+    text-decoration-color: currentColor;
+  }
+
+  /* One focus style for everything focusable: a ring in the focus color,
+     with a gap. Its offset settles in with the motion tokens. */
+  :focus-visible {
+    outline: var(--focus-width) solid var(--color-focus);
+    outline-offset: var(--focus-offset);
+    transition: outline-offset var(--duration-fast) var(--ease-enter);
+  }
+  @starting-style {
+    :focus-visible { outline-offset: calc(var(--focus-offset) + 3px); }
+  }
+
+  code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.9em; }
+
+  hr {
+    border: 0;
+    border-block-start: var(--rule-thin) solid var(--color-rule);
+    margin-block: var(--space-6);
+  }
+
+  ::selection { background: color-mix(in srgb, var(--color-link) 25%, transparent); }
+
+  table { inline-size: 100%; font-size: var(--text-sm); }
+  caption { text-align: start; color: var(--color-muted); padding-block-end: var(--space-2); }
+  th, td {
+    text-align: start;
+    padding: var(--space-2) var(--space-3);
+    border-block-end: var(--rule-thin) solid var(--color-rule);
+  }
+  th { font-weight: 600; }
+}

@@ -1,0 +1,39 @@
+/* Frames and columns. Pages read in a column of about 70ch; the admin area
+   gets the wide frame. */
+@layer layout {
+  body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .site-header > .frame,
+  main {
+    inline-size: min(100% - 2 * var(--gutter), var(--frame-wide));
+    margin-inline: auto;
+  }
+
+  main {
+    flex: 1;
+    padding-block: var(--space-7) var(--space-8);
+  }
+
+  /* A page, the home page, the not-found page: one readable column. */
+  main > article,
+  main > p {
+    max-inline-size: var(--measure);
+    margin-inline: auto;
+  }
+
+  /* The admin area uses the whole wide frame. */
+  #admin { inline-size: 100%; }
+
+  /* The editor beside its preview; stacked on narrow screens. */
+  .editor-layout {
+    display: grid;
+    gap: var(--space-6);
+    align-items: start;
+  }
+  @media (min-width: 64rem) {
+    .editor-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  }
+}

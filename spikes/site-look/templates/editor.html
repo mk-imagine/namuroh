@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>about · Admin · namuroh</title>
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="../styles/main.css" />
+    <link rel="stylesheet" href="tokens.css" />
+  </head>
+  <body>
+{{HEADER}}
+    <main>
+      <section id="admin">
+        <p class="breadcrumb"><a href="/admin/pages">All pages</a></p>
+        <h1>Editing /about</h1>
+        <p id="editor-state">
+          <span id="page-status">Published</span>, last updated
+          <time datetime="2026-12-18T21:04:00Z">12/18/2026, 1:04:00 PM</time>
+          · <a id="view-page" href="/about">View /about</a>
+        </p>
+        <div id="editor-error" role="alert">
+          <p>This page changed since it was loaded, perhaps in another tab. Nothing was saved: load it again to see the change.</p>
+          <button id="reload" type="button">Load it again, dropping these edits</button>
+        </div>
+        <div class="editor-layout">
+          <form id="editor" method="post">
+            <p>
+              <label for="page-title">Title</label>
+              <input id="page-title" required maxlength="200" value="About" />
+            </p>
+            <p>
+              <label for="page-description">Description</label>
+              <input id="page-description" required maxlength="300" size="60" aria-describedby="page-description-hint" value="Who writes namuroh, and what it is for." />
+              <span id="page-description-hint">One or two sentences, for link previews and search engines.</span>
+            </p>
+            <p>
+              <label for="page-markdown">Markdown</label>
+              <span id="page-markdown-count">412 of 200,000 characters</span>
+            </p>
+            <textarea id="page-markdown" required rows="20" cols="80" aria-describedby="page-markdown-count">namuroh is a personal site and a small workshop: notes on
+computational neuroscience and the learning algorithms
+brains might run.
+
+## What you will find
+
+- Worked notes on plasticity rules.
+- Small demonstrations that run in the page.
+- How the site is built, recorded as `ADR`s.
+
+## A rule, in code
+
+```
+def hebb(w, pre, post, lr=0.01):
+    return w + lr * pre * post
+```
+
+&gt; Cells that fire together wire together.</textarea>
+            <p>
+              <button id="save" class="primary" type="submit">Save</button>
+              <button id="unpublish" type="button">Unpublish</button>
+              <button id="delete" class="danger" type="button">Delete…</button>
+            </p>
+          </form>
+          <section id="preview" aria-labelledby="preview-heading">
+            <h2 id="preview-heading">Preview</h2>
+            <article id="preview-page">
+              <h1>About</h1>
+              <p>namuroh is a personal site and a small workshop: notes on computational neuroscience and the learning algorithms brains might run.</p>
+              <h2>What you will find</h2>
+              <ul>
+                <li>Worked notes on plasticity rules.</li>
+                <li>Small demonstrations that run in the page.</li>
+                <li>How the site is built, recorded as <code>ADR</code>s.</li>
+              </ul>
+              <h2>A rule, in code</h2>
+              <pre><code>def hebb(w, pre, post, lr=0.01):
+    return w + lr * pre * post</code></pre>
+              <blockquote><p>Cells that fire together wire together.</p></blockquote>
+            </article>
+          </section>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

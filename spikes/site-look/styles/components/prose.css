@@ -1,0 +1,36 @@
+/* A page's body: what Markdown renders (markdown.tsx), in the app, the
+   pre-rendered files and the editor's preview alike. */
+@layer components {
+  #page, #preview-page, main > article {
+    & > * + * { margin-block-start: var(--space-4); }
+    & > h1 { margin-block-end: var(--space-5); }
+    & > h2 { margin-block-start: var(--space-7); }
+    & > h3 { margin-block-start: var(--space-6); }
+    & > h2 + *, & > h3 + * { margin-block-start: var(--space-3); }
+
+    ul, ol { padding-inline-start: 1.4em; }
+    li + li { margin-block-start: var(--space-1); }
+    li::marker { color: var(--color-muted); }
+
+    :not(pre) > code {
+      background: var(--color-surface);
+      padding: 0.1em 0.35em;
+      border-radius: var(--radius-sm);
+    }
+    pre {
+      background: var(--color-surface);
+      padding: var(--space-4) var(--space-5);
+      border-radius: var(--radius-md);
+      border-inline-start: var(--rule-thick) solid var(--color-rule);
+      overflow-x: auto;
+      line-height: 1.5;
+      font-size: var(--text-sm);
+    }
+    blockquote {
+      border-inline-start: var(--quote-rule);
+      padding-inline-start: var(--space-5);
+      color: var(--color-muted);
+      font-style: italic;
+    }
+  }
+}
