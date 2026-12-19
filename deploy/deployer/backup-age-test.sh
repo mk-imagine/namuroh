@@ -7,7 +7,9 @@
 # BACKUP_BUCKET_URI that isn't one; the restore drill's age, in days, and the
 # keep-alive's, in hours, each since its last pass or, before one, its
 # install, the drill's from the data volume, surviving a wiped STATE_DIR,
-# and 9999 when that volume's folder is missing (#165); Keycloak's index check, from a stand-in for Docker's CLI (#142);
+# and 9999 when that volume's folder is missing (#165); the last drill's
+# result, drill_last_ok, from the data volume, posted by every run until
+# the next drill, nothing before the first, 0 for anything but 0 or 1; Keycloak's index check, from a stand-in for Docker's CLI (#142);
 # Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
 # and stand-in /proc and cgroup folders; quake watch's data's age and invalid
 # runs, from that stand-in's quakes service (ADR 0021). Needs python3.
@@ -120,6 +122,18 @@ rm -rf "$WORK/state"; mkdir "$WORK/state"
 run; check "passed 20 days ago, then STATE_DIR wiped (a rebuilt VM): still 20 days" drill 20
 echo $(( $(date -u +%s) - 40 * 86400 )) > "$WORK/data/drill-passed"
 run; check "passed 40 days ago, installed 3 days ago: 40 days, so the alarm fires" drill 40
+# The last drill's result, from the data volume, every hour.
+last() { grep -qx "drill_last_ok $1" "$WORK/beats"; }
+run; check "no drill result yet: no drill_last_ok posted" sh -c '! grep -q drill_last_ok "$1/beats"' sh "$WORK"
+echo 0 > "$WORK/data/drill-result"
+run; check "the last drill failed: drill_last_ok 0" last 0
+run; check "  ... and again the next hour, until a drill passes" last 0
+check "  ... saying so" grep -q "the last drill FAILED" "$WORK/out"
+echo 1 > "$WORK/data/drill-result"
+run; check "the last drill passed: drill_last_ok 1" last 1
+echo x > "$WORK/data/drill-result"
+run; check "a result that's neither 0 nor 1: drill_last_ok 0" last 0
+rm "$WORK/data/drill-result"
 # Keycloak's index check (#142), with STATE_DIR still set.
 indexes() { grep -qx "keycloak_indexes_ok $1" "$WORK/beats"; }
 run; check "no running Keycloak: no index result posted" sh -c '! grep -q keycloak_indexes_ok "$1/beats"' sh "$WORK"

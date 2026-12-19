@@ -53,16 +53,23 @@ resource "oci_identity_policy" "drill_db" {
   ]
 }
 
-# A failed drill: drill_ok 0, posted once a run (deploy/deployer/drill.sh).
+# A failed drill, until one passes: drill_last_ok 0, the last drill's result
+# (deploy/deployer/drill.sh), which the backups' hourly check
+# (deploy/deployer/backup-age.sh) posts from the data volume, so the alarm
+# stays firing until a drill passes. drill_ok, the drill's own single post,
+# emptied this alarm's window an hour later, and so cleared it with the
+# drill still failing (2026-12-18). Two hours, so a late hourly check never
+# leaves the interval empty; it fires at the first check after the failure,
+# and clears within two hours of a pass.
 resource "oci_monitoring_alarm" "drill_failed" {
   compartment_id        = oci_identity_compartment.namuroh.id
   metric_compartment_id = oci_identity_compartment.namuroh.id
   display_name          = "namuroh: the restore drill failed"
   namespace             = "namuroh"
-  query                 = "drill_ok[1h]{source = \"drill\"}.min() < 1"
+  query                 = "drill_last_ok[2h]{source = \"backup-check\"}.min() < 1"
   pending_duration      = "PT1M"
   severity              = "CRITICAL"
-  body                  = "This month's restore drill failed: the newest backup didn't restore and check out (ADR 0009). See why over WireGuard: sudo journalctl -u namuroh-drill -n 200. Run it again: sudo systemctl start namuroh-drill."
+  body                  = "The last restore drill failed: the newest backup didn't restore and check out (ADR 0009). This stays firing until a drill passes. See why over WireGuard: sudo journalctl -u namuroh-drill -n 200. Run it again: sudo systemctl start namuroh-drill."
   message_format        = "ONS_OPTIMIZED"
   destinations          = [oci_ons_notification_topic.alerts.id]
   is_enabled            = true

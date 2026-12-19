@@ -84,6 +84,23 @@ if [ -n "${DATA_STATE_DIR:-}" ]; then
   esac
 fi
 
+# The last drill's result (ADR 0009): drill.sh writes 1 or 0 to
+# DATA_STATE_DIR/drill-result at the end of each run, and this posts it
+# every hour as drill_last_ok, so the alarm "the restore drill failed"
+# stays firing until a drill passes, instead of clearing an hour after the
+# drill's own single post. None yet (no drill since this was installed),
+# or the folder missing, posts nothing: drill_age_days covers both.
+# Anything but 0 or 1 posts 0.
+drill_last=""
+if [ -n "${DATA_STATE_DIR:-}" ] && [ -f "$DATA_STATE_DIR/drill-result" ]; then
+  drill_last="$(cat "$DATA_STATE_DIR/drill-result" 2>/dev/null || true)"
+  case "$drill_last" in
+    1) echo "backup-age: the last drill passed" ;;
+    0) echo "backup-age: the last drill FAILED" ;;
+    *) echo "backup-age: $DATA_STATE_DIR/drill-result holds neither 0 nor 1: posting 0" >&2; drill_last=0 ;;
+  esac
+fi
+
 # Keycloak's index check (ADR 0004, #142): once the runtime Keycloak starts,
 # it compares its schema's indexes with its changelogs, in the background,
 # and logs a warning for each one missing, or one that's invalid, or that it
@@ -253,7 +270,7 @@ if [ -n "${STATE_DIR:-}" ]; then
 fi
 
 # Each value to post, by name; one left empty above isn't posted.
-for m in "backup_age_hours $age" "drill_age_days $drill_age" "keycloak_indexes_ok $indexes_ok" \
+for m in "backup_age_hours $age" "drill_age_days $drill_age" "drill_last_ok $drill_last" "keycloak_indexes_ok $indexes_ok" \
     "keepalive_age_hours $keepalive_age" "keycloak_heap_live_ratio $heap_ratio" \
     "keycloak_anon_ratio $anon_ratio" "oom_kills $oom_kills" "keycloak_restarts $restarts" \
     "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs" \
