@@ -23,7 +23,8 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
 | [0016](0016-dependency-updates.md) | Dependency updates | none | Accepted, revised 2026-12-18 |
 | [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-18 |
-| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-17 (and by ADR 0020) |
-| [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted, revised 2026-12-18 (and by ADR 0020, 2026-12-17) |
+| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-17 (and by ADR 0020, and ADR 0023, 2026-12-19) |
+| [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted, revised 2026-12-18 (and by ADR 0020, 2026-12-17, and ADR 0023, 2026-12-19) |
 | [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted, revised 2026-12-18 (and by ADR 0019, 2026-12-18) |
 | [0021](0021-outbound-fetches.md) | Fetching outside data from production | quakes | Accepted |
+| [0023](0023-site-look-and-styles.md) | The site's look, and how its styles ship | site-look | Accepted |
