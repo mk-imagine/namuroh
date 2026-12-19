@@ -25,7 +25,7 @@
       "type": "object",
       "required": ["id", "text", "created_at"],
       "properties": {
-        "id": { "type": "integer", "minimum": 1 },
+        "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "At most 2^53 - 1, the largest integer JavaScript reads exactly (ADR 0008, rule 6)." },
         "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "created_at": { "type": "string", "format": "date-time" }
       }
