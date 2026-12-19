@@ -18,7 +18,10 @@
 #   5. deletes the database, whether the checks passed or not;
 #   6. posts drill_ok, 1 or 0, and on a pass records its time for the
 #      hourly check's drill_age_days (backup-age.sh), in DATA_STATE_DIR, on
-#      the data volume, so it outlives the VM (#165).
+#      the data volume, so it outlives the VM (#165); and records the
+#      result itself, 1 or 0, in DATA_STATE_DIR/drill-result, which the
+#      hourly check posts as drill_last_ok, so a failure keeps alerting
+#      until a drill passes.
 # The VM may manage Autonomous Databases in namuroh-drill only, whose quota
 # allows one Always Free database and nothing paid (infra/drill.tf).
 set -euo pipefail
@@ -118,6 +121,15 @@ finish() {
     post 0
     say "FAILED"
     code=1
+  fi
+  # The result, for the hourly check to post every hour until the next run
+  # (backup-age.sh): drill_ok above is posted once, so its alarm would clear
+  # itself an hour later. By rename, so the check never reads half of it;
+  # nowhere when the data volume isn't mounted, as the age then alarms.
+  if [ -d "$DATA_STATE_DIR" ]; then
+    if [ "$code" -eq 0 ]; then echo 1; else echo 0; fi > "$DATA_STATE_DIR/drill-result.new" &&
+      mv -f "$DATA_STATE_DIR/drill-result.new" "$DATA_STATE_DIR/drill-result" ||
+      echo "drill: couldn't record the result in $DATA_STATE_DIR/drill-result" >&2
   fi
   exit "$code"
 }

@@ -9,7 +9,9 @@
 # for the dump password's version (#169): a dump made before a rotation
 # opens with the version it names, not the current one; an unlabeled dump
 # falls back to the current version, saying so, and fails if that's the
-# wrong one. What the checks do on a database runs only on the VM
+# wrong one. Every run records its result, 1 or 0, in the data volume's
+# drill-result, for the hourly check to post until the next run; with no
+# data-volume folder, nowhere. What the checks do on a database runs only on the VM
 # (deploy/README.md, The restore drill). Needs python3 and flock.
 set -eu
 cd "$(dirname "$0")"
@@ -60,9 +62,11 @@ run() { rm -f "$WORK/stub/posts"
 said() { grep -q "$1" "$WORK/out"; }
 posted() { [ "$(cat "$WORK/stub/posts" 2>/dev/null)" = "$1" ]; }
 
+result_is() { [ "$(cat "$WORK/data/drill-result" 2>/dev/null)" = "$1" ]; }
 run || true
 check "an empty namuroh-drill: nothing left reported" sh -c '! grep -q "still" "$1/out"' sh "$WORK"
 check "  ... and the run (with no release) fails, posting 0" posted 0
+check "  ... recording 0 for the hourly check" result_is 0
 
 echo ocid1.autonomousdatabase.oc1..old > "$WORK/stub/db"
 run || true
@@ -79,7 +83,7 @@ run || true
 check "no data-volume folder (the volume isn't mounted): the run says so" said "no $WORK/data, where a pass is recorded: is the data volume mounted"
 check "  ... before its first cleanup" sh -c '! grep -q "deleting what an earlier run left" "$1/out"' sh "$WORK"
 check "  ... posting drill_ok 0" posted 0
-check "  ... and recording nothing, on the boot volume or elsewhere" sh -c 'test ! -e "$1/data" && test ! -e "$1/state/drill-passed"' sh "$WORK"
+check "  ... and recording nothing, on the boot volume or elsewhere" sh -c 'test ! -e "$1/data" && test ! -e "$1/state/drill-passed" && test ! -e "$1/state/drill-result"' sh "$WORK"
 check "no work folder left behind" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
 
 # Whole runs (#169). The stand-in Docker plays drill.py's steps: fetch
@@ -123,6 +127,7 @@ check "  ... opening it with version 2, read by its number" opened db-backup-dum
 check "  ... after the current one, for the copy's runner" \
   sh -c '[ "$(tr "\n" " " < "$1/stub/read-db-backup-dump")" = "3 2 " ]' sh "$WORK"
 check "  ... posting drill_ok 1, and recording the pass" sh -c 'grep -qx 1 "$1/stub/posts" && test -s "$1/data/drill-passed"' sh "$WORK"
+check "  ... and its result, 1, for the hourly check" result_is 1
 
 rm -f "$WORK/stub/label"; echo 3 > "$WORK/stub/made"
 check "an unlabeled dump (made before #169), made with the current version: passes" whole
@@ -133,6 +138,7 @@ echo 2 > "$WORK/stub/made"
 check "an unlabeled dump made with an older version: the drill fails" fails whole
 check "  ... with the import's ORA-39176" said "ORA-39176"
 check "  ... posting drill_ok 0" posted 0
+check "  ... and its result, 0, replacing the pass's 1" result_is 0
 check "no work folder left behind, after whole runs either" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
