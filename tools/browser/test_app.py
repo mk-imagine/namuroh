@@ -386,3 +386,33 @@ def test_move_to_a_page_in_the_app(browser: Browser):
     assert fetched == [f"{SITE}/api/pages/published/about", f"{SITE}/api/pages/published/no-such-page"], fetched
     assert unexpected(errors, 401, 404) == [], errors
     ctx.close()
+
+
+def test_stylesheet_with_scripts_off(browser: Browser):
+    """#226's "done when" (ADR 0023): with scripts off, a pre-rendered page,
+    the app's own or the renderer's, links the site's stylesheet, which loads
+    as CSS and applies its tokens. And no HTML the app serves carries an
+    inline style, which the CSP would refuse."""
+    inline_style = re.compile(r"<[a-z][^>]*\sstyle=|<style[\s>]", re.I)
+    ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
+    page = ctx.new_page()
+    sheets = []
+    page.on("response", lambda r: sheets.append(r) if r.request.resource_type == "stylesheet" else None)
+    for path in ("/", "/about"):
+        sheets.clear()
+        assert page.goto(f"{SITE}{path}").status == 200, path
+        href = page.get_attribute('link[rel="stylesheet"]', "href")
+        assert re.fullmatch(r"/assets/index-[\w-]+\.css", href or ""), (path, href)
+        loaded = [(s.url, s.status, s.headers.get("content-type", "").split(";")[0]) for s in sheets]
+        assert loaded == [(f"{SITE}{href}", 200, "text/css")], (path, loaded)
+        # Applied: the page's ground is the tokens' paper, not the browser's.
+        bg, token = page.evaluate("""() => [getComputedStyle(document.documentElement).backgroundColor,
+            getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()]""")
+        assert re.fullmatch(r"#[0-9a-f]{6}", token), (path, token)
+        assert bg == "rgb({}, {}, {})".format(*(int(token[i:i + 2], 16) for i in (1, 3, 5))), (path, bg, token)
+    for path in ("/", "/me", "/about", "/no-such-page", "/admin/pages"):
+        r = ctx.request.get(f"{SITE}{path}")
+        assert r.headers["content-type"].startswith("text/html"), (path, r.headers)
+        match = inline_style.search(r.text())
+        assert match is None, (path, match and match.group(0))
+    ctx.close()
