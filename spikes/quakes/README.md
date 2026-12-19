@@ -204,7 +204,7 @@ Reads in the same run: `as_of` and `source_generated` on every answer; 8 quakes 
 
 ## What surprised
 
-- **The `oracledb` crate's pool has no idle timeout and no wait timeout** (beta.6 and beta.7). The service fills both gaps itself (question 3). An idle timeout belongs in the crate, as `oracle/rust-oracledb#72` ("Support pool idle timeout and maximum connection lifetime", open since 2026-11-06) asks; the reaper goes when it lands.
+- **The `oracledb` crate's pool has no idle timeout and no wait timeout** (beta.6 and beta.7). The service fills both gaps itself (question 3). An idle timeout belongs in the crate, as `oracle/rust-oracledb#72` ("Support pool idle timeout and maximum connection lifetime", open since 2026-11-06) asks; the reaper goes when it lands. A wait timeout for `acquire()` is `oracle/rust-oracledb#118` ("Pool::acquire() blocks with no time limit when the pool is at max_connections", filed 2026-12-19); the semaphore in front of `acquire()` goes when it lands.
 - **serde_json's default float parsing** read `0.9999999999999999` as `1.0`, so a value under a schema's minimum passed the check and was saved. `float_roundtrip` fixes it.
 - **typify doesn't enforce number ranges**, and its generated patterns need `regress` at runtime.
 - **The conformance suite had no `type: number` support and no query checks.** Both were added in the spike, as a plugin over the suite's image.
