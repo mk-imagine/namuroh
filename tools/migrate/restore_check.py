@@ -8,8 +8,10 @@ apply-check.sh after the real migrations, in the runner's image:
    stores the dump password with its version (#169);
 4. the import brings back the schemas, each with its own record; its only
    errors are ORA-31684, one per service user the admin folder made;
-5. the copy matches the backup's fingerprint, and whoami's and the pages
-   service's runtime users sign in, the latter reading its seeded page;
+5. the copy matches the backup's fingerprint, and whoami's, the pages
+   service's and quake watch's runtime users sign in: pages' reads and
+   writes a page, quake watch's reads and writes quakes and feed_state
+   (each rolled back) and can't touch its schema's migration history;
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
 drill.py). Destructive: only for apply-check.sh's throwaway database.
@@ -170,6 +172,37 @@ try:
             c.rollback()
 except oracledb.DatabaseError as e:
     check(False, f"the pages service's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
+
+# Quake watch's runtime user: its object grants came back with the schema
+# (svc_quakes/005, 006), and they reach its two tables alone.
+try:
+    with oracledb.connect(user="svc_quakes_app", password=ENV["MIG_SVC_QUAKES_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
+        with c.cursor() as cur:
+            cur.execute("select count(*) from svc_quakes.quakes")
+            cur.fetchone()
+            cur.execute("select failures from svc_quakes.feed_state where source = 'usgs' for update nowait")
+            check(cur.fetchone() == (0,), "quake watch's runtime user signs in to the copy and reads quakes and feed_state")
+            cur.execute("update svc_quakes.feed_state set failures = failures + 1 where source = 'usgs'")
+            check(cur.rowcount == 1, "quake watch's runtime user updates feed_state in the copy")
+            cur.execute("""insert into svc_quakes.quakes (id, time_ms, updated_ms, mag, lon, lat, depth_km, url)
+                           values ('restorecheck', 1, 1, 2.5, -122.5, 37.5, 10, 'https://example.invalid/')""")
+            cur.execute("update svc_quakes.quakes set mag = 3.1 where id = 'restorecheck'")
+            cur.execute("delete from svc_quakes.quakes where id = 'restorecheck'")
+            check(cur.rowcount == 1, "quake watch's runtime user writes a quake in the copy")
+            c.rollback()
+            for what, sql in (("read", "select count(*) from svc_quakes.schema_migrations"),
+                              ("write", "delete from svc_quakes.schema_migrations")):
+                try:
+                    cur.execute(sql)
+                    check(False, f"quake watch's runtime user can't {what} its schema's migration history: it could")
+                    c.rollback()
+                except oracledb.DatabaseError as e:
+                    # No grant on it at all: Oracle says it doesn't exist.
+                    first = str(e).splitlines()[0]
+                    check(first.startswith("ORA-00942"),
+                          f"quake watch's runtime user can't {what} its schema's migration history: {first}")
+except oracledb.DatabaseError as e:
+    check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 again = migrate("apply")
 check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",

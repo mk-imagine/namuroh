@@ -1,12 +1,13 @@
 """Reads a service's contract (ADR 0008): its operations from openapi.yaml, and
 its shapes from contract.json. Builds a valid body for each request schema,
-and bodies that break it, one rule at a time; likewise for path parameters,
-whose valid values are the contract's examples."""
+and bodies that break it, one rule at a time; likewise for path and query
+parameters, whose valid values are the contract's examples."""
 
 from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -23,7 +24,8 @@ METHODS = ("get", "put", "post", "patch", "delete")
 class Param:
     name: str
     schema: dict              # resolved: validates on its own, $refs into contract.json included
-    example: str
+    example: object           # as the contract gives it: a query parameter's may be a number,
+                              # or None, when the contract gives a query parameter none
 
 
 @dataclass
@@ -35,6 +37,7 @@ class Operation:
     secured: bool
     statuses: set = field(default_factory=set)   # every status the contract lists
     params: dict = field(default_factory=dict)   # path parameter name -> Param
+    query: dict = field(default_factory=dict)    # query parameter name -> Param
     headers: set = field(default_factory=set)    # header parameters' names, in lower case
 
     @property
@@ -105,42 +108,59 @@ class Contract:
                 out.append(Operation(method, path, request, responses,
                                      secured=bool(security) and all(security),
                                      statuses=statuses, params=params,
-                                     headers=self.header_params(item, op)))
+                                     headers=self.header_params(item, op),
+                                     query=self.query_params(path, item, op)))
         return out
+
+    def declared(self, item: dict, op: dict, where: str) -> dict[str, dict]:
+        """The operation's parameters in one place (in: path, query or header),
+        by name, resolved; the operation's win over the path item's."""
+        out = {}
+        for p in [*item.get("parameters", []), *op.get("parameters", [])]:
+            p = self.resolve(p)
+            if p.get("in") == where:
+                out[p["name"]] = p
+        return out
+
+    def param(self, path: str, p: dict, need_example: bool = True) -> Param:
+        """A parameter with its schema and the example the suite calls it with:
+        its example, or else its schema's first; which must keep the schema.
+        A path parameter must have one; an optional query parameter may not,
+        and is then left unchecked, a skip that says so."""
+        name = p["name"]
+        schema = self.resolve(p.get("schema", {}))
+        example = p.get("example")
+        if example is None:
+            example = (self.target(schema).get("examples") or [None])[0]
+        if example is None and not need_example:
+            return Param(name, schema, None)
+        if example is None:
+            raise ValueError(f"{path}: {p['in']} parameter {name!r} needs an example (its example, "
+                             "or its schema's examples), which the suite calls the operation with")
+        errors = [e.message for e in validator(schema).iter_errors(example)]
+        if errors:
+            raise ValueError(f"{path}: {name!r}'s example {example!r} breaks its schema: {errors}")
+        return Param(name, schema, example)
+
+    def query_params(self, path: str, item: dict, op: dict) -> dict[str, Param]:
+        """The operation's query parameters, each with its schema and example."""
+        return {name: self.param(path, p, need_example=p.get("required", False))
+                for name, p in self.declared(item, op, "query").items()}
 
     def header_params(self, item: dict, op: dict) -> set[str]:
         """The names of the operation's header parameters, or else the path item's."""
-        out = set()
-        for p in [*item.get("parameters", []), *op.get("parameters", [])]:
-            p = self.resolve(p)
-            if p.get("in") == "header":
-                out.add(p["name"].lower())
-        return out
+        return {name.lower() for name in self.declared(item, op, "header")}
 
     def path_params(self, path: str, item: dict, op: dict) -> dict[str, Param]:
         """Each {name} in the path, from the operation's parameters or else the
         path item's, with its schema and the example the suite calls it with."""
-        declared = {}
-        for p in [*item.get("parameters", []), *op.get("parameters", [])]:  # the operation's win
-            p = self.resolve(p)
-            if p.get("in") == "path":
-                declared[p["name"]] = p
+        declared = self.declared(item, op, "path")
         out = {}
         for name in TEMPLATE.findall(path):
             p = declared.get(name)
             if p is None:
                 raise ValueError(f"{path}: no path parameter {name!r} declared")
-            schema = self.resolve(p.get("schema", {}))
-            example = p.get("example")
-            if example is None:
-                example = (self.target(schema).get("examples") or [None])[0]
-            if example is None:
-                raise ValueError(f"{path}: path parameter {name!r} needs an example (its example, "
-                                 "or its schema's examples), which the suite calls the operation with")
-            errors = [e.message for e in validator(schema).iter_errors(example)]
-            if errors:
-                raise ValueError(f"{path}: {name!r}'s example {example!r} breaks its schema: {errors}")
-            out[name] = Param(name, schema, example)
+            out[name] = self.param(path, p)
         return out
 
     def target(self, schema: dict) -> dict:
@@ -158,7 +178,8 @@ def validator(schema: dict) -> Draft202012Validator:
 
 
 def valid_value(contract: Contract, schema: dict):
-    """The smallest value that satisfies the schema."""
+    """The smallest value that satisfies the schema. A number's is its minimum
+    itself, when it has one, so an inclusive bound is tried."""
     schema = contract.target(schema)
     kind = schema.get("type")
     if kind == "object":
@@ -167,6 +188,10 @@ def valid_value(contract: Contract, schema: dict):
         return "a" * max(schema.get("minLength", 1), 1)
     if kind == "integer":
         return max(schema.get("minimum", 1), 1)
+    if kind == "number":
+        if "minimum" in schema:
+            return schema["minimum"]
+        return min(1, schema.get("maximum", 1))
     if kind == "array":
         return [valid_value(contract, schema["items"]) for _ in range(schema.get("minItems", 0))]
     if kind == "boolean":
@@ -175,7 +200,9 @@ def valid_value(contract: Contract, schema: dict):
 
 
 def broken_bodies(contract: Contract, schema: dict) -> dict[str, object]:
-    """Bodies that break the schema, one rule each, named for the rule."""
+    """Bodies that break the schema, one rule each, named for the rule. A
+    number's bounds are broken by the nearest double past each, so `<` written
+    for `<=` (or the reverse) fails."""
     root = contract.target(schema)
     good = valid_value(contract, schema)
     out: dict[str, object] = {"null": None, "an array": [good], "a string": "text"}
@@ -199,7 +226,17 @@ def broken_bodies(contract: Contract, schema: dict) -> dict[str, object]:
                 out[f"{name} under {prop['minimum']}"] = {**good, name: prop["minimum"] - 1}
             if "maximum" in prop:
                 out[f"{name} over {prop['maximum']}"] = {**good, name: prop["maximum"] + 1}
+        if kind == "number":
+            if "minimum" in prop:
+                out[f"{name} just under {prop['minimum']}"] = {**good, name: past(prop["minimum"], -1)}
+            if "maximum" in prop:
+                out[f"{name} just over {prop['maximum']}"] = {**good, name: past(prop["maximum"], 1)}
     return out
+
+
+def past(bound, direction: int) -> float:
+    """The nearest double past a number's bound: under it for -1, over it for 1."""
+    return math.nextafter(bound, math.inf * direction)
 
 
 def _without(contract: Contract, schema: dict, rule: str) -> dict:
@@ -242,6 +279,75 @@ def broken_params(contract: Contract, param: Param) -> dict[str, str]:
             f"{param.name} {name}: {value!r} breaks more than {rule}"
         assert quote(value, safe="") == value, f"{param.name} {name}: {value!r} needs quoting"
     return {name: value for name, (value, _) in out.items()}
+
+
+def wire(value) -> str:
+    """A value as a query string carries it: JSON's spelling for true and false,
+    and the shortest repr that reads back as the same double."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return repr(value) if isinstance(value, float) else str(value)
+
+
+def query_bounds(contract: Contract, param: Param) -> dict[str, str]:
+    """A number or integer query parameter's bounds, each a valid value: so a
+    service that writes `<` for `<=` refuses one."""
+    rules = contract.target(param.schema)
+    if rules.get("type") not in ("number", "integer"):
+        return {}
+    return {f"at its {bound}": wire(rules[bound]) for bound in ("minimum", "maximum") if bound in rules}
+
+
+def broken_query(contract: Contract, param: Param) -> dict[str, str]:
+    """Values that break a query parameter's schema, one rule each, named for
+    the rule, as the query string carries them. A query value is text, so the
+    rule each breaks is checked on the value the service reads it as: a number
+    for a number, an integer for an integer."""
+    rules = contract.target(param.schema)
+    kind = rules.get("type")
+    ex = param.example
+    out: dict[str, tuple[object, str]] = {}   # name -> (the value read, the rule it breaks)
+    if kind in ("number", "integer"):
+        out["not a number"] = ("text", "type")
+        if kind == "integer":
+            out["not an integer"] = (f"{ex}.5", "type")
+        for bound, direction in (("minimum", -1), ("maximum", 1)):
+            if bound in rules:
+                value = rules[bound] + direction if kind == "integer" else past(rules[bound], direction)
+                out[f"past its {bound}"] = (value, bound)
+    elif kind == "boolean":
+        out["not a boolean"] = ("maybe", "type")
+    elif kind == "string":
+        ex = str(ex)
+        if "maxLength" in rules:
+            n = rules["maxLength"] + 1
+            out[f"longer than {rules['maxLength']}"] = ((ex * (n // max(len(ex), 1) + 1))[:n], "maxLength")
+        if rules.get("minLength", 0) > 0:
+            out[f"shorter than {rules['minLength']}"] = (ex[: rules["minLength"] - 1], "minLength")
+        if rules.get("format") == "date-time":
+            out["not a date-time"] = ("yesterday", "format")
+            if "T" in ex:
+                out["a date with no time"] = (ex.split("T")[0], "format")
+                stamp = re.sub(r"(Z|[+-]\d\d:\d\d)$", "", ex, flags=re.IGNORECASE)
+                if stamp != ex:
+                    out["a time with no offset"] = (stamp, "format")
+        if "pattern" in rules:
+            loose = validator(_without(contract, param.schema, "pattern"))
+            strict = validator(param.schema)
+            mid = len(ex) // 2
+            for value in ("~" + ex, ex + "~", ex[:mid] + "~" + ex[mid:], " " + ex, ex + " ", "_" + ex, ex.upper()):
+                if loose.is_valid(value) and not strict.is_valid(value):
+                    out["outside its pattern"] = (value, "pattern")
+                    break
+            else:
+                raise ValueError(f"the suite can't break {param.name}'s pattern {rules['pattern']!r}")
+    else:
+        raise ValueError(f"the suite can't break a query parameter of type {kind}: {param.name}")
+    for name, (value, rule) in out.items():
+        assert not validator(param.schema).is_valid(value), f"{param.name} {name}: {value!r} keeps the schema"
+        assert validator(_without(contract, param.schema, rule)).is_valid(value), \
+            f"{param.name} {name}: {value!r} breaks more than {rule}"
+    return {name: wire(value) for name, (value, _) in out.items()}
 
 
 def absent_param(contract: Contract, param: Param) -> str:

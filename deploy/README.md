@@ -9,7 +9,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/plan.py` | Its reading of a record: the images it lists, and the allowlist for its compose file |
 | `deployer/namuroh-deployer.service`, `.timer` | systemd: a run every five minutes, and one after boot |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
-| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, Keycloak's index check and Keycloak's memory (below). Its test: `backup-age-test.sh` |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, Keycloak's index check, Keycloak's memory and quake watch's data's age (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
@@ -91,7 +91,7 @@ CI's `deployer` job runs all three, the backup check's, the drill's and the keep
 On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.sh` as root on the VM (ADR 0009, #51). It:
 1. deletes any database an earlier run left in `namuroh-drill`;
 2. creates one there: Always Free, production's version, TLS, admitting only the VM, with a random ADMIN password that's never stored;
-3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off (`drill.py fetch`, in the release's `migrate` image), then the import, with exactly the dump password's version the dump names in its `<name>.version` (#169), read from Vault by its number. A dump made before #169 names none: the drill tries the current version, and says so. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and as the pages service's, reads its pages and writes one, uncommitted, and last checks that a full migration run finds nothing to apply (`drill.py restore`);
+3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off (`drill.py fetch`, in the release's `migrate` image), then the import, with exactly the dump password's version the dump names in its `<name>.version` (#169), read from Vault by its number. A dump made before #169 names none: the drill tries the current version, and says so. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and as the pages service's, reads its pages and writes one, uncommitted, and as quake watch's, reads its quakes and feed state and updates the latter, uncommitted, its object grants matching the backup's; and last checks that a full migration run finds nothing to apply (`drill.py restore`);
 4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
 5. deletes the database, pass or fail, and posts `drill_ok` (1 or 0). A database still in `namuroh-drill` after that fails the run, since it takes the one slot the next drill needs; so does one an earlier run left that won't delete.
 
@@ -277,6 +277,28 @@ To see it now, over WireGuard:
 ssh namuroh 'sudo docker ps -a --filter name=keycloak; sudo journalctl -u namuroh-deployer -n 20 | grep -i keycloak'
 ```
 
+## Quake watch's data
+
+Quake watch's job fetches USGS's feed every 15 minutes (ADR 0021). If USGS is down, slow or refusing, or changes its format, the service keeps serving what it has, with the time it is as of, so nothing fails where anyone sees it. The hourly backup check (`backup-age.sh`) asks the running quakes container, by its Compose labels, with `docker exec <container> /quakes feed-status`, bounded at 30 seconds. The image has no shell, so it runs the service's binary, which asks the service's loopback-only listener: no database session, no credential. It prints one line, `AGE_HOURS INVALID_RUNS`, posted as:
+
+| Metric | What | Alarm (`infra/alerts.tf`) |
+|---|---|---|
+| `quakes_age_hours` | Hours since the job last confirmed the data current | **Quake watch's data is stale:** over 2, so 2 to 3 hours after the last good run |
+| `quakes_invalid_runs` | Runs in a row whose body failed validation; nothing is written meanwhile | **USGS's feed fails validation:** more than 2, so 35 to 95 minutes after the first bad body |
+
+With no running quakes container, or an answer that fails (the service exits 1 when it can't say yet, as just after a start) or isn't that line, neither is posted, and the check's log says why; a deploy's restart misses an hour at most. So **quake watch stopped reporting**, an absence alarm on `quakes_age_hours`, fires about 3 hours after the last: the service is down, or doesn't answer. The backup check's own absence alarm covers the check itself.
+
+To see the values now, over WireGuard:
+```sh
+ssh namuroh 'sudo docker exec namuroh-quakes-1 /quakes feed-status; sudo docker logs namuroh-quakes-1 2>&1 | grep -E "fetch|feed" | tail'
+```
+
+After a deploy, the public list answers with no session: three quakes, `as_of` set, and `Cache-Control: public, max-age=60`. Any other path of the service, signed out, is the gateway's 401.
+```sh
+curl -si 'https://namuroh.com/api/quakes/recent?limit=3'
+curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/api/quakes/places   # 401
+```
+
 ## Keycloak's admin console
 
 The web reaches only the namuroh realm: Caddy answers 404 for Keycloak's admin console, its admin API and the master realm (#141). Keycloak publishes its port on the VM's loopback alone, `127.0.0.1:8081`, and its console's address (`KC_HOSTNAME_ADMIN`) and the master realm's `frontendUrl` (`services/keycloak/realm/production/master.json`) are both `http://localhost:8081`, so the console and its sign-in stay on that address.
@@ -407,8 +429,8 @@ BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the
 | Secret | Who gets it |
 |---|---|
 | `db-admin` | The migrations, as ADMIN. It already exists: the database was created with it |
-| `db-svc-whoami-owner`, `db-svc-keycloak-owner`, `db-svc-pages-owner` | The migrations, which create each schema's owner with it; and Keycloak's owner run |
-| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak and the pages service |
+| `db-svc-whoami-owner`, `db-svc-keycloak-owner`, `db-svc-pages-owner`, `db-svc-quakes-owner` | The migrations, which create each schema's owner with it; and Keycloak's owner run |
+| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime`, `db-svc-quakes-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak, the pages service and quake watch |
 | `keycloak-bootstrap-admin` | Keycloak's owner run, which creates that admin the first time; keycloak-config, which signs in with it |
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |

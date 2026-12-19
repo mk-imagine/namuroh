@@ -32,6 +32,31 @@ class Pick(unittest.TestCase):
         for key in ("context", "build_contexts", "paths"):
             self.assertEqual(by_name["app"][key], by_name["app-render"][key], key)
 
+    def test_only_what_goes_into_quake_watchs_image(self):
+        # Its paths are the files its build stage copies (#234): its tests,
+        # test data, README and scripts change no image, so release none.
+        for f in ["services/quakes/src/fetch.rs", "services/quakes/Cargo.lock", "services/quakes/gen/src/main.rs",
+                  "services/quakes/feed.schema.json", "contracts/quakes/contract.json"]:
+            self.assertEqual(names([f]), ["quakes"], f)
+        for f in ["services/quakes/tests/db.rs", "services/quakes/testdata/2.5_day.sample.json",
+                  "services/quakes/README.md", "services/quakes/test-db.sh"]:
+            self.assertEqual(names([f]), [], f)
+
+    def test_quake_watchs_paths_are_what_its_dockerfile_copies(self):
+        # Every file its Dockerfile copies from the context is under one of
+        # its paths, except the test stage's; and every path exists.
+        root = Path(changed.__file__).resolve().parents[2]
+        quakes = next(i for i in IMAGES if i["name"] == "quakes")
+        for p in quakes["paths"]:
+            self.assertTrue((root / p).exists(), p)
+        for line in re.findall(r"(?m)^COPY\s+(?!--from)(.+)$", (root / "services/quakes/Dockerfile").read_text()):
+            for src in line.split()[:-1]:
+                path = "services/quakes/" + src
+                if src in ("tests/", "testdata/"):
+                    self.assertEqual(names([path + "x"]), [], src)
+                else:
+                    self.assertTrue(any(path.startswith(p) or p.startswith(path) for p in quakes["paths"]), src)
+
     def test_docs_and_ci_release_nothing(self):
         self.assertEqual(names(["docs/adr/0011-ci-and-releases.md", ".github/workflows/ci.yaml", "infra/network.tf"]), [])
 

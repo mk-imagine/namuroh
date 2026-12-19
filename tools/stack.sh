@@ -4,7 +4,8 @@
 #   tools/stack.sh up         start it from empty: the database, the migrations,
 #                             the local fixtures (tools/fixtures/), Keycloak's
 #                             owner run, Keycloak and its realm, then whoami,
-#                             pages, the app, Caddy, Redis, the gateway and
+#                             pages, quake watch and its stand-in feed, the
+#                             app, Caddy, Redis, the gateway and
 #                             the renderer
 #   tools/stack.sh down       stop it and delete everything it held
 #   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
@@ -57,7 +58,7 @@ case "${1:-}" in
     compose --profile deploy run --rm keycloak-owner
     compose up -d --wait keycloak
     compose --profile deploy run --rm keycloak-config
-    compose up -d whoami pages
+    compose up -d whoami pages quakes-feed quakes
     compose up -d --wait app proxy
     compose --profile deploy run --rm proxy-ca
     compose up -d --wait redis gateway app-render

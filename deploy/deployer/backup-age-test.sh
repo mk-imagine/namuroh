@@ -9,7 +9,8 @@
 # install, the drill's from the data volume, surviving a wiped STATE_DIR,
 # and 9999 when that volume's folder is missing (#165); Keycloak's index check, from a stand-in for Docker's CLI (#142);
 # Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
-# and stand-in /proc and cgroup folders. Needs python3.
+# and stand-in /proc and cgroup folders; quake watch's data's age and invalid
+# runs, from that stand-in's quakes service (ADR 0021). Needs python3.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -38,14 +39,27 @@ chmod +x "$WORK/oci"
 # The stand-in Docker: a running Keycloak when $DOCKERS/id exists, started at
 # $DOCKERS/started, as process $DOCKERS/pid, restarted $DOCKERS/restarts
 # times, with $DOCKERS/log as its log since then and $DOCKERS/metrics as its
-# management port's answer to GET /metrics.
+# management port's answer to GET /metrics. A running quakes service when
+# $DOCKERS/quakes-id exists, its feed-status printing $DOCKERS/quakes-status,
+# or failing, as before its job has read the state, with $DOCKERS/quakes.fail.
 cat > "$WORK/docker" <<'SH'
 #!/bin/sh
 case "$1" in
-  ps) cat "$DOCKERS/id" 2>/dev/null || true ;;
+  ps) case "$*" in
+        *com.docker.compose.service=quakes*) cat "$DOCKERS/quakes-id" 2>/dev/null || true ;;
+        *com.docker.compose.service=keycloak*) cat "$DOCKERS/id" 2>/dev/null || true ;;
+      esac ;;
   inspect) echo "$(cat "$DOCKERS/started") $(cat "$DOCKERS/pid" 2>/dev/null) $(cat "$DOCKERS/restarts" 2>/dev/null)" ;;
   logs) [ -f "$DOCKERS/logs.fail" ] && exit 1; cat "$DOCKERS/log" ;;
-  exec) [ -f "$DOCKERS/metrics" ] || exit 1; cat "$DOCKERS/metrics" ;;
+  exec)
+    if [ "$3" = /quakes ]; then
+      [ "$2" = "$(cat "$DOCKERS/quakes-id" 2>/dev/null)" ] && [ "$4" = feed-status ] || exit 2
+      # A failure's status is what counts, even after a line that would pass.
+      if [ -f "$DOCKERS/quakes.fail" ]; then echo '0.3 0'; echo "feed-status: no state read yet" >&2; exit 1; fi
+      cat "$DOCKERS/quakes-status"
+    else
+      [ -f "$DOCKERS/metrics" ] || exit 1; cat "$DOCKERS/metrics"
+    fi ;;
   *) exit 2 ;;
 esac
 SH
@@ -220,6 +234,40 @@ echo $(( $(date -u +%s) - 3 * 3600 - 60 )) > "$WORK/state/keepalive-passed"
 run; check "keep-alive passed 3 hours ago: 3 hours" keepalive 3
 echo garbage > "$WORK/state/keepalive-passed"; rm "$WORK/state/keepalive-installed"
 run; check "an unreadable keep-alive time: no age posted" sh -c '! grep -q keepalive_age_hours "$1/beats"' sh "$WORK"
+# Quake watch's data (ADR 0021), from the running quakes service.
+quakes_none() { ! grep -qE '^quakes_(age_hours|invalid_runs) ' "$WORK/beats"; }
+run; check "no running quakes service: neither quakes value posted" quakes_none
+check "  ... saying why" grep -q "no running quakes service" "$WORK/out"
+check "  ... and the backup's age still posted" grep -q '^backup_age_hours ' "$WORK/beats"
+echo 7b1d > "$WORK/d/quakes-id"; echo '0.3 0' > "$WORK/d/quakes-status"
+run; check "a healthy quakes service: its data's age, 0.3 hours" has quakes_age_hours 0.3
+check "  ... and no invalid runs" has quakes_invalid_runs 0
+echo '2.4 3' > "$WORK/d/quakes-status"
+run; check "stale data and 3 invalid runs in a row: 2.4 and 3" sh -c 'grep -qx "quakes_age_hours 2.4" "$1/beats" && grep -qx "quakes_invalid_runs 3" "$1/beats"' sh "$WORK"
+echo '12 0' > "$WORK/d/quakes-status"
+run; check "a whole number of hours: 12" has quakes_age_hours 12
+touch "$WORK/d/quakes.fail"
+run; check "feed-status fails (no state read yet since its start): neither value" quakes_none
+check "  ... saying why, with its reason" grep -q "can't give its feed status: feed-status: no state read yet" "$WORK/out"
+rm "$WORK/d/quakes.fail"
+for garbage in 'error: connection refused' '0.3' '0.3 0 extra' '-1 0' 'NaN 0' '' '0.3 0
+0.4 0'; do
+  printf '%s\n' "$garbage" > "$WORK/d/quakes-status"
+  run; check "feed-status prints '$(printf '%s' "$garbage" | tr '\n' '|')': neither value" quakes_none
+done
+check "  ... saying why" grep -q "feed status isn't 'AGE_HOURS INVALID_RUNS'" "$WORK/out"
+echo '0.3 0' > "$WORK/d/quakes-status"
+DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" \
+  PROC_ROOT="$WORK/proc" CGROUP_ROOT="$WORK/cg" "$HERE/backup-age.sh" > "$WORK/out" 2>&1 || true
+check "quakes values posted to Monitoring as numbers, source backup-check" python3 -I -c '
+import json, sys
+posted = {m["name"]: m for m in json.load(open(sys.argv[1]))}
+for name, value in (("quakes_age_hours", 0.3), ("quakes_invalid_runs", 0)):
+    assert posted[name]["dimensions"] == {"source": "backup-check"}, posted[name]
+    assert posted[name]["datapoints"][0]["value"] == value, posted[name]
+' "$WORK/l/posted"
+rm "$WORK/d/quakes-id"
+
 settings "https://example.com/not-a-bucket"
 check "a BACKUP_BUCKET_URI that isn't a bucket's: refused" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" LISTINGS="$1/l" "$2/backup-age.sh" >/dev/null 2>&1' sh "$WORK" "$HERE"
 

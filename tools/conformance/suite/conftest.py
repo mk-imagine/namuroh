@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 from email.message import Message
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
@@ -77,10 +78,13 @@ def ensure(op) -> None:
 
 
 def call(op, token: str | None = None, body=..., header: str | None = None,
-         params: dict | None = None, conditional: dict | None = None) -> Response:
+         params: dict | None = None, conditional: dict | None = None,
+         query: list[tuple[str, str]] | None = None) -> Response:
     """Sends one request for an operation. body=... sends a valid body when the
     operation takes one; a token is sent as a bearer token unless header says how.
-    Path parameters are the contract's examples, unless params gives others.
+    Path parameters are the contract's examples, unless params gives others;
+    query parameters are sent only when query gives them, as (name, value)
+    pairs, so one can be given twice.
     A conditional write sends what lets it go ahead (conditions()), and a
     DELETE on its example path first makes that exist (ensure()), so each
     call has something to delete; unless `conditional` gives the headers to
@@ -94,7 +98,8 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
     else:
         send = True
     data = json.dumps(body).encode() if send else None
-    req = urllib.request.Request(ENV["TARGET_URL"] + op.concrete(**(params or {})), data=data, method=op.method.upper())
+    url = ENV["TARGET_URL"] + op.concrete(**(params or {})) + ("?" + urlencode(query) if query else "")
+    req = urllib.request.Request(url, data=data, method=op.method.upper())
     if data is not None:
         req.add_header("Content-Type", "application/json")
     for name, value in headers.items():

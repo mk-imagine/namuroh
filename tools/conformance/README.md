@@ -1,6 +1,6 @@
 # conformance
 
-The one conformance suite every service passes in CI (#37), whatever its language: ADR 0007's token checks and ADR 0008's body checks, run black box over HTTP against the service as it ships.
+The one conformance suite every service passes in CI (#37), whatever its language: ADR 0007's token checks and ADR 0008's body, path and query parameter checks, run black box over HTTP against the service as it ships.
 
 ```sh
 tools/conformance/run.sh whoami                # the whole suite
@@ -33,9 +33,15 @@ Every conditional write, an operation that takes `If-Match` (RFC 9110, section 1
 
 To call a conditional write that should go ahead, the suite reads the page's `ETag` with the GET on the same path, which the contract must have, and sends it as `If-Match`; when the GET finds nothing, it sends `If-None-Match: *`. A DELETE on its example path is preceded by the PUT on that path with a valid body, so each call has something to delete. A status the contract gives no body, such as 204, must come with none.
 
+A query parameter (`/recent?min_magnitude=4.5`) also takes its value from its `example` (or its schema's `examples`). Every operation with one gets, with a valid token if it's secured:
+- **Accepted, matching the contract:** each parameter's example alone; all of them together, with a parameter the operation doesn't declare, which is ignored as unknown fields are; and each bound of a number or integer, since `minimum` and `maximum` are inclusive.
+- **400 with the error shape,** if the operation lists 400, for each value that breaks a parameter's schema by one rule: for a number or integer, not a number, not an integer (for an integer), and just past each bound (by one for an integer, by the nearest double for a number); for a string, its length limits, a `pattern` broken by a character outside it, and for `format: date-time`, not a date-time, a date with no time, and a time with no offset (RFC 3339 requires one); and each parameter given twice.
+
+An optional query parameter with no example is left unchecked, and its skip says so; add an example to check it. The suite sends query parameters only in these checks, so a required one isn't sent elsewhere: no contract has one yet.
+
 Every operation that takes a body gets, with a valid token (ADR 0008):
-- **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one; also for a body that isn't JSON, two JSON values, and an empty body.
-- **Accepted:** a valid body with a field the service doesn't know, since schemas stay open.
+- **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one, or, for a `type: number`, by the nearest double past it (`math.nextafter`), so `<` written for `<=` fails; also for a body that isn't JSON, two JSON values, and an empty body.
+- **Accepted:** a valid body with a field the service doesn't know, since schemas stay open. A valid body's numbers are their minimums, when they have one, so inclusive bounds are tried.
 
 Afterward, `run.sh` checks that the service's log holds none of the tokens the suite sent (item 12).
 
@@ -43,7 +49,9 @@ Afterward, `run.sh` checks that the service's log holds none of the tokens the s
 
 ## Adding a service
 
-Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Give each path parameter an `example` that names something the service has when the suite runs, such as a seeded row; the suite stops with a message when one has none.
+Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Give each path parameter an `example` that names something the service has when the suite runs, such as a seeded row; the suite stops with a message when one has none. Give each query parameter an example too.
+
+`run.sh` starts the issuer for every service, so a service with no secured operation still has one in its file: quake watch's (`services/quakes.yaml`) is public, checks no token, and is configured with none. It fetches compose.yaml's `quakes-feed`, the local stand-in for USGS's feed, never USGS.
 
 ## Mutation checks, 2026-12-13
 

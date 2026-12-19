@@ -1,0 +1,35 @@
+[package]
+name = "quakes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Quake watch (Phase 2, Stage 3): USGS's earthquakes, fetched on a schedule inside the service (ADR 0021), served from its own schema."
+
+[dependencies]
+axum = "0.8.9"
+form_urlencoded = "1.2.2"
+# Queries and the feed checked against their schemas at runtime (ADR 0008,
+# rule 4): typify's types don't check number ranges. No remote $refs.
+jsonschema = { version = "0.37.4", default-features = false }
+# RFC 3339 query values to milliseconds; the oracledb crate brings it anyway.
+jiff = "1.1.1"
+# ADR 0002: a beta, pinned exactly. Its pool has no idle timeout and no wait
+# timeout (ADR 0010); src/db.rs fills both gaps.
+oracledb = "=26.0.0-beta.7"
+# The fetch's backoff jitter (ADR 0021); the version the oracledb crate uses.
+rand = "0.10.5"
+# typify's generated code checks string patterns with regress.
+regress = "0.10.5"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "gzip"] }
+serde = { version = "1.0.230", features = ["derive"] }
+# float_roundtrip: without it, serde_json reads 0.9999999999999999 as 1.0, so
+# a bound checked after parsing passes a value that breaks it (ADR 0008).
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync", "io-util"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "env-filter", "std"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

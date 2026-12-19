@@ -1,0 +1,1 @@
+`2.5_day.sample.json` is one fetch of USGS's `2.5_day.geojson` feed, 2026-12-18 22:42 UTC (the quakes spike's): public domain, U.S. Geological Survey. The unit and database tests serve it from stubs of their own, and the local stack's stand-in feed (`tools/fixtures/quakes_feed.py`) serves it with its times moved to now. Nothing here is ever fetched from USGS.

@@ -326,6 +326,76 @@ resource "oci_monitoring_alarm" "keycloak_memory_silent" {
   is_enabled            = true
 }
 
+# Quake watch's data (ADR 0021, "Alarms on staleness"): its job fetches
+# USGS's feed every 15 minutes. The backups' check asks the running quakes
+# service hourly (deploy/deployer/backup-age.sh) and posts quakes_age_hours,
+# the hours since the data was last confirmed current, and
+# quakes_invalid_runs, its runs in a row whose body failed validation. A
+# service not running, or not able to say yet (just restarted), posts
+# neither, so a deploy never fires these; quakes_silent covers it staying so.
+# Two hours, so a late hourly check never leaves the interval empty; it also
+# keeps a value above the threshold in the interval for up to 2 hours, so
+# each alarm clears 1 to 2 hours after the fix's first good post.
+
+# Older than 2 hours: about 8 runs in a row that fetched nothing current. The
+# age crosses 2 hours 2 hours after the last good run, and the next hourly
+# post shows it, so it fires 2 to 3 hours after the last good run (plus the
+# 5 minutes pending): never on one or two failed runs.
+resource "oci_monitoring_alarm" "quakes_stale" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: quake watch's data is stale"
+  namespace             = "namuroh"
+  query                 = "quakes_age_hours[2h]{source = \"backup-check\"}.max() > 2"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Quake watch's data is over 2 hours old (ADR 0021): USGS is down, slow or refusing us, or the service's fetch job stopped. Pages still work and show the time the data is as of. Over WireGuard: sudo docker logs namuroh-quakes-1 2>&1 | grep -E 'fetch|feed' | tail. As ADMIN: select * from svc_quakes.feed_state."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# 3 failed validations in a row (more than 2), 30 minutes of runs: USGS's
+# body, fetched, isn't the shape we expect, and nothing is written meanwhile.
+# One bad body that the next run replaces never fires. It fires at the first
+# hourly post after the third, 35 to 95 minutes after the first bad body,
+# pending included: before the stale alarm does.
+resource "oci_monitoring_alarm" "quakes_invalid" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: USGS's feed fails validation"
+  namespace             = "namuroh"
+  query                 = "quakes_invalid_runs[2h]{source = \"backup-check\"}.max() > 2"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "Quake watch's last 3 or more fetches of USGS's feed failed validation (ADR 0021): USGS likely changed its format. Nothing is written until the service is fixed, so the data grows stale and the stale alarm follows. As ADMIN, see why: select last_error from svc_quakes.feed_state. Over WireGuard: sudo docker logs namuroh-quakes-1 2>&1 | grep -E 'fetch|feed' | tail."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# quakes' values stop without the backups' check stopping when the service
+# isn't running or doesn't answer, so an absence alarm of their own, as
+# keycloak_memory_silent's: about 3 hours after the last. A deploy's restart
+# misses an hour at most, which never fires it. absent(3d) tracks a stream
+# that has posted before; one that never has (before the first deploy, or a
+# first deploy whose service never answers) isn't shown to fire by anything
+# we've tested, so after the first deploy, check in Metrics Explorer that
+# quakes_age_hours has points (infra/README.md).
+resource "oci_monitoring_alarm" "quakes_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: quake watch stopped reporting"
+  namespace             = "namuroh"
+  query                 = "quakes_age_hours[2h]{source = \"backup-check\"}.groupBy(source).absent(3d)"
+  pending_duration      = "PT1H"
+  severity              = "CRITICAL"
+  body                  = "No quake watch data age from production's VM for 3 hours: the quakes service is down, or its loopback listener doesn't answer feed-status, so the stale and invalid alarms can't fire. Over WireGuard: sudo docker ps -a --filter name=quakes; sudo journalctl -u namuroh-backup-check -n 20 says why it posted none."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
 # The database's keep-alive (ADR 0001, #90): daily, production's VM signs in
 # as keepalive and runs one query (deploy/deployer/keepalive.sh), posting
 # keepalive_ok, 1 or 0. Always Free stops a database after 7 days without

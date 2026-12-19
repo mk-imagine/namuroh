@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "quake watch",
+  "description": "Quake watch (Phase 2, Stage 3): recent earthquakes from the U.S. Geological Survey's public GeoJSON feed (earthquake.usgs.gov, the past day's quakes of magnitude 2.5 and up), fetched every 15 minutes and kept 30 days. Data: U.S. Geological Survey, in the U.S. public domain; credit \"U.S. Geological Survey\". For demonstration and entertainment purposes only, not for safety decisions. Schemas stay open: readers ignore fields they don't know.",
+  "$defs": {
+    "QuakeQuery": {
+      "description": "GET /recent's query parameters, as one object: the service reads each as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property. Every filter is optional; together they narrow the list.",
+      "type": "object",
+      "properties": {
+        "min_magnitude": { "type": "number", "minimum": -2, "maximum": 10, "description": "Only quakes of at least this magnitude. A quake with no magnitude yet never matches.", "examples": [4.5] },
+        "min_latitude": { "type": "number", "minimum": -90, "maximum": 90, "description": "The box's southern edge, inclusive.", "examples": [30] },
+        "max_latitude": { "type": "number", "minimum": -90, "maximum": 90, "description": "The box's northern edge, inclusive.", "examples": [45] },
+        "min_longitude": { "type": "number", "minimum": -180, "maximum": 180, "description": "The box's western edge, inclusive. Above max_longitude, the box crosses the antimeridian: quakes east of min_longitude or west of max_longitude.", "examples": [-130] },
+        "max_longitude": { "type": "number", "minimum": -180, "maximum": 180, "description": "The box's eastern edge, inclusive.", "examples": [-110] },
+        "since": { "type": "string", "format": "date-time", "description": "Only quakes at or after this time.", "examples": ["2026-12-01T00:00:00Z"] },
+        "until": { "type": "string", "format": "date-time", "description": "Only quakes before this time.", "examples": ["2027-01-01T00:00:00Z"] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "At most this many quakes, 100 by default.", "examples": [100] },
+        "cursor": { "$ref": "#/$defs/Cursor" }
+      }
+    },
+    "Cursor": {
+      "description": "Where the next page starts: the previous answer's next, passed back as is, with the same filters. Opaque to clients.",
+      "type": "string",
+      "pattern": "^[0-9]{1,15}\\.[A-Za-z0-9_-]{1,64}$",
+      "examples": ["1797631883794.us7000abcd"]
+    },
+    "Quake": {
+      "description": "One earthquake, by its USGS event ID, as USGS last described it.",
+      "type": "object",
+      "required": ["id", "time", "updated", "longitude", "latitude", "depth_km", "url"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "USGS's event ID." },
+        "time": { "type": "string", "format": "date-time", "description": "When it happened, in UTC, to the millisecond." },
+        "updated": { "type": "string", "format": "date-time", "description": "When USGS last changed the event." },
+        "magnitude": { "type": "number", "minimum": -2, "maximum": 10, "description": "Absent while USGS has none." },
+        "magnitude_type": { "type": "string", "maxLength": 20, "description": "How the magnitude was measured (ml, md, mb, mww, ...). Absent with no magnitude type." },
+        "place": { "type": "string", "maxLength": 400, "description": "USGS's description of where. Absent when USGS gives none." },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "depth_km": { "type": "number", "description": "Below sea level; negative above it." },
+        "url": { "type": "string", "format": "uri", "maxLength": 400, "description": "The event's page at USGS." }
+      }
+    },
+    "Quakes": {
+      "description": "Quakes matching the filters, newest first. Data: U.S. Geological Survey.",
+      "type": "object",
+      "required": ["quakes"],
+      "properties": {
+        "as_of": { "type": "string", "format": "date-time", "description": "When the data was last confirmed current: the last good fetch, or the last answer that nothing had changed. Absent before the first. The data is stale when this is more than 2 hours old." },
+        "source_generated": { "type": "string", "format": "date-time", "description": "When USGS generated the feed last read (its metadata.generated)." },
+        "quakes": { "type": "array", "items": { "$ref": "#/$defs/Quake" }, "maxItems": 500 },
+        "next": { "$ref": "#/$defs/Cursor", "description": "Present when more quakes match: pass it as cursor, with the same filters, for the next page." }
+      }
+    },
+    "Error": {
+      "description": "Why a request was refused.",
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "type": "string" } }
+    }
+  }
+}

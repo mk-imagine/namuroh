@@ -38,6 +38,8 @@ services:
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/db-svc-keycloak-runtime
       MIG_SVC_PAGES_PASSWORD_FILE: /run/secrets/db-svc-pages-owner
       MIG_SVC_PAGES_APP_PASSWORD_FILE: /run/secrets/db-svc-pages-runtime
+      MIG_SVC_QUAKES_PASSWORD_FILE: /run/secrets/db-svc-quakes-owner
+      MIG_SVC_QUAKES_APP_PASSWORD_FILE: /run/secrets/db-svc-quakes-runtime
       # The nightly backup (ADR 0009): its bucket, its job on, and the dump
       # password with its Vault version number, read together, which the
       # runner stores for it whenever the version is new (#169).
@@ -48,7 +50,7 @@ services:
       # The keep-alive's user (ADR 0001), which signs in daily from the VM
       # (deploy/deployer/keepalive.sh).
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/db-keepalive
-    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-svc-pages-owner, db-svc-pages-runtime, db-backup-dump, db-backup-dump.version, db-keepalive]
+    secrets: [db-admin, db-svc-whoami-owner, db-svc-whoami-runtime, db-svc-keycloak-owner, db-svc-keycloak-runtime, db-svc-pages-owner, db-svc-pages-runtime, db-svc-quakes-owner, db-svc-quakes-runtime, db-backup-dump, db-backup-dump.version, db-keepalive]
 
   # Keycloak's owner run (ADR 0004): while Keycloak is stopped, as the
   # schema's owner, when Keycloak's image changes (the deployer decides).
@@ -168,6 +170,27 @@ services:
       timeout: 5s
       retries: 30
 
+  # Quake watch (Stage 3): USGS's earthquakes, fetched by a job inside the
+  # service every 15 minutes (ADR 0021), read from its own schema. GET /recent
+  # is public through the gateway (PUBLIC_READS). Production alone names
+  # USGS's address; the local stack's is a stand-in.
+  quakes:
+    image: ${IMAGE_QUAKES:?}
+    restart: unless-stopped
+    environment:
+      DB_DSN: ${DB_DSN:?}
+      DB_USER: svc_quakes_app
+      DB_PASSWORD_FILE: /run/secrets/db-svc-quakes-runtime
+      DB_SCHEMA: svc_quakes
+      FEED_URL: https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson
+    secrets: [db-svc-quakes-runtime]
+    healthcheck:
+      # Its loopback-only liveness listener, unlogged (src/liveness.rs).
+      test: ["CMD", "/quakes", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   # The renderer (ADR 0019): the app's render target, released with the app
   # from the same commit; the only writer of the published volume. No data,
   # no token, no port: on the internal render network with the pages service
@@ -258,9 +281,10 @@ services:
       CLIENT_SECRET_FILE: /run/secrets/keycloak-client-gateway
       REDIS_URL: redis://gateway@redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis-gateway
-      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080
-      # Forwarded with no token, signed in or not: published pages.
-      PUBLIC_READS: pages=/published/*
+      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
+      # Forwarded with no token, signed in or not: published pages, and the
+      # quakes list.
+      PUBLIC_READS: pages=/published/*,quakes=/recent
     secrets: [keycloak-client-gateway, redis-gateway]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]
@@ -294,6 +318,8 @@ secrets:
   db-svc-keycloak-runtime: { file: "${SECRETS_DIR:?}/db-svc-keycloak-runtime" }
   db-svc-pages-owner: { file: "${SECRETS_DIR:?}/db-svc-pages-owner" }
   db-svc-pages-runtime: { file: "${SECRETS_DIR:?}/db-svc-pages-runtime" }
+  db-svc-quakes-owner: { file: "${SECRETS_DIR:?}/db-svc-quakes-owner" }
+  db-svc-quakes-runtime: { file: "${SECRETS_DIR:?}/db-svc-quakes-runtime" }
   keycloak-bootstrap-admin: { file: "${SECRETS_DIR:?}/keycloak-bootstrap-admin" }
   keycloak-client-gateway: { file: "${SECRETS_DIR:?}/keycloak-client-gateway" }
   redis-gateway: { file: "${SECRETS_DIR:?}/redis-gateway" }

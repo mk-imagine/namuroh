@@ -26,6 +26,7 @@ jobs:
       contracts: ${{ steps.filter.outputs.contracts }}
       whoami: ${{ steps.filter.outputs.whoami }}
       pages: ${{ steps.filter.outputs.pages }}
+      quakes: ${{ steps.filter.outputs.quakes }}
       conformance: ${{ steps.filter.outputs.conformance }}
       keycloak: ${{ steps.filter.outputs.keycloak }}
       gateway: ${{ steps.filter.outputs.gateway }}
@@ -54,6 +55,7 @@ jobs:
             echo "contracts=$(match '^(contracts/|services/|tools/contracts/|\.github/workflows/ci\.yaml$)')"
             echo "whoami=$(match '^(services/whoami/|contracts/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "pages=$(match '^(tools/fixtures/|services/pages/|contracts/pages/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
+            echo "quakes=$(match '^(services/quakes/|contracts/quakes/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "conformance=$(match '^(tools/fixtures/|services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "keycloak=$(match '^(services/keycloak/|services/keycloak-config/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
@@ -147,6 +149,26 @@ jobs:
       - name: The service's image builds
         run: docker build --progress=plain --build-context contract=contracts/pages services/pages
 
+  quakes:
+    name: quakes
+    needs: changes
+    if: needs.changes.outputs.quakes == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: rustfmt, clippy and the unit tests, the fetch's against stubs (ADR 0021)
+        run: docker build --progress=plain --target test --build-context contract=contracts/quakes services/quakes
+
+      - name: The database tests, against Oracle Free with the migrations applied (ADR 0010, ADR 0021)
+        run: services/quakes/test-db.sh
+
+      - name: The service's image builds
+        run: docker build --progress=plain --build-context contract=contracts/quakes services/quakes
+
   conformance:
     name: conformance
     needs: changes
@@ -164,6 +186,9 @@ jobs:
 
       - name: pages passes the conformance suite (ADR 0007, ADR 0008)
         run: tools/conformance/run.sh pages
+
+      - name: quake watch passes the conformance suite, its feed a stand-in (ADR 0007, ADR 0008, ADR 0021)
+        run: tools/conformance/run.sh quakes
 
   keycloak:
     name: keycloak
@@ -343,7 +368,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [changes, dependabot, migrate, contracts, whoami, pages, conformance, keycloak, gateway, app, browser, infra, release, deployer]
+    needs: [changes, dependabot, migrate, contracts, whoami, pages, quakes, conformance, keycloak, gateway, app, browser, infra, release, deployer]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:

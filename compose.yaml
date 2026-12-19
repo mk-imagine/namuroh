@@ -1,5 +1,7 @@
 # The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, the
-# pages service and its renderer, Redis, the gateway, the app, and Caddy in front, over HTTPS as in production (#35), under
+# pages service and its renderer, quake watch and a stand-in for its feed,
+# Redis, the gateway, the app, and Caddy in front, over HTTPS as in
+# production (#35), under
 # the names namuroh.test and auth.namuroh.test. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
 # up`, which writes the passwords and secrets to .env (gitignored) first,
@@ -58,6 +60,8 @@ services:
       MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE: /run/secrets/svc_keycloak_app_password
       MIG_SVC_PAGES_PASSWORD_FILE: /run/secrets/svc_pages_password
       MIG_SVC_PAGES_APP_PASSWORD_FILE: /run/secrets/svc_pages_app_password
+      MIG_SVC_QUAKES_PASSWORD_FILE: /run/secrets/svc_quakes_password
+      MIG_SVC_QUAKES_APP_PASSWORD_FILE: /run/secrets/svc_quakes_app_password
       # The nightly backup (ADR 0009): no bucket here, and its job off;
       # Oracle Free can't encrypt or upload.
       MIG_BACKUP_BUCKET_URI: none
@@ -68,7 +72,7 @@ services:
       MIG_BACKUP_DUMP_VERSION: "1"
       # The keep-alive's user (ADR 0001); production's signs in daily.
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/keepalive_password
-    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, backup_dump_password, keepalive_password]
+    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, svc_quakes_password, svc_quakes_app_password, backup_dump_password, keepalive_password]
 
   # Runs once, after migrate: local data that production must never hold
   # (tools/fixtures/), each file as its schema's owner. The release has no
@@ -234,6 +238,52 @@ services:
       timeout: 5s
       retries: 30
 
+  # Quake watch (Stage 3), Rust's first service: USGS's earthquakes, fetched
+  # by a job inside the service every 15 minutes (ADR 0021) and read from its
+  # own schema. GET /recent is public (PUBLIC_READS on the gateway). Locally
+  # the job fetches the stand-in below, never USGS: only production's
+  # compose file names USGS's address.
+  quakes:
+    build:
+      context: services/quakes
+      additional_contexts:
+        contract: contracts/quakes
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_quakes_app
+      DB_PASSWORD_FILE: /run/secrets/svc_quakes_app_password
+      DB_SCHEMA: svc_quakes
+      FEED_URL: http://quakes-feed:9100/2.5_day.geojson
+    secrets: [svc_quakes_app_password]
+    healthcheck:
+      # Its loopback-only liveness listener, unlogged (src/liveness.rs).
+      test: ["CMD", "/quakes", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Local only: a stand-in for USGS's day feed (tools/fixtures/quakes_feed.py),
+  # so the local stack, CI and the tests never call USGS. It serves the saved
+  # sample with its times moved to now, and answers If-Modified-Since. The
+  # release has no such service, and no image is built from it.
+  quakes-feed:
+    build:
+      context: tools/migrate
+      additional_contexts:
+        migrations: migrations
+    entrypoint: ["python", "-I", "/fixtures/quakes_feed.py"]
+    command: []
+    volumes:
+      - ./tools/fixtures:/fixtures:ro
+      - ./services/quakes/testdata:/data:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/2.5_day.geojson')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # The renderer (ADR 0019): the app's render target, from the same build,
   # the only writer of the published volume. It holds no data and no token:
   # it reads pages back from the pages service's public reads. On the render
@@ -343,9 +393,10 @@ services:
       CLIENT_SECRET_FILE: /run/secrets/kc_gateway_secret
       REDIS_URL: redis://gateway@redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis_gateway_password
-      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080
-      # Forwarded with no token, signed in or not: published pages.
-      PUBLIC_READS: pages=/published/*
+      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
+      # Forwarded with no token, signed in or not: published pages, and the
+      # quakes list.
+      PUBLIC_READS: pages=/published/*,quakes=/recent
     secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]
@@ -362,6 +413,8 @@ secrets:
   svc_keycloak_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_keycloak_app_password" }
   svc_pages_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_pages_password" }
   svc_pages_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_pages_app_password" }
+  svc_quakes_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_quakes_password" }
+  svc_quakes_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_quakes_app_password" }
   kc_bootstrap_admin_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_bootstrap_admin_password" }
   kc_gateway_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_gateway_secret" }
   kc_local_check_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_check_secret" }

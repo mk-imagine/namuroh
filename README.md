@@ -8,7 +8,8 @@ v2 of namuroh.com: a personal site, and services in several languages behind one
 - **Phase 1, the walking skeleton, is done** apart from one cost check (#78). A merge to `main` reaches production with no manual step, and the platform's backups, restore drill and alarms run there.
 - **Phase 2 is under way** ([the plan](docs/PHASE_2_PLAN.md)):
   - **Done:** the decisions and spikes before it; the single-page app, with sign-in and an admin area; TypeScript's first service, its content edited in the admin area and pre-rendered when published.
-  - **Next:** Rust's first service, whose spike is done, with rules for fetching outside data ([ADR 0021](docs/adr/0021-outbound-fetches.md)); then Python's first two services; the blog last.
+  - **Under way:** Rust's first service, quake watch: its scheduled fetch of outside data and its public list are built ([ADRs 0021](docs/adr/0021-outbound-fetches.md), [0022](docs/adr/0022-quake-watch-service.md)); its screen and signed-in places come next.
+  - **Next:** Python's first two services; the blog last.
 - **Work** is tracked in GitHub issues, by milestone (`Phase 2`, `Later`).
 
 ## Documents
@@ -16,7 +17,7 @@ v2 of namuroh.com: a personal site, and services in several languages behind one
 | What | Where |
 |---|---|
 | Plans | [Phase 0, the spikes](docs/PHASE_0_SPIKES.md); [Phase 1, the walking skeleton](docs/PHASE_1_SKELETON.md); [Phase 2, the personal site and a service in each language](docs/PHASE_2_PLAN.md) |
-| Decisions | [`docs/adr/`](docs/adr/README.md), ADRs 0001–0021 |
+| Decisions | [`docs/adr/`](docs/adr/README.md), ADRs 0001–0023 |
 | Running production | [`deploy/README.md`](deploy/README.md): the deployer, rolling back, backups, the restore drill, Keycloak's checks and console. [`infra/README.md`](infra/README.md): the infrastructure, the VM's setup, rebuilding it, admin access |
 | Tools | [`tools/README.md`](tools/README.md) |
 | Reporting a vulnerability | [`SECURITY.md`](SECURITY.md) |
@@ -45,7 +46,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 
 | Language | Its role |
 |---|---|
-| Rust | the gateway; planned: services that need a small, fast binary and a scheduled job of their own ([ADR 0021](docs/adr/0021-outbound-fetches.md)) |
+| Rust | the gateway, and a service that needs a small, fast binary and a scheduled job of its own ([ADR 0021](docs/adr/0021-outbound-fetches.md)) |
 | Go | the platform's reference service, which the drill and the conformance suite check against |
 | TypeScript | the browser app, its renderer, and a service |
 | Python | the tooling: the migration runner, the conformance suite, the contract checks, the browser tests, the restore drill; planned: services |
@@ -101,7 +102,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | go-ora (Go) | Go's pure-Go driver ([ADR 0002](docs/adr/0002-database-access-per-language.md)) |
 | node-oracledb, thin mode (TypeScript) | Node's driver, with no Oracle client libraries |
 | python-oracledb, thin mode (Python) | the migration runner's and the drill's driver; planned: Python services' |
-| *Planned:* Oracle's `oracledb` crate (Rust) | Rust services' pure-Rust driver, a beta pinned exactly |
+| Oracle's `oracledb` crate (Rust) | Rust services' pure-Rust driver, a beta pinned exactly |
 | The migration runner (`tools/migrate/`) | the repository's own: forward-only SQL, one statement per file, each schema's history checksummed, one run at a time ([ADR 0003](docs/adr/0003-migrations.md)) |
 | The session budget check | CI adds up every database user's session cap against the database's limit ([ADR 0010](docs/adr/0010-connection-budget.md)) |
 
@@ -163,7 +164,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 
 | Item | What it does |
 |---|---|
-| OCI Monitoring | holds the metrics the platform's jobs post each time they run: backup age, sessions, deploys, the drill, Keycloak's health ([ADR 0015](docs/adr/0015-alert-channel.md)) |
+| OCI Monitoring | holds the metrics the platform's jobs post each time they run: backup age, sessions, deploys, the drill, Keycloak's health, the age of fetched outside data ([ADR 0015](docs/adr/0015-alert-channel.md)) |
 | OCI Monitoring alarms | one per failure, defined in Terraform, each saying what's wrong and what to do |
 | OCI Events | forward Oracle's own warnings about the free database |
 | OCI Notifications | the one alert channel, by email |
@@ -204,7 +205,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | go-jsonschema | Go's types from the contract |
 | json-schema-to-typescript | TypeScript's types from the contract |
 | Ajv, with ajv-formats | TypeScript services check each request against the contract at runtime |
-| *Planned:* typify, and the `jsonschema` crate | Rust's types, and Rust services' runtime checks |
+| typify, and the `jsonschema` crate | Rust's types from the contract, and Rust services' runtime checks |
 | *Planned:* datamodel-code-generator, emitting msgspec | Python's types |
 
 ### Planned elsewhere

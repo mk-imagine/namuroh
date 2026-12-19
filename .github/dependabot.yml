@@ -22,6 +22,7 @@ updates:
       - /services/keycloak-config
       - /services/pages
       - /services/proxy
+      - /services/quakes
       - /services/redis
       - /services/whoami
       - /tools/browser
@@ -74,6 +75,22 @@ updates:
         versions: [">= 0.9"]
     groups:
       cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Quake watch's own entry, apart from the gateway's: the gateway holds
+  # rand at 0.8, while quake watch uses 0.10, the version oracledb uses.
+  - package-ecosystem: cargo
+    directories:
+      - /services/quakes
+      - /services/quakes/gen
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      cargo-quakes-minor-and-patch:
         update-types: [minor, patch]
 
   # package.json, and its package-lock.json, which Dependabot updates too.
