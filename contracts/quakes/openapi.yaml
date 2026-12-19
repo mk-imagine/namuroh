@@ -1,0 +1,96 @@
+openapi: 3.1.0
+info:
+  title: quakes
+  version: "1"
+  description: >-
+    Quake watch (Phase 2, Stage 3): recent earthquakes from the U.S.
+    Geological Survey's public feed, fetched by the service every 15 minutes
+    and kept 30 days; a reader's request never waits on USGS. Data: U.S.
+    Geological Survey, in the U.S. public domain; credit "U.S. Geological
+    Survey". For demonstration and entertainment purposes only, not for
+    safety decisions. The shapes are in contract.json (ADR 0008). Paths are
+    as the service serves them; the gateway forwards /api/quakes/{path} to
+    them, and GET /quakes with no token, signed in or not (PUBLIC_READS).
+    Every other operation, when there is one, needs a token for the quakes
+    audience (ADR 0007).
+security:
+  - bearer: []
+paths:
+  /quakes:
+    get:
+      operationId: listQuakes
+      summary: Recent quakes, newest first, filtered by magnitude, a box and time. Public.
+      security: []
+      parameters:
+        - name: min_magnitude
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/min_magnitude" }
+          example: 4.5
+        - name: min_latitude
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/min_latitude" }
+          example: 30
+        - name: max_latitude
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/max_latitude" }
+          example: 45
+        - name: min_longitude
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/min_longitude" }
+          example: -130
+        - name: max_longitude
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/max_longitude" }
+          example: -110
+        - name: since
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/since" }
+          example: "2026-12-01T00:00:00Z"
+        - name: until
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/until" }
+          example: "2027-01-01T00:00:00Z"
+        - name: limit
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/QuakeQuery/properties/limit" }
+          example: 100
+        - name: cursor
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/Cursor" }
+          example: "1797631883794.us7000abcd"
+      responses:
+        "200":
+          description: >-
+            Up to limit quakes (100 by default), newest first, with the data's
+            as-of time, and next when more match. Cache-Control: public,
+            max-age=60, as USGS's own feed.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Quakes" }
+        "400":
+          description: A query parameter breaks its schema, or is given twice.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unavailable:
+      description: The database is out of reach, or busy past the wait.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
