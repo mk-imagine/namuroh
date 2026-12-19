@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "marked": "18.4.2",
     "preact": "11.3.0",
     "preact-iso": "2.12.2",

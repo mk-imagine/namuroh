@@ -7,8 +7,8 @@
 #   gen      each contract's TypeScript types (ADR 0008's settings), never
 #            committed: the build always generates them
 #   test     tsc against the generated types (the app and the renderer),
-#            and the pages contract's reserved slugs against the app's
-#            routes (check-reserved.ts)
+#            the pages contract's reserved slugs against the app's routes
+#            (check-reserved.ts), and the renderer's unit tests
 #   build    the bundle, the server-side bundle, and the pre-rendered files
 #   render   the renderer, app-render (ADR 0019): Node, the server-side
 #            bundle and render/server.ts, writing published pages' files
@@ -33,7 +33,8 @@ FROM deps AS test
 COPY . .
 COPY --from=gen /gen/ src/contract/
 COPY --from=gen /contracts/pages.json /contracts/pages.json
-RUN tsc -p tsconfig.json && tsc -p render && node check-reserved.ts /contracts/pages.json
+RUN tsc -p tsconfig.json && tsc -p render && node check-reserved.ts /contracts/pages.json \
+ && CONTRACT=/contracts/pages.json node --test --test-reporter=spec render/
 
 # After the type check, so no image is built from code that fails it.
 FROM test AS build
@@ -42,17 +43,22 @@ RUN vite build \
  && node prerender.mjs
 
 # Node runs render/server.ts directly (type stripping); the server-side
-# bundle carries its dependencies, so no node_modules. The volume's mount
+# bundle carries the components' dependencies. node_modules holds the
+# runtime packages for render/check.ts, Ajv and ajv-formats (ADR 0008,
+# rule 3), with the others in package.json's dependencies, which the bundle
+# already carries; --ignore-scripts: none of them needs an install script. The volume's mount
 # point is node's (uid 1000), as is the app's server's (below), so a new
 # volume is the renderer's to write whichever container mounts it first.
 FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS render
 ENV NODE_ENV=production
 WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error && npm cache clean --force
 COPY --from=build /app/dist/ dist/
 COPY --from=build /app/dist-ssr/ dist-ssr/
 COPY --from=build /app/template.html ./
 COPY --from=build /contracts/pages.json contract.json
-COPY --from=build /app/render/server.ts render/
+COPY --from=build /app/render/server.ts /app/render/check.ts render/
 RUN mkdir /published && chown node:node /published
 USER node
 EXPOSE 8080
