@@ -34,7 +34,7 @@ export type Decoded<T> = { ok: true; value: T } | { ok: false; status: 400 | 413
 // rather than a reset connection. JSON.parse already refuses an empty body,
 // two values and anything that isn't JSON, and the UTF-8 decoder bytes that
 // aren't UTF-8; null is refused by name, since it is what generated decoders
-// let through (ADR 0008, rule 2).
+// let through (ADR 0008, rule 2), and so is a lone surrogate (below).
 export async function readJSON<T>(req: IncomingMessage, validate: ValidateFunction<T>, max: number): Promise<Decoded<T>> {
   const tooLarge = { ok: false, status: 413, error: `the body is over ${max} bytes` } as const;
   const declared = Number(req.headers["content-length"] ?? 0);
@@ -56,11 +56,23 @@ export async function readJSON<T>(req: IncomingMessage, validate: ValidateFuncti
     return { ok: false, status: 400, error: "the body is not JSON" };
   }
   if (value === null) return { ok: false, status: 400, error: "the body is null" };
+  if (!wellFormed(value)) return { ok: false, status: 400, error: "the body holds text that isn't Unicode: a lone surrogate" };
   if (!validate(value)) {
     const e = validate.errors?.[0];
     return { ok: false, status: 400, error: e ? `${e.instancePath || "the body"} ${e.message}` : "the body breaks the contract" };
   }
   return { ok: true, value };
+}
+
+// Whether every string in a parsed value, keys included, is well-formed
+// UTF-16. JSON allows an unpaired \ud800 escape and JSON.parse keeps it, but
+// node-oracledb writes U+FFFD in its place, so the value stored wouldn't be
+// the value checked (#48). Rust's serde_json refuses it while parsing.
+function wellFormed(v: unknown): boolean {
+  if (typeof v === "string") return v.isWellFormed();
+  if (Array.isArray(v)) return v.every(wellFormed);
+  if (v !== null && typeof v === "object") return Object.entries(v).every(([k, x]) => k.isWellFormed() && wellFormed(x));
+  return true;
 }
 
 export function writeJSON(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {

@@ -98,7 +98,8 @@ type Note struct {
 	// CreatedAt corresponds to the JSON schema field "created_at".
 	CreatedAt time.Time `json:"created_at"`
 
-	// ID corresponds to the JSON schema field "id".
+	// At most 2^53 - 1, the largest integer JavaScript reads exactly (ADR 0008, rule
+	// 6).
 	ID int `json:"id"`
 
 	// Text corresponds to the JSON schema field "text".
@@ -124,6 +125,9 @@ func (j *Note) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if 9007199254740991 < plain.ID {
+		return fmt.Errorf("field %s: must be <= %v", "id", 9007199254740991)
 	}
 	if 1 > plain.ID {
 		return fmt.Errorf("field %s: must be >= %v", "id", 1)

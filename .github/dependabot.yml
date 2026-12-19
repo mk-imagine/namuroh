@@ -27,6 +27,7 @@ updates:
       - /tools/browser
       - /tools/conformance
       - /tools/contracts
+      - /tools/contracts/ajv
       - /tools/migrate
     schedule:
       interval: monthly
@@ -80,6 +81,7 @@ updates:
     directories:
       - /services/app
       - /services/pages
+      - /tools/contracts/ajv
     schedule:
       interval: monthly
       time: "06:00"

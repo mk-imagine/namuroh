@@ -1,0 +1,14 @@
+surrogate/run.sh, 2026-12-19: the pages service's own store (node-oracledb 26.1, thin) against Oracle Free 23.26.4, as svc_pages_app
+create: ok
+title sent: 61 d800 62 | read back: 61 fffd 62
+markdown sent: 78 dc00 79 1f600 7a | read back: 78 fffd 79 1f600 7a
+title bytes in the database: Typ=1 Len=5: 61,ef,bf,bd,62
+markdown bytes in the database: 78EFBFBD79F09F98807A
+character sets: [["AL16UTF16"],["AL32UTF8"]]
+
+surrogate/rust, in rust:1.100-slim-trixie (the gateway's image), cargo run:
+from the stored bytes: Ok("a\u{fffd}b")
+serde_json on "a\ud800b": Err(Error("unexpected end of hex escape", line: 1, column: 9))
+
+surrogate/go, in golang:1.27-trixie (whoami's image), go run main.go:
+err=<nil> text="a�b" bytes=61 ef bf bd 62

@@ -52,6 +52,10 @@ edit "$TMP/c/whoami/contract.json" "s.replace('\"type\": \"integer\"', '\"type\"
 expect fail "INVALID whoami: contract.json: .int. is not valid" "contract.json breaks the 2020-12 meta-schema"
 
 fresh
+edit "$TMP/c/whoami/contract.json" "s.replace('\"maxLength\": 1000 }', '\"maxLength\": 1000, \"format\": \"hostname\" }', 1)"
+expect fail "STRICT  whoami: contract.json: unknown format \"hostname\"" "contract.json uses a format the TypeScript services don't register (Ajv's strict mode)"
+
+fresh
 edit "$TMP/s/whoami/Dockerfile" "s.replace('golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c', 'golang:1.27-trixie')"
 expect fail "UNPINNED services/whoami/Dockerfile: golang:1.27-trixie" "a generator image pinned by tag alone"
 

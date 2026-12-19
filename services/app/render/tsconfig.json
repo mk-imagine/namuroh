@@ -4,5 +4,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["server.ts"]
+  "include": ["server.ts", "check.ts", "check.test.ts"]
 }

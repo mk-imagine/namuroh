@@ -19,6 +19,7 @@ import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { Page, PublishedList } from "../src/contract/pages.ts";
+import { pageCheck } from "./check.ts";
 
 const PORT = 8080;
 
@@ -45,11 +46,15 @@ const FETCH_TIMEOUT_MS = 5_000;
 const SSR = "../dist-ssr/prerender.js";
 const { renderDocument } = (await import(SSR)) as typeof import("../src/prerender.tsx");
 const template = await readFile(env("TEMPLATE", "/app/template.html"), "utf8");
-// The pages contract's Slug, as the app's build checked it (check-reserved).
-const slugDef = JSON.parse(await readFile(env("CONTRACT", "/app/contract.json"), "utf8")).$defs.Slug;
+// The pages contract, as the app's build checked its Slug (check-reserved).
+const contract = JSON.parse(await readFile(env("CONTRACT", "/app/contract.json"), "utf8"));
+const slugDef = contract.$defs.Slug;
 const slugPattern = new RegExp(slugDef.pattern);
 const reserved = new Set<string>(slugDef.not.enum);
 const validSlug = (s: string) => s.length <= slugDef.maxLength && slugPattern.test(s) && !reserved.has(s);
+// The pages service's answer, checked against the contract's Page before its
+// file is written (render/check.ts), compiled once here.
+const checkPage = pageCheck(contract);
 
 const log = (level: string, msg: string, fields: Record<string, unknown> = {}) =>
   process.stdout.write(JSON.stringify({ time: new Date().toISOString(), level, msg, ...fields }) + "\n");
@@ -73,16 +78,6 @@ const pageFile = (slug: string) => `${OUT}/pages/${slug}.html`;
 // page whose file it wrote at that version; at start it's empty, so a new
 // release re-renders every page with its own template and assets.
 const written = new Map<string, string>();
-
-// A page as the pages service's GET /published/{slug} answers it, checked
-// enough to render: what it holds is escaped or rendered as text anyway.
-function isPage(p: unknown, slug: string): p is Page {
-  const x = p as Record<string, unknown>;
-  return (
-    typeof x === "object" && x !== null && x.slug === slug &&
-    ["title", "description", "markdown", "updated_at"].every((k) => typeof x[k] === "string")
-  );
-}
 
 async function writePage(p: Page): Promise<void> {
   const html = await renderDocument(template, { url: `/${p.slug}`, title: p.title, description: p.description, page: p, origin: ORIGIN });
@@ -112,9 +107,9 @@ async function sync(slug: string): Promise<"written" | "removed"> {
     await r.body?.cancel();
     throw new Error(`the pages service answered ${r.status}`);
   }
-  const p: unknown = await r.json();
-  if (!isPage(p, slug)) throw new Error(`the pages service's answer for ${slug} isn't a page`);
-  await writePage(p);
+  const checked = checkPage(await r.json(), slug);
+  if (!checked.ok) throw new Error(`the pages service's answer for ${slug} isn't a page: ${checked.error}`);
+  await writePage(checked.page);
   return "written";
 }
 
