@@ -157,7 +157,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | gofmt, go vet and exhaustruct | Go's formatting and checks; exhaustruct fails a contract type built with a field missing |
 | shellcheck | lints the deployer's, the release's and the VM's scripts |
 | `terraform fmt` and `validate` | check the stack with the version Resource Manager runs |
-| Code scanning | none is set up in the repository yet |
+| GitHub code security | CodeQL code scanning (default setup), secret scanning with push protection, Dependabot alerts and security updates, and private vulnerability reporting ([SECURITY.md](SECURITY.md)) |
 
 ### Monitoring and alarms
 
@@ -211,7 +211,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 
 | Item | What it does |
 |---|---|
-| *Planned:* OCI Email Delivery, or a school account over SMTP | sending invites, and Keycloak's own mail, chosen by a setting (the Phase 2 plan's Stage 0) |
+| *Planned:* OCI Email Delivery, or an SMTP relay | sending invites, and Keycloak's own mail, chosen by a setting (the Phase 2 plan's Stage 0) |
 
 ## Layout
 
