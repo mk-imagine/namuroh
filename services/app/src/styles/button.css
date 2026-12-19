@@ -1,0 +1,46 @@
+@layer components {
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    border: var(--rule-thin) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+    /* Part of the example transition. */
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+  button:hover { background: var(--color-surface); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  button.primary {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  button.primary:hover {
+    background: color-mix(in oklab, var(--color-accent) 85%, var(--color-text));
+  }
+  button.danger { color: var(--color-error-text); }
+  button.danger:hover { background: var(--color-error-bg); }
+
+  /* The sign-out button sits among links: it looks like one. */
+  .site-nav button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-muted);
+    font-weight: 400;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 0.2em;
+  }
+  .site-nav button:hover { color: var(--color-link); text-decoration-color: currentColor; background: none; }
+}

@@ -1,3 +1,4 @@
+/// <reference path="./css.d.ts" />
 // The server-side entry, built by `vite build --ssr` into one file with its
 // dependencies: the same components as the browser's, rendered into a
 // complete HTML document (ADR 0018, ADR 0019). Used at build time
@@ -30,6 +31,10 @@ export const routes: (Doc & { file: string })[] = [
   { url: "/_404", file: "dist/404.html", title: notFound.title, missing: true },
 ];
 
+const STYLESHEET = /<link rel="stylesheet"[^>]* href="\/assets\/[^"]+\.css"/;
+// A tag with a style attribute, or a style element.
+const INLINE_STYLE = /<[a-z][^>]*\sstyle=|<style[\s>]/i;
+
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -40,6 +45,8 @@ export async function renderDocument(template: string, d: Doc): Promise<string> 
   for (const marker of ["<title>namuroh</title>", "<!--head-->", "<!--app-->"]) {
     if (!template.includes(marker)) throw new Error(`the template lacks ${marker}`);
   }
+  // Every file links the site's stylesheet (ADR 0023): Vite's build adds it.
+  if (!STYLESHEET.test(template)) throw new Error("the template links no stylesheet");
   locationStub(d.url);
   const initial: Initial = d.page ? { kind: "page", page: d.page } : d.missing ? { kind: "missing", path: d.url } : null;
   const { html } = await prerender(<App initial={{ value: initial, used: false }} />);
@@ -59,6 +66,10 @@ export async function renderDocument(template: string, d: Doc): Promise<string> 
     d.page && `<script type="application/json" id="${PAGE_DATA}">${JSON.stringify(d.page).replace(/</g, "\\u003c")}</script>`,
     d.missing && `<script type="application/json" id="${PAGE_MISSING}">true</script>`,
   ].filter(Boolean);
+  // The CSP refuses inline styles (ADR 0018, ADR 0023): a style attribute,
+  // say from Preact's style prop, would be dropped in the browser. Text is
+  // escaped, so a page that merely mentions one never matches.
+  if (INLINE_STYLE.test(html)) throw new Error(`${d.url} would carry an inline style, which the CSP refuses`);
   return template
     .replace("<title>namuroh</title>", () => `<title>${esc(`${d.title} · namuroh`)}</title>`)
     .replace("<!--head-->", () => head.join("\n    "))

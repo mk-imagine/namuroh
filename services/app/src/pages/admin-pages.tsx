@@ -6,6 +6,7 @@ import { Markdown } from "../markdown";
 import { SLUG } from "../routes";
 import { useSignedOut } from "../session";
 import { useTitle } from "../title";
+import "./admin-pages.css";
 
 // Editing pages (Stage 2's second slice): the pages service's /all routes,
 // through the gateway, for the admin group. The service decides who may
@@ -250,7 +251,7 @@ export function PageEditor({ slug }: { slug: string | null }) {
       <>
         <p id="editor-deleted">/{slug} is deleted.</p>
         <RenderStatus render={state.render} onRendered={(r) => setState({ kind: "deleted", render: r })} />
-        <p>
+        <p class="breadcrumb">
           <a href="/admin/pages">All pages</a>
         </p>
       </>
@@ -262,7 +263,7 @@ export function PageEditor({ slug }: { slug: string | null }) {
         <p id="editor-missing" role="alert">
           {state.message}
         </p>
-        <p>
+        <p class="breadcrumb">
           <a href="/admin/pages">All pages</a>
         </p>
       </>
@@ -272,7 +273,7 @@ export function PageEditor({ slug }: { slug: string | null }) {
   const characters = [...fields.markdown].length;
   return (
     <>
-      <p>
+      <p class="breadcrumb">
         <a href="/admin/pages">All pages</a>
       </p>
       <h1>{creating ? "New page" : `Editing /${slug}`}</h1>
@@ -304,85 +305,88 @@ export function PageEditor({ slug }: { slug: string | null }) {
         </p>
       )}
       <RenderStatus render={render} onRendered={setRender} />
-      <form
-        id="editor"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save(fields.published);
-        }}
-      >
-        {creating && (
-          <p>
-            <label for="page-slug">Address</label>{" "}
-            <input
-              id="page-slug"
-              required
-              maxLength={64}
-              pattern={SLUG}
-              aria-describedby="page-slug-hint"
-              value={newSlug}
-              onInput={(e) => setNewSlug(e.currentTarget.value)}
-            />{" "}
-            <span id="page-slug-hint">Lowercase letters, digits and single hyphens: the page is at /address.</span>
-          </p>
-        )}
-        <p>
-          <label for="page-title">Title</label>{" "}
-          <input id="page-title" required maxLength={200} value={fields.title}
-            onInput={(e) => setFields({ ...fields, title: e.currentTarget.value })} />
-        </p>
-        <p>
-          <label for="page-description">Description</label>{" "}
-          <input id="page-description" required maxLength={300} size={60} aria-describedby="page-description-hint"
-            value={fields.description} onInput={(e) => setFields({ ...fields, description: e.currentTarget.value })} />{" "}
-          <span id="page-description-hint">One or two sentences, for link previews and search engines.</span>
-        </p>
-        <p>
-          <label for="page-markdown">Markdown</label>{" "}
-          <span id="page-markdown-count">
-            {characters.toLocaleString()} of {MAX_MARKDOWN.toLocaleString()} characters
-          </span>
-        </p>
-        <textarea id="page-markdown" required rows={20} cols={80} aria-describedby="page-markdown-count"
-          value={fields.markdown} onInput={(e) => setFields({ ...fields, markdown: e.currentTarget.value })} />
-        <p>
-          <button id="save" type="submit" disabled={busy}>
-            {creating ? "Create as a draft" : "Save"}
-          </button>{" "}
-          {!fields.published || creating ? (
-            <button id="publish" type="button" disabled={busy} onClick={() => void save(true)}>
-              {creating ? "Create and publish" : "Save and publish"}
-            </button>
-          ) : (
-            <button id="unpublish" type="button" disabled={busy} onClick={() => void save(false)}>
-              Unpublish
-            </button>
-          )}{" "}
-          {!creating && !confirming && (
-            <button id="delete" type="button" disabled={busy} onClick={() => setConfirming(true)}>
-              Delete…
-            </button>
+      {/* The form beside its preview, stacked on narrow screens (ADR 0023). */}
+      <div class="editor-layout">
+        <form
+          id="editor"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(fields.published);
+          }}
+        >
+          {creating && (
+            <p>
+              <label for="page-slug">Address</label>{" "}
+              <input
+                id="page-slug"
+                required
+                maxLength={64}
+                pattern={SLUG}
+                aria-describedby="page-slug-hint"
+                value={newSlug}
+                onInput={(e) => setNewSlug(e.currentTarget.value)}
+              />{" "}
+              <span id="page-slug-hint">Lowercase letters, digits and single hyphens: the page is at /address.</span>
+            </p>
           )}
-        </p>
-      </form>
-      {confirming && (
-        <div id="confirm-delete" role="alertdialog" aria-labelledby="confirm-delete-text">
-          <p id="confirm-delete-text">Delete /{slug} for good? Anyone reading it will get not found.</p>
-          <button id="confirm-delete-yes" type="button" disabled={busy} onClick={() => void remove()}>
-            Delete
-          </button>{" "}
-          <button id="confirm-delete-no" type="button" onClick={() => setConfirming(false)}>
-            Cancel
-          </button>
-        </div>
-      )}
-      <section id="preview" aria-labelledby="preview-heading">
-        <h2 id="preview-heading">Preview</h2>
-        <article id="preview-page">
-          <h1>{fields.title}</h1>
-          <Markdown source={fields.markdown} />
-        </article>
-      </section>
+          <p>
+            <label for="page-title">Title</label>{" "}
+            <input id="page-title" required maxLength={200} value={fields.title}
+              onInput={(e) => setFields({ ...fields, title: e.currentTarget.value })} />
+          </p>
+          <p>
+            <label for="page-description">Description</label>{" "}
+            <input id="page-description" required maxLength={300} size={60} aria-describedby="page-description-hint"
+              value={fields.description} onInput={(e) => setFields({ ...fields, description: e.currentTarget.value })} />{" "}
+            <span id="page-description-hint">One or two sentences, for link previews and search engines.</span>
+          </p>
+          <p>
+            <label for="page-markdown">Markdown</label>{" "}
+            <span id="page-markdown-count">
+              {characters.toLocaleString()} of {MAX_MARKDOWN.toLocaleString()} characters
+            </span>
+          </p>
+          <textarea id="page-markdown" required rows={20} cols={80} aria-describedby="page-markdown-count"
+            value={fields.markdown} onInput={(e) => setFields({ ...fields, markdown: e.currentTarget.value })} />
+          <p>
+            <button id="save" class="primary" type="submit" disabled={busy}>
+              {creating ? "Create as a draft" : "Save"}
+            </button>{" "}
+            {!fields.published || creating ? (
+              <button id="publish" type="button" disabled={busy} onClick={() => void save(true)}>
+                {creating ? "Create and publish" : "Save and publish"}
+              </button>
+            ) : (
+              <button id="unpublish" type="button" disabled={busy} onClick={() => void save(false)}>
+                Unpublish
+              </button>
+            )}{" "}
+            {!creating && !confirming && (
+              <button id="delete" class="danger" type="button" disabled={busy} onClick={() => setConfirming(true)}>
+                Delete…
+              </button>
+            )}
+          </p>
+        </form>
+        {confirming && (
+          <div id="confirm-delete" role="alertdialog" aria-labelledby="confirm-delete-text">
+            <p id="confirm-delete-text">Delete /{slug} for good? Anyone reading it will get not found.</p>
+            <button id="confirm-delete-yes" class="danger" type="button" disabled={busy} onClick={() => void remove()}>
+              Delete
+            </button>{" "}
+            <button id="confirm-delete-no" type="button" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        )}
+        <section id="preview" aria-labelledby="preview-heading">
+          <h2 id="preview-heading">Preview</h2>
+          <article id="preview-page">
+            <h1>{fields.title}</h1>
+            <Markdown source={fields.markdown} />
+          </article>
+        </section>
+      </div>
     </>
   );
 }

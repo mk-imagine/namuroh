@@ -1,0 +1,17 @@
+/* The site's stylesheet (ADR 0023). main.tsx imports this file first, so the
+   layer order below leads the bundle: a later layer wins over an earlier
+   one, whatever the specificity or the order the files arrive in. Every
+   other file, here or beside its component, wraps its rules in one layer.
+   Vite inlines the imports and builds one hashed file, which the template
+   links, so pre-rendered pages load it with scripts off. Import CSS
+   statically only: a stylesheet reached only through a lazily loaded module
+   would load by script, so not with scripts off. */
+@layer reset, tokens, base, layout, components, utilities;
+
+@import "./tokens.css";
+@import "./reset.css";
+@import "./base.css";
+@import "./layout.css";
+@import "./button.css";
+@import "./field.css";
+@import "./utilities.css";

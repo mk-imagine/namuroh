@@ -1,5 +1,6 @@
 import { signInHref } from "./api";
 import { useSignedOutNotice } from "./session";
+import "./notice.css";
 
 // Shown on the home page after a 401 sent the visitor there, until
 // dismissed or the visitor moves on.
