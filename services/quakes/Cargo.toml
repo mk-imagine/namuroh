@@ -10,7 +10,7 @@ axum = "0.8.9"
 form_urlencoded = "1.2.2"
 # Queries and the feed checked against their schemas at runtime (ADR 0008,
 # rule 4): typify's types don't check number ranges. No remote $refs.
-jsonschema = { version = "0.37.4", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 # RFC 3339 query values to milliseconds; the oracledb crate brings it anyway.
 jiff = "1.1.1"
 # ADR 0002: a beta, pinned exactly. Its pool has no idle timeout and no wait
