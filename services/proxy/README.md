@@ -27,7 +27,7 @@ Caddy's local CA isn't trusted by anything by default. `proxy-ca`, a one-shot st
 `tools/browser/test.sh` runs the stack behind Caddy and checks:
 - the redirects from HTTP and `www`, and HSTS on the gateway and on Keycloak;
 - the session cookie's `__Host-` prefix and `Secure`;
-- the rate limit: 25 sign-in requests from one client, some refused with 429, no more than 20 let through;
+- the rate limit: 25 sign-in requests from one client to a fresh proxy, 20 let through and 5 refused with 429;
 - Keycloak's exposure (#141): `/admin/`, `/admin/master/console/`, the master realm's discovery document and token endpoint, the admin API, and `..` paths into the master realm or the console answer 404; the namuroh realm's discovery document answers 200.
 
-Docker gives a freed address to the next container, so a new client can inherit counts from one that just went; that's why the test asks for "no more than 20" rather than exactly 20. Two clients at once, at different addresses, made 15 requests each with none refused: the limit is per address, not global.
+The stack's own proxy lets the browser make 1000 sign-in requests a minute (`tools/browser/compose.yaml`), so its sign-ins never meet the limit (#213). The limit is checked against a second proxy the test starts for it alone: the same image and Caddyfile, with no `RATE_` variable, so production's limits, on the same network with the same upstreams. Fresh, it holds no counts from earlier clients (Docker gives a freed address to the next container, so a new client could otherwise inherit them), and lets exactly 20 of 25 through. Two clients at once, at different addresses, made 15 requests each with none refused: the limit is per address, not global.

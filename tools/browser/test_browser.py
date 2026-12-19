@@ -31,8 +31,7 @@ KEYCLOAK_DIRECT = os.environ["KEYCLOAK_DIRECT"]
 PASSWORD = os.environ["KC_LOCAL_TEST_PASSWORD"]
 STATE = Path(os.environ["STATE_DIR"])
 ALICE = STATE / "alice.json"
-# bob's sign-in, from test_admin_area, for the later parts: no more sign-ins,
-# as the sign-in limit has no margin (#213).
+# bob's sign-in, from test_admin_area, for the later parts.
 BOB = STATE / "bob.json"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -172,8 +171,7 @@ def test_admin_area(browser: Browser):
     """The admin area shows to the admin group alone: bob, in it, sees it
     and its link, and edits pages there (Stage 2's second slice); alice, in
     whoami's group only, is told she isn't in it, and the pages service
-    refuses her writes itself. One sign-in each, as the sign-in limit has
-    no margin (#213)."""
+    refuses her writes itself."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{SITE}/admin/pages")
@@ -590,8 +588,7 @@ def test_back_channel_logout(browser: Browser):
         if fetch(page, "/api/whoami/me")["status"] == 401:
             break
         time.sleep(0.25)
-    # 401, not a redirect, so the gateway's session is gone. No visit to
-    # /login after: the run's sign-ins use all 20 of the sign-in limit.
+    # 401, not a redirect, so the gateway's session is gone.
     assert fetch(page, "/api/whoami/me")["status"] == 401, "still signed in at the gateway"
 
     # The app still thinks alice is signed in. Home, then /me, both inside
@@ -615,8 +612,7 @@ def test_back_channel_logout(browser: Browser):
 # Keycloak's form outlives the gateway's record of a started sign-in (the
 # state, 10 minutes), so a slow sign-in, an old tab, or a form submitted twice
 # reaches /callback with a state the gateway doesn't know. Each starts the
-# sign-in again at /login; with a Keycloak session it finishes at once. These
-# tests stay few in sign-ins: /login and /callback allow 20 a minute (#36).
+# sign-in again at /login; with a Keycloak session it finishes at once.
 
 CALLBACK = re.compile(re.escape(SITE) + r"/callback\?")
 

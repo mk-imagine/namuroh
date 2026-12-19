@@ -1,0 +1,9 @@
+# The browser test's stack (#213): the local stack, with one change. Its
+# proxy lets one address make 1000 sign-in requests a minute, not 20, so the
+# browser's sign-ins never meet the limit and more sign-in tests fit. The
+# limit itself is checked against a fresh proxy of its own, from the same
+# image with no RATE_ variable, which enforces production's 20 (test.sh).
+services:
+  proxy:
+    environment:
+      RATE_SIGN_IN: 1000

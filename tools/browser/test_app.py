@@ -207,8 +207,7 @@ def test_gateway_paths_reach_the_gateway(browser: Browser):
     r = ctx.request.get(f"{SITE}/healthz")
     assert r.status == 200 and r.text() == "ok", (r.status, r.text())
     # Sign-out is a POST: the gateway refuses a GET, where the app would
-    # answer 404. (Not /login: test_browser.py's sign-ins need the sign-in
-    # limit's 20 a minute.)
+    # answer 404.
     r = ctx.request.get(f"{SITE}/logout", max_redirects=0)
     assert r.status == 405, (r.status, r.headers)
     r = ctx.request.get(f"{SITE}/me")
