@@ -3,12 +3,13 @@
 // holds no token. A body is cast to its contract's type, not checked
 // (ADR 0008, rule 3).
 export type Result<T> =
-  | { kind: "ok"; body: T }
+  | { kind: "ok"; body: T; date: string | null }
   | { kind: "signed-out" }
   | { kind: "failed"; status: number };
 
 // Signed out, the gateway answers 401 under /api/, never a redirect.
-// `status` 0: the request got no answer at all.
+// `status` 0: the request got no answer at all. `date`: the answer's Date,
+// the server's clock (quake watch's staleness, ADR 0024).
 export async function getJSON<T>(path: string): Promise<Result<T>> {
   let r: Response;
   try {
@@ -18,7 +19,7 @@ export async function getJSON<T>(path: string): Promise<Result<T>> {
   }
   if (r.status === 401) return { kind: "signed-out" };
   if (!r.ok) return { kind: "failed", status: r.status };
-  return { kind: "ok", body: (await r.json()) as T };
+  return { kind: "ok", body: (await r.json()) as T, date: r.headers.get("Date") };
 }
 
 // A call that may change something, or whose answer's version matters: the

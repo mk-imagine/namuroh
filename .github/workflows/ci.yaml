@@ -59,7 +59,7 @@ jobs:
             echo "conformance=$(match '^(tools/fixtures/|services/|contracts/|migrations/|tools/conformance/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "keycloak=$(match '^(services/keycloak/|services/keycloak-config/|tools/keycloak-driver/|services/whoami/|migrations/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "gateway=$(match '^(services/gateway/|\.github/workflows/ci\.yaml$)')"
-            echo "app=$(match '^(services/app/|contracts/whoami/|contracts/pages/|\.github/workflows/ci\.yaml$)')"
+            echo "app=$(match '^(services/app/|contracts/whoami/|contracts/pages/|contracts/quakes/|\.github/workflows/ci\.yaml$)')"
             echo "browser=$(match '^(tools/fixtures/|services/|contracts/|migrations/|tools/browser/|tools/migrate/|tools/stack\.sh$|compose\.yaml$|\.github/workflows/ci\.yaml$)')"
             echo "infra=$(match '^(infra/|\.github/workflows/ci\.yaml$)')"
             echo "release=$(match '^(tools/release/|deploy/deployer/|\.github/workflows/(ci|release)\.yaml$)')"
@@ -251,13 +251,13 @@ jobs:
           persist-credentials: false
 
       - name: tsc against the contracts' generated types, the app's and the renderer's, and the reserved slugs (ADR 0018, ADR 0019)
-        run: docker build --progress=plain --target test --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
+        run: docker build --progress=plain --target test --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages --build-context contract-quakes=contracts/quakes services/app
 
       - name: The app's image builds, with its pre-rendered files
-        run: docker build --progress=plain --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
+        run: docker build --progress=plain --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages --build-context contract-quakes=contracts/quakes services/app
 
       - name: The renderer's image builds, the same build's render target (ADR 0019)
-        run: docker build --progress=plain --target render --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages services/app
+        run: docker build --progress=plain --target render --build-context contract-whoami=contracts/whoami --build-context contract-pages=contracts/pages --build-context contract-quakes=contracts/quakes services/app
 
   browser:
     name: browser

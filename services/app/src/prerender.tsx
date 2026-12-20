@@ -1,4 +1,5 @@
 /// <reference path="./css.d.ts" />
+/// <reference path="./assets.d.ts" />
 // The server-side entry, built by `vite build --ssr` into one file with its
 // dependencies: the same components as the browser's, rendered into a
 // complete HTML document (ADR 0018, ADR 0019). Used at build time
@@ -11,6 +12,7 @@ import { type Initial, PAGE_DATA, PAGE_MISSING } from "./page-data";
 import * as home from "./pages/home";
 import * as me from "./pages/me";
 import * as notFound from "./pages/not-found";
+import * as quakes from "./pages/quakes";
 
 export type Doc = {
   url: string; // the address the document is rendered at
@@ -26,6 +28,8 @@ export type Doc = {
 export const routes: (Doc & { file: string })[] = [
   { url: "/", file: "dist/index.html", title: home.title, description: home.description },
   { url: "/me", file: "dist/me/index.html", title: me.title },
+  // Quake watch's shell (ADR 0024): the list loads in the browser.
+  { url: "/quakes", file: "dist/quakes/index.html", title: quakes.title, description: quakes.description },
   // Rendered at an address that isn't a slug, so /:slug shows it at once;
   // its marker tells the app the same at any address.
   { url: "/_404", file: "dist/404.html", title: notFound.title, missing: true },

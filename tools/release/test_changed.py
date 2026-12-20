@@ -40,6 +40,7 @@ class Pick(unittest.TestCase):
         # The app generates its types from each contract it calls (ADR 0018).
         self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app", "app-render"])
         self.assertEqual(names(["contracts/pages/contract.json"]), ["pages", "app", "app-render"])
+        self.assertEqual(names(["contracts/quakes/contract.json"]), ["quakes", "app", "app-render"])
         # Builds read only contract.json (#234); the OpenAPI files are for
         # the contracts check and the conformance suite, in no image.
         self.assertEqual(names(["contracts/pages/openapi.yaml", "contracts/whoami/openapi.yaml",
@@ -57,8 +58,9 @@ class Pick(unittest.TestCase):
     def test_only_what_goes_into_quake_watchs_image(self):
         # Its paths are the files its build stage copies (#234): its tests,
         # test data, README and scripts change no image, so release none.
+        # Its contract rebuilds the app too (above).
         for f in ["services/quakes/src/fetch.rs", "services/quakes/Cargo.lock", "services/quakes/gen/src/main.rs",
-                  "services/quakes/feed.schema.json", "contracts/quakes/contract.json"]:
+                  "services/quakes/feed.schema.json"]:
             self.assertEqual(names([f]), ["quakes"], f)
         for f in ["services/quakes/tests/db.rs", "services/quakes/testdata/2.5_day.sample.json",
                   "services/quakes/README.md", "services/quakes/test-db.sh"]:

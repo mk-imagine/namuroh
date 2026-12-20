@@ -11,6 +11,19 @@
     transition: border-color var(--duration-fast) var(--ease-standard);
   }
   input:hover, textarea:hover { border-color: var(--color-text); }
+
+  /* A select looks like the inputs. Its border and background are set, so
+     the browser keeps its own arrow. */
+  select {
+    padding: var(--space-2) var(--space-3);
+    border: var(--rule-thin) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    transition: border-color var(--duration-fast) var(--ease-standard);
+  }
+  select:hover:not(:disabled) { border-color: var(--color-text); }
+  select:disabled { opacity: 0.55; cursor: not-allowed; }
   textarea {
     font-family: var(--font-mono);
     font-size: var(--text-sm);

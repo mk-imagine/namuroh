@@ -297,6 +297,7 @@ services:
       additional_contexts:
         contract-whoami: contracts/whoami
         contract-pages: contracts/pages
+        contract-quakes: contracts/quakes
     depends_on:
       pages: { condition: service_healthy }
     volumes: ["published:/published"]
@@ -335,6 +336,7 @@ services:
       additional_contexts:
         contract-whoami: contracts/whoami
         contract-pages: contracts/pages
+        contract-quakes: contracts/quakes
     volumes: ["published:/srv/_published:ro"]
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]

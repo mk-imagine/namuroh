@@ -1,5 +1,7 @@
 /* Notices: role="alert" for what went wrong, role="status" for what went
-   right. Keyed on the roles the app already sets. */
+   right, keyed on the roles the app already sets. And two that are neither,
+   keyed on classes (ADR 0024): a standing disclaimer, such as quake watch's,
+   and a warning, such as its stale data. */
 @layer components {
   [role="alert"], [role="status"]:is(p, div) {
     padding: var(--space-3) var(--space-4);
@@ -18,4 +20,23 @@
     color: var(--color-ok);
     border-color: var(--color-ok);
   }
+
+  .notice-disclaimer, .notice-warning {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-sm);
+    border-inline-start: var(--rule-thick) solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+  }
+  .notice-label {
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    font-variant-caps: all-small-caps;
+    margin-inline-end: var(--space-1);
+  }
+  /* Warmer than the disclaimer, quieter than an error. The rule is the error
+     text's color: the seal's falls under 3:1 on the dark surface. */
+  .notice-warning { border-inline-start-color: var(--color-error-text); }
+  .notice-warning .notice-label { color: var(--color-error-text); }
 }
