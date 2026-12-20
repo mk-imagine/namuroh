@@ -90,4 +90,4 @@ Stage 3's quake watch is the first Rust service and the first to fetch outside d
 ## Open
 
 - `absent()` on a metric never posted (above), which also settles `infra/README.md`'s claim about `Sessions`.
-- The migration runner substitutes passwords into `identified by "…"` as they are, so a value with `"` would break `create user` (#242).
+- The migration runner substitutes passwords into `identified by "…"` as they are, so a value with `"` would break `create user` (#242). *Done (2026-12-20, #242):* before any SQL, the runner refuses a password that isn't printable ASCII but `"` and `'`, or is over 1024 bytes (`tools/migrate/README.md`).
