@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info:
+  title: fixture
+  version: "1"
+  description: >-
+    The conformance suite's own test contract (#218), never served: one
+    operation whose responses use every kind of key OpenAPI 3.1 allows, a
+    status, a range and default, and one that lists statuses alone.
+paths:
+  /every-kind:
+    get:
+      responses:
+        200:
+          description: A status unquoted, which YAML reads as a number.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Things" }
+        "204":
+          description: A status with no body.
+        "404":
+          description: A status inside the 4XX range, which wins over it.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "4XX":
+          description: Every other 4xx.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Problem" }
+        default:
+          description: Every status not listed above, 2xx included.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        x-note: An extension, not a response.
+  /statuses-alone:
+    get:
+      responses:
+        "200":
+          description: The things.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Things" }
+        "404":
+          description: Nothing here.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }

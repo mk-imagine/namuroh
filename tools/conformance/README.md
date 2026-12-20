@@ -11,7 +11,11 @@ tools/conformance/run.sh whoami -k rotation    # extra arguments go to pytest
 
 ## What it checks
 
-The checks come from the service's contract (`contracts/<name>/`), so a new operation is checked without new tests. Every operation the contract secures gets:
+The checks come from the service's contract (`contracts/<name>/`), so a new operation is checked without new tests.
+
+Every answer is checked against the contract's response for its status, as OpenAPI 3.1 picks it: the status's own (`404`), else its range's (`4XX`), else `default`'s, which covers every status the others don't (#218). A 2xx with none of them fails; an error status the contract has none for is checked only by the test that expects it. A check below that runs "if the operation lists" a status needs that status listed by number: a range or `default` doesn't say which status the service sends.
+
+Every operation the contract secures gets:
 
 - **401, with `WWW-Authenticate: Bearer` and the contract's error shape** (ADR 0007, items 1–6): no header; another scheme; an empty or malformed token; the four forgeries (another key under the real key ID, `alg: none`, HS256 keyed with the public key, a changed payload with the signature kept); an expired token, past the 30 s most leeway allowed; no `exp`; another issuer, signed with the real key, so the issuer check itself is what refuses it; no `iss`; another service's audience; no `aud`; no `namuroh_uid`, one that isn't a UUID, and one in capitals.
 - **403** for a valid token outside the service's group, or with no groups (item 7).
@@ -63,6 +67,16 @@ Against whoami, each change made the suite fail as it should:
 | The `Authorization` header logged | The log check failed |
 | The group check removed | 6 failures, the 403 checks |
 | `null` bodies let through | **Not caught,** for the reason above |
+
+## The suite's own tests
+
+```sh
+tools/conformance/test.sh
+```
+
+How the suite reads an operation's responses and checks an answer against them (#218), offline in the suite's image, against `tests/fixture/`, a contract made for them that uses a status, a range and `default`; no service runs. CI runs it first in the `conformance` job.
+
+Broken on purpose, 2026-12-20: with the suite's reading of responses as it was (`int()` on every key), the tests stopped at collection with `ValueError: invalid literal for int() with base 10: '4XX'`, the crash #218 reports; with `default` dropped from the lookup, 7 of 37 failed.
 
 ## Dependencies
 
