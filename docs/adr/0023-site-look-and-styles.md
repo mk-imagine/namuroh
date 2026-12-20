@@ -1,6 +1,6 @@
 # ADR 0023: The site's look, and how its styles ship
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-19.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-20 by ADR 0024:** `select` in `field.css`, the scripts-off switch in `utilities.css`, a disclaimer and a warning in `notice.css`, the prose styles scoped to stop at a demonstration's slot, and quake watch's wide frame.
 **Spike:** site-look. Its tools, stylesheets, the four candidates' tokens and the contrast report (`contrast.json`) are in `spikes/site-look/`; its results are under Evidence below.
 **Revises:** ADR 0018 (the CSP: no inline style either) and ADR 0019 (no `style` attribute in a pre-rendered file).
 **Issue:** #226.
@@ -109,6 +109,12 @@ Two alternatives were compared, side by side, on the same warm paper, and passed
   - The order therefore holds however the files are bundled, and a later layer wins over an earlier one whatever the specificity, so selectors stay simple.
 - **A stylesheet per component,** beside its component: `nav.css`, `seal.css`, `prose.css` (the Markdown renderer's output, shared by pages, pre-rendered files and the editor's preview), `button.css`, `field.css`, `notice.css`, `editor.css`. Notices key on the `role="alert"` and `role="status"` the app already sets.
 - **Focus:** one `:focus-visible` style for everything: a 3px ring in the seal red, with a 2px gap.
+- **For quake watch's screen** (revision 2026-12-20, ADR 0024):
+  - `field.css` styles `select` as it styles inputs;
+  - `utilities.css` holds the scripts-off switch: `.needs-script` and `.no-script`, under `@media (scripting: none)`. It's CSS rather than `<noscript>`, so hydration never meets one;
+  - `notice.css` adds `.notice-disclaimer` and `.notice-warning`, for notices that are neither an alert nor a status. The warning's rule is `--color-error-text`, since `--color-seal` is 2.82:1 on the dark surface;
+  - `layout.css` gives `#quakes` the wide frame, as `#admin` has;
+  - the prose styles (`markdown.css` in the app) are scoped `@scope (main > article, #preview-page) to (.demo)`, so they stop at a demonstration's slot, which keeps its own margin.
 
 ### Why this allows animation later without a refactor
 

@@ -1,6 +1,6 @@
 # ADR 0019: Pre-rendering published pages
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0020:** the pages service's paths. **Revised 2026-12-18** (proposed and accepted the same day): pre-rendering, the third slice (#199). The published list, how a save reports its render, a re-render on request, the renderer's network, DELETE's answer, and a healthcheck that writes no log line (the pages service and whoami). Revises ADR 0020 (the routes table: DELETE answers 200; two routes added) and resolves its Open item, "Rendering on publish". **Revised 2026-12-19 by ADR 0023:** every file links the site's stylesheet, and none carries a `style` attribute.
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0020:** the pages service's paths. **Revised 2026-12-18** (proposed and accepted the same day): pre-rendering, the third slice (#199). The published list, how a save reports its render, a re-render on request, the renderer's network, DELETE's answer, and a healthcheck that writes no log line (the pages service and whoami). Revises ADR 0020 (the routes table: DELETE answers 200; two routes added) and resolves its Open item, "Rendering on publish". **Revised 2026-12-19 by ADR 0023:** every file links the site's stylesheet, and none carries a `style` attribute. **Revised 2026-12-20 by ADR 0024:** `/quakes` is pre-rendered as quake watch's shell, and a demonstration's placeholder may later carry options.
 **Spike:** prerender. Results in `spikes/prerender/README.md`.
 **Revises:** ADR 0018's Open section, "Pre-rendering at publish time" (#195).
 
@@ -46,8 +46,8 @@ The Phase 2 plan pre-renders pages, and later blog posts, when they are publishe
 - marked tokenizes; the app maps tokens to elements.
 - Raw HTML is shown as text. Links other than `http:`, `https:`, `mailto:`, same-site and `#` are shown as text.
 - The page's title is its `h1`; Markdown headings start at `h2`.
-- **A demonstration's placeholder** is a fenced block, ` ```demo quakes``` `. In the file it is an empty slot with a loading indicator; in the browser the app mounts the demonstration's component there.
-- **Demonstration routes** (`/quakes`, `/lottery`) are pre-rendered when the app's image is built, by the same function: title, description, notice and a loading indicator.
+- **A demonstration's placeholder** is a fenced block, ` ```demo quakes``` `. In the file it is an empty slot with a loading indicator; in the browser the app mounts the demonstration's component there. It may later carry options, named as the demonstration's own address names them, such as ` ```demo quakes region=japan min_magnitude=4.5 limit=5``` ` (revision 2026-12-20, ADR 0024).
+- **Demonstration routes** (`/quakes`, `/lottery`) are pre-rendered when the app's image is built, by the same function: title, description, notice and a loading indicator. `/quakes` is (revision 2026-12-20, ADR 0024): its file holds the notice, the filters (disabled), the map's outline and placeholder rows, and a note for scripts off.
 
 **The files live on a Docker volume, `published`.**
 - The renderer mounts it read-write at `/published`; the app's server mounts it read-only at `/srv/_published`.
