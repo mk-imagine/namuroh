@@ -15,7 +15,9 @@ carry (the profiles, db_backup and ADMIN's record of the folder) before the
 import brings back the schemas, each with its own record.
 
 Every check runs before anything is applied: file names, history (changed,
-missing or out-of-order files), and the variables each pending file needs.
+missing or out-of-order files), the variables each pending file needs, and,
+before any SQL, each MIG_<NAME>_PASSWORD: printable ASCII but " and ', at
+most 1024 bytes, which the migrations' quoting can carry (#242).
 A run holds the Oracle user lock NAMUROH_MIGRATE from start to end, so a second
 run waits, then stops (#17).
 
@@ -34,6 +36,8 @@ Environment:
   DB_DSN                    a full connect descriptor
   ADMIN_USER, ADMIN_PASSWORD
   MIG_<SCHEMA>_PASSWORD     each schema owner's password (svc_whoami: MIG_SVC_WHOAMI_PASSWORD)
+  ADMIN_PASSWORD_FILE, MIG_<NAME>_FILE   instead of ADMIN_PASSWORD or a MIG_<NAME>:
+                            a file holding the value (ADR 0013)
   MIG_<NAME>                the value of each {{NAME}} placeholder
   MIG_BACKUP_DUMP_PASSWORD, MIG_BACKUP_DUMP_VERSION   the dump password and its
                             Vault version number; the second is needed with the
