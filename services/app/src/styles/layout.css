@@ -1,5 +1,5 @@
 /* Frames and columns: pages read in a column of about 70ch; the admin area
-   uses the wide frame. */
+   and quake watch use the wide frame. */
 @layer layout {
   #app {
     display: flex;
@@ -25,8 +25,8 @@
   }
   main > * + * { margin-block-start: var(--space-4); }
 
-  /* The admin area uses the whole frame. */
-  main > #admin { max-inline-size: none; }
+  /* The admin area and quake watch use the whole frame. */
+  main > :is(#admin, #quakes) { max-inline-size: none; }
 
   /* The editor beside its preview; stacked on narrow screens. */
   .editor-layout {

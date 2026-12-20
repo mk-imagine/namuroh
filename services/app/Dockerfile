@@ -25,16 +25,17 @@ ENV PATH=/app/node_modules/.bin:$PATH
 FROM deps AS gen
 COPY --from=contract-whoami contract.json /contracts/whoami.json
 COPY --from=contract-pages contract.json /contracts/pages.json
-RUN mkdir -p /gen && for c in whoami pages; do \
+COPY --from=contract-quakes contract.json /contracts/quakes.json
+RUN mkdir -p /gen && for c in whoami pages quakes; do \
       json2ts --input /contracts/$c.json --output /gen/$c.ts --unreachableDefinitions --additionalProperties false \
       || exit 1; done
 
 FROM deps AS test
 COPY . .
 COPY --from=gen /gen/ src/contract/
-COPY --from=gen /contracts/pages.json /contracts/pages.json
-RUN tsc -p tsconfig.json && tsc -p render && node check-reserved.ts /contracts/pages.json \
- && CONTRACT=/contracts/pages.json node --test --test-reporter=spec render/
+COPY --from=gen /contracts/pages.json /contracts/quakes.json /contracts/
+RUN tsc -p tsconfig.json && tsc -p render && tsc -p test && node check-reserved.ts /contracts/pages.json \
+ && CONTRACT=/contracts/pages.json QUAKES_CONTRACT=/contracts/quakes.json node --test --test-reporter=spec render/ test/
 
 # After the type check, so no image is built from code that fails it.
 FROM test AS build

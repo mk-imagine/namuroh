@@ -83,7 +83,7 @@ pub struct Quake {
     pub time: ::std::string::String,
     #[doc = "When USGS last changed the event."]
     pub updated: ::std::string::String,
-    #[doc = "The event's page at USGS."]
+    #[doc = "The event's page at USGS, always https: the service refuses a feed with any other (feed.schema.json), so a reader may link it as it is."]
     pub url: QuakeUrl,
 }
 #[doc = "USGS's event ID."]
@@ -267,7 +267,7 @@ pub struct QuakeQuery {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub until: ::std::option::Option<::std::string::String>,
 }
-#[doc = "The event's page at USGS."]
+#[doc = "The event's page at USGS, always https: the service refuses a feed with any other (feed.schema.json), so a reader may link it as it is."]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct QuakeUrl(::std::string::String);
@@ -293,6 +293,11 @@ impl ::std::convert::TryFrom<&str> for QuakeUrl {
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() > 400usize {
             return Err("longer than 400 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^https://", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^https://\"".into());
         }
         Ok(Self(value.to_string()))
     }

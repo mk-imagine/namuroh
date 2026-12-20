@@ -1,0 +1,186 @@
+/* Quake watch's screen, /quakes (ADR 0024). Tokens only: no color,
+   duration or font is named here (ADR 0023). No style attribute anywhere:
+   the map's geometry is SVG attributes (cx, cy, r, x, y, width, height),
+   which the CSP doesn't govern, and its colors are these classes. The
+   notice and the stale warning are notice.css's; the wide frame is
+   layout.css's. */
+@layer components {
+  #quakes > * + * { margin-block-start: var(--space-5); }
+
+  .quakes-head { max-inline-size: var(--measure); }
+  .quakes-head > * + * { margin-block-start: var(--space-3); }
+  .lede { font-size: var(--text-lg); line-height: 1.5; }
+
+  /* Scripts off: plain text under the notice, not another box. */
+  .quakes-noscript { max-inline-size: var(--measure); }
+
+  /* Filters: three selects, applied as they change. */
+  .quakes-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-5);
+    padding-block: var(--space-4);
+    border-block: var(--rule-thin) solid var(--color-rule);
+  }
+  .quakes-filters > p { display: grid; gap: var(--space-1); flex: 1 1 8rem; max-inline-size: 14rem; }
+  /* The region's names are the longest: it takes a row of its own when narrow. */
+  .quakes-filters > p:has(#f-region) { flex: 2 1 15rem; max-inline-size: 22rem; }
+
+  /* The list beside the map from 64rem up; the map first, above it, below. */
+  .quakes-body { display: grid; gap: var(--space-5); align-items: start; }
+  @media (min-width: 64rem) {
+    .quakes-body { grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); gap: var(--space-6); }
+    .quakes-body > .quakes-results { grid-column: 1; grid-row: 1; }
+    .quakes-body > .quakes-map { grid-column: 2; grid-row: 1; position: sticky; inset-block-start: var(--space-4); }
+  }
+
+  .quakes-results > * + * { margin-block-start: var(--space-4); }
+  .quakes-results > .quakes-meta + .quake-list { margin-block-start: 0; }
+  .quakes-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+    padding-block-end: var(--space-2);
+    border-block-end: var(--rule-thin) solid var(--color-border);
+    font-size: var(--text-sm);
+    color: var(--color-muted);
+  }
+  #quakes-count { color: var(--color-text); font-weight: 600; }
+  .quakes-credit { font-size: var(--text-xs); color: var(--color-muted); }
+
+  /* One quake a row. Narrow: the magnitude, then where, then when and how
+     deep. Wide enough, by the list's own width rather than the window's:
+     four aligned columns, through subgrid. */
+  .quakes-results { container-type: inline-size; }
+  .quake-list {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-4);
+    padding: 0;
+    list-style: none;
+  }
+  .quake {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: var(--space-1);
+    padding-block: var(--space-3);
+    border-block-end: var(--rule-thin) solid var(--color-rule);
+  }
+  .quake > .mag { grid-row: span 2; align-self: start; }
+  .quake-where { grid-column: 2; }
+  .quake-facts {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--color-muted);
+  }
+  /* "38 min. ago · Dec 18, 2:11 PM" stays on one line; the depth wraps
+     after it with no separator to strand at a line's start. */
+  .quake-when { display: inline-flex; gap: 0 var(--space-2); white-space: nowrap; }
+  .quake-ago { color: var(--color-text); }
+  .quake-time::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--color-muted); }
+  .quake-depth { font-variant-numeric: tabular-nums; }
+
+  @container (min-width: 38rem) {
+    .quake-list { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+    .quake-list .quake > .mag { grid-row: auto; align-self: center; }
+    .quake-list .quake-facts { display: contents; }
+    .quake-list .quake-when { display: grid; justify-items: end; text-align: end; }
+    .quake-list .quake-time { font-size: var(--text-xs); }
+    .quake-list .quake-depth { text-align: end; }
+    .quake-list .quake-time::before { content: none; }
+  }
+
+  /* The magnitude: a near-square block, like a cut seal. The number says it;
+     the fill only repeats it (WCAG 1.4.1). Under 4.5 an outline; 4.5 to 5.9
+     on paper with an ink edge; 6 and up, ink. */
+  .mag {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    inline-size: 3.5rem;
+    min-block-size: 3rem;
+    padding: var(--space-1);
+    border: var(--rule-thin) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .mag-value { font-family: var(--font-heading); font-size: var(--text-xl); font-weight: 650; }
+  .mag-type { font-size: var(--text-xs); color: var(--color-muted); letter-spacing: 0.04em; }
+  .mag[data-size="m"] { background: var(--color-surface); border-color: var(--color-text); }
+  .mag[data-size="l"] { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
+  .mag[data-size="l"] .mag-type { color: var(--color-bg); }
+  .mag[data-size="none"] { border-style: dashed; color: var(--color-muted); }
+
+  .quake-where {
+    font-weight: 600;
+    text-decoration-color: transparent;
+  }
+  .quake-where:hover { text-decoration-color: currentColor; }
+  .quake-where .ext { margin-inline-start: 0.3em; font-size: 0.8em; color: var(--color-muted); }
+
+  .quakes-empty {
+    padding: var(--space-5);
+    border: var(--rule-thin) dashed var(--color-border);
+    border-radius: var(--radius-md);
+  }
+  .quakes-empty > * + * { margin-block-start: var(--space-2); }
+
+  /* Loading: placeholder rows, gently pulsing. Reduced motion zeroes the
+     durations (tokens.css), so they hold still. */
+  .quake.is-skeleton .mag { border-color: var(--color-rule); background: var(--color-surface); }
+  .quake.is-skeleton .bar {
+    display: block;
+    block-size: 0.9em;
+    inline-size: 9rem;
+    max-inline-size: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+  }
+  .quake.is-skeleton .quake-where .bar { block-size: 1.1em; inline-size: 70%; }
+  .quake.is-skeleton:nth-child(3n + 2) .quake-where .bar { inline-size: 48%; }
+  .quake.is-skeleton:nth-child(3n) .quake-where .bar { inline-size: 60%; }
+  .quake.is-skeleton .quake-facts { display: block; }
+  .quake.is-skeleton > * { animation: quakes-pulse calc(var(--duration-slow) * 3) var(--ease-standard) infinite alternate; }
+  @container (min-width: 38rem) {
+    .quake-list .quake.is-skeleton .quake-facts { display: block; grid-column: 3 / span 2; }
+  }
+  @keyframes quakes-pulse { to { opacity: 0.45; } }
+
+  /* The map: Natural Earth's land through <use>, so the stylesheet colors it. */
+  .quakes-map { display: grid; gap: var(--space-2); margin: 0; }
+  .quakes-map .map {
+    inline-size: 100%;
+    block-size: auto;
+    border: var(--rule-thin) solid var(--color-rule);
+    border-radius: var(--radius-sm);
+  }
+  .map .sea { fill: var(--color-surface); }
+  .map .land { fill: var(--color-rule); }
+  .map .equator { stroke: var(--color-rule); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+  .map .region {
+    fill: color-mix(in srgb, var(--color-accent) 8%, transparent);
+    stroke: var(--color-accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 3;
+    vector-effect: non-scaling-stroke;
+  }
+  .map .dot {
+    fill: var(--color-accent);
+    stroke: var(--color-bg);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transition: fill var(--duration-fast) var(--ease-standard);
+  }
+  .map .dot[data-size="none"] { fill: none; stroke: var(--color-accent); }
+  /* The row in focus or under the pointer: its dot, in the focus color. */
+  .map .dot.is-current { fill: var(--color-focus); }
+  .map .dot-ring { fill: none; stroke: var(--color-focus); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .quakes-map figcaption { font-size: var(--text-xs); color: var(--color-muted); }
+}

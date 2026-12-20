@@ -6,6 +6,7 @@ import { Home } from "./pages/home";
 import { Me } from "./pages/me";
 import { NotFound } from "./pages/not-found";
 import { Page } from "./pages/page";
+import { Quakes } from "./pages/quakes";
 import { type InitialHolder, InitialPage } from "./page-data";
 import { GATEWAY_PATHS } from "./routes";
 import { SessionProvider } from "./session";
@@ -27,6 +28,7 @@ export function App({ initial = { value: null, used: true } }: { initial?: Initi
             <Router>
               <Route path="/" component={Home} />
               <Route path="/me" component={Me} />
+              <Route path="/quakes" component={Quakes} />
               <Route path="/admin" component={Admin} />
               <Route path="/admin/*" component={Admin} />
               <Route path="/:slug" component={Page} />

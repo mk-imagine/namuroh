@@ -1,7 +1,8 @@
 // Writes a complete HTML file for each route known at build time into dist/,
 // from Vite's built index.html and the server-side bundle (ADR 0018), with
 // the same function the renderer uses for published pages (ADR 0019):
-//   dist/index.html, dist/me/index.html   each route, pre-rendered
+//   dist/index.html, dist/me/index.html, dist/quakes/index.html
+//                     each route, pre-rendered
 //   dist/404.html     the not-found page, served with status 404
 //   dist/_shell.html  the bare shell, for every address under /admin/
 //   template.html     Vite's index.html as built, for the renderer, kept out

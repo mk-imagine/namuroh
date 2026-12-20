@@ -523,7 +523,32 @@ pub mod tests {
                 SAMPLE.replacen("\"mag\":5,", "\"mag\":12,", 1),
             ),
             ("two values", format!("{SAMPLE}{{}}")),
+            (
+                "an event page over http",
+                SAMPLE.replacen(
+                    "\"url\":\"https://earthquake.usgs.gov/earthquakes/eventpage/",
+                    "\"url\":\"http://earthquake.usgs.gov/earthquakes/eventpage/",
+                    1,
+                ),
+            ),
         ]
+    }
+
+    /// The contract promises readers an https event page they may link as it
+    /// is (ADR 0024); the feed's schema is what keeps that promise, so the
+    /// two say the same.
+    #[test]
+    fn the_feed_schema_keeps_the_contracts_url_promise() {
+        let feed: Value = serde_json::from_str(SCHEMA).unwrap();
+        let contract: Value =
+            serde_json::from_str(include_str!("../contract/contract.json")).unwrap();
+        let event = &feed["properties"]["features"]["items"]["properties"]["properties"];
+        let feed_url = &event["properties"]["url"];
+        let quake_url = &contract["$defs"]["Quake"]["properties"]["url"];
+        assert_eq!(quake_url["pattern"], "^https://");
+        assert_eq!(feed_url["pattern"], quake_url["pattern"]);
+        assert_eq!(feed_url["maxLength"], quake_url["maxLength"]);
+        assert!(crate::contract::QuakeUrl::try_from("http://earthquake.usgs.gov/x").is_err());
     }
 
     #[tokio::test]

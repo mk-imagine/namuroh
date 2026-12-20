@@ -5,4 +5,13 @@
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .muted { color: var(--color-muted); }
+
+  /* What needs scripts, and what stands in for it with scripts off (ADR
+     0024). CSS, not <noscript>, so hydration never meets one; a browser
+     without the media feature shows what scripts would. */
+  .no-script { display: none !important; }
+  @media (scripting: none) {
+    .no-script { display: block !important; }
+    .needs-script { display: none !important; }
+  }
 }
