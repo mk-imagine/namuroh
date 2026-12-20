@@ -1,7 +1,7 @@
 """The app's checks, signed out (ADR 0018, ADR 0019): pre-rendered files,
 published pages' files, hydration, headers, real 404s, the trailing-slash
-redirect, the admin shell, and the split between the app and the gateway at
-Caddy. Run by test.sh with test_browser.py's first part; its
+redirect, the admin shell, the split between the app and the gateway at
+Caddy, and quake watch's screen (ADR 0024). Run by test.sh with test_browser.py's first part; its
 sign-ins are there. Environment: as test_browser.py's.
 """
 
@@ -9,6 +9,8 @@ import json
 import os
 import re
 import time
+from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, sync_playwright
@@ -294,6 +296,136 @@ def test_quakes_are_public_through_the_gateway(browser: Browser):
     ctx.close()
 
 
+NOTICE = "For demonstration and entertainment purposes only, not for safety decisions."
+
+
+def recent_params(url: str) -> dict:
+    return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def since_hours_ago(params: dict) -> float:
+    since = datetime.fromisoformat(params["since"].replace("Z", "+00:00")).timestamp()
+    return (time.time() - since) / 3600
+
+
+def listed(page: Page, request) -> tuple[list[str], dict]:
+    """The rows the screen lists once its answer to `request` is in, and the
+    answer: the same quakes, in order."""
+    body = request.response().json()
+    page.wait_for_selector("#quakes-results:not([aria-busy])")
+    ids = page.eval_on_selector_all("#quake-list > li.quake", "els => els.map(e => e.dataset.id)")
+    return ids, body
+
+
+def test_quakes_with_scripts_off(browser: Browser):
+    """ADR 0024: /quakes is pre-rendered. With scripts off, the file alone
+    shows the notice and says the list needs JavaScript, with USGS's own
+    list; the filters and the empty list are hidden, by (scripting: none)."""
+    ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
+    page = ctx.new_page()
+    r = page.goto(f"{SITE}/quakes")
+    assert r.status == 200, r.status
+    assert page.title() == "Quake watch · namuroh"
+    assert NOTICE in page.get_attribute('meta[name="description"]', "content")
+    assert page.is_visible("#quakes-notice") and NOTICE in page.inner_text("#quakes-notice")
+    assert page.is_visible("#quakes-noscript"), "the scripts-off note is hidden"
+    assert "JavaScript, which is off" in page.inner_text("#quakes-noscript")
+    assert page.get_attribute("#quakes-noscript a", "href") == "https://earthquake.usgs.gov/earthquakes/map/"
+    for hidden in ("#quakes-filters", "#quakes-results", "#quakes-map"):
+        assert not page.is_visible(hidden), f"{hidden} shows with scripts off"
+    assert page.get_attribute("#nav-quakes", "aria-current") == "page"
+    ctx.close()
+
+
+def test_quakes_lists_and_filters(browser: Browser):
+    """With scripts on, /quakes lists the stand-in feed's quakes from GET
+    /api/quakes/recent, a dot each on the map: 4.5 and up, worldwide, in the
+    past day, by default. Each filter changes the request and the address;
+    an empty region offers all magnitudes, and a region's box crosses the
+    antimeridian as the contract allows. A direct visit applies the
+    address's filters."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    recent = lambda r: r.url.startswith(f"{SITE}/api/quakes/recent?")
+    with page.expect_request(recent) as req:
+        page.goto(f"{SITE}/quakes")
+    first = recent_params(req.value.url)
+    assert {k: first[k] for k in ("min_magnitude", "limit")} == {"min_magnitude": "4.5", "limit": "50"}, first
+    assert not {"min_latitude", "max_latitude", "min_longitude", "max_longitude", "cursor"} & first.keys(), first
+    assert 23.9 < since_hours_ago(first) < 24.1, first
+    ids, body = listed(page, req.value)
+    assert ids and ids == [q["id"] for q in body["quakes"]], (ids, body)
+    assert all(q["magnitude"] >= 4.5 for q in body["quakes"]), body
+    assert page.locator(".map .dot").count() == len(ids)
+    assert page.inner_text("#quakes-count") == f"Showing {len(ids)} quakes"
+    assert page.get_attribute(f"#q-{ids[0]}", "href") == body["quakes"][0]["url"]
+
+    # Alaska, at 4.5 and up: none in the stand-in's day, so the empty state,
+    # and its region drawn on the map.
+    with page.expect_request(recent) as req:
+        page.select_option("#f-region", "alaska")
+    alaska = recent_params(req.value.url)
+    assert [alaska[k] for k in ("min_latitude", "max_latitude", "min_longitude", "max_longitude")] == ["50", "72", "165", "-129"], alaska
+    assert page.url == f"{SITE}/quakes?region=alaska"
+    ids, body = listed(page, req.value)
+    assert ids == [] and body["quakes"] == [], body
+    assert page.is_visible("#quakes-empty") and page.locator(".map .region").count() == 1
+    # Its link widens the magnitude, and keeps the region.
+    with page.expect_request(recent) as req:
+        page.click("#quakes-empty >> text=all magnitudes")
+    assert recent_params(req.value.url)["min_magnitude"] == "2.5"
+    assert page.url == f"{SITE}/quakes?region=alaska&min_magnitude=2.5"
+    ids, body = listed(page, req.value)
+    assert ids and all(q["longitude"] >= 165 or q["longitude"] <= -129 for q in body["quakes"]), body
+    # The period.
+    with page.expect_request(recent) as req:
+        page.select_option("#f-period", "week")
+    week = recent_params(req.value.url)
+    assert 167.9 < since_hours_ago(week) < 168.1 and week["min_magnitude"] == "2.5", week
+    assert page.url == f"{SITE}/quakes?region=alaska&min_magnitude=2.5&period=week"
+    assert listed(page, req.value)[0] == ids
+
+    # A direct visit: the address's filters, applied once the app runs.
+    with page.expect_request(recent) as req:
+        page.goto(f"{SITE}/quakes?region=japan&min_magnitude=6&period=month")
+    japan = recent_params(req.value.url)
+    assert [japan[k] for k in ("min_magnitude", "min_latitude", "max_latitude", "min_longitude", "max_longitude")] == ["6", "24", "46", "122", "150"], japan
+    assert 719.9 < since_hours_ago(japan) < 720.1, japan
+    listed(page, req.value)
+    assert [page.input_value(f) for f in ("#f-region", "#f-magnitude", "#f-period")] == ["japan", "6", "month"]
+    assert unexpected(errors, 401) == [], errors
+    ctx.close()
+
+
+def test_quakes_sets_no_style_attribute(browser: Browser):
+    """ADR 0023 and 0024: no style attribute, in /quakes's file or in the
+    page the app makes of it: the list, the map's dots, a row's current dot
+    on hover and focus, and a region's box. The CSP refuses an inline style
+    in HTML; a style the app set through the DOM would slip past it."""
+    inline_style = re.compile(r"<[a-z][^>]*\sstyle=|<style[\s>]", re.I)
+    ctx = browser.new_context(ignore_https_errors=True)
+    r = ctx.request.get(f"{SITE}/quakes")
+    match = inline_style.search(r.text())
+    assert match is None, match and match.group(0)
+    page = ctx.new_page()
+    errors = watch_errors(page)
+    page.goto(f"{SITE}/quakes?min_magnitude=2.5")
+    page.wait_for_selector("#quake-list > li.quake")
+    first = page.locator("#quake-list > li.quake").first
+    first.hover()
+    page.wait_for_selector(".map .dot.is-current")
+    page.focus("#quake-list a.quake-where")
+    page.select_option("#f-region", "alaska")
+    page.wait_for_selector(".map .region")
+    page.wait_for_selector("#quakes-results:not([aria-busy])")
+    styled = page.evaluate("() => [...document.querySelectorAll('[style]')].map(e => e.outerHTML.slice(0, 120))")
+    assert styled == [], styled
+    assert page.evaluate("() => document.querySelectorAll('style').length") == 0
+    assert unexpected(errors, 401) == [], errors
+    ctx.close()
+
+
 def preview(page: Page) -> dict:
     """What a link-preview bot reads from the document: no script run."""
     meta = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll(
@@ -450,7 +582,7 @@ def test_stylesheet_with_scripts_off(browser: Browser):
             getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()]""")
         assert re.fullmatch(r"#[0-9a-f]{6}", token), (path, token)
         assert bg == "rgb({}, {}, {})".format(*(int(token[i:i + 2], 16) for i in (1, 3, 5))), (path, bg, token)
-    for path in ("/", "/me", "/about", "/no-such-page", "/admin/pages"):
+    for path in ("/", "/me", "/quakes", "/about", "/no-such-page", "/admin/pages"):
         r = ctx.request.get(f"{SITE}{path}")
         assert r.headers["content-type"].startswith("text/html"), (path, r.headers)
         match = inline_style.search(r.text())
