@@ -10,4 +10,5 @@ Tools that run in CI or the deploy, not as services. Layout: ADR 0012.
 - `keycloak-driver/`: keeps Keycloak's Oracle driver at the version Keycloak names (ADR 0016): a CI check, and the update Dependabot's Keycloak PRs get.
 - `dependabot/`: the check that `.github/dependabot.yml` lists every manifest's folder (ADR 0016), so a new service's pins get their PRs.
 - `release/`: releasing images after a merge to `main` (#91, ADR 0011): which images changed, signing their digests with cosign, and verifying them.
+- `quakes-map/`: draws quake watch's land, `services/app/src/quakes/land.svg`, from Natural Earth's 1:110m land (public domain), in Docker (ADR 0024): `tools/quakes-map/land.sh`. Run only to change the map; the file is committed.
 - `stack.sh`: starts and stops the local stack (`compose.yaml`).
