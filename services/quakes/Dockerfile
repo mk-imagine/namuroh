@@ -1,7 +1,7 @@
 # Quake watch (Phase 2, Stage 3), Rust's first service. Build context: this
 # folder, with contracts/quakes as the named context "contract" (ADR 0012).
 # Stages:
-#   tools, gen, gen-out  the contract's types, from typify 0.10.2 through gen/
+#   tools, gen, gen-out  the contract's types, from typify 0.11.0 through gen/
 #                        (ADR 0008's Rust settings); the contracts check
 #                        (tools/contracts/check.sh) compares them with the
 #                        committed src/contract.rs

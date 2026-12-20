@@ -1,8 +1,9 @@
-//! Generates Rust types from the contract, as `cargo typify` 0.10.2 does, with
+//! Generates Rust types from the contract, as `cargo typify` 0.11.0 does, with
 //! one change: strings with a format (uuid, date-time, date, uri) become plain
 //! `String`s. `cargo typify` maps them to `uuid::Uuid` and `chrono::DateTime`,
 //! which would add two runtime crates; this way the generated code needs only
-//! serde and serde_json.
+//! serde and serde_json, regress for patterns, and json-serde, whose
+//! `deserialize_some` refuses `null` for an optional field that isn't nullable.
 use schemars::schema::{InstanceType, RootSchema, SchemaObject, SingleOrVec};
 use typify::{TypeSpace, TypeSpaceImpl, TypeSpaceSettings};
 

@@ -8,6 +8,9 @@ description = "Quake watch (Phase 2, Stage 3): USGS's earthquakes, fetched on a 
 [dependencies]
 axum = "0.8.9"
 form_urlencoded = "1.2.2"
+# typify's generated code reads an optional field that isn't nullable with
+# json_serde::deserialize_some, so `null` is refused rather than read as absent.
+json-serde = "1.1.1"
 # Queries and the feed checked against their schemas at runtime (ADR 0008,
 # rule 4): typify's types don't check number ranges. No remote $refs.
 jsonschema = { version = "0.66.1", default-features = false }
