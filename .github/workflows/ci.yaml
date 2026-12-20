@@ -180,6 +180,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The suite reads a contract's responses as OpenAPI does, default and ranges included (#218)
+        run: tools/conformance/test.sh
+
       # One step per service; each service adds its own (#37).
       - name: whoami passes the conformance suite (ADR 0007, ADR 0008)
         run: tools/conformance/run.sh whoami

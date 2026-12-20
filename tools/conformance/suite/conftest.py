@@ -122,14 +122,18 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
 
 
 def conforms(op, resp: Response) -> None:
-    """The response's body matches what the contract says for its status."""
-    schema = op.responses.get(resp.status)
-    if schema is None:
-        if 200 <= resp.status < 300 and resp.status not in op.statuses:
+    """The response's body matches what the contract says for its status: the
+    status's own response, else its range's (4XX), else default's. A 2xx the
+    contract has none for fails; a test that expects an error status checks it."""
+    key = op.response(resp.status)
+    if key is None:
+        if 200 <= resp.status < 300:
             pytest.fail(f"{op.name}: {resp.status} isn't in the contract")
-        if resp.status in op.statuses:
-            # A status the contract gives no body, such as 204: none sent.
-            assert resp.raw == b"", f"{op.name} {resp.status}: a body the contract doesn't have: {resp.raw[:200]!r}"
+        return
+    schema = op.responses[key]
+    if schema is None:
+        # A response the contract gives no body, such as 204: none sent.
+        assert resp.raw == b"", f"{op.name} {resp.status}: a body the contract doesn't have: {resp.raw[:200]!r}"
         return
     assert resp.headers.get("Content-Type", "").startswith("application/json"), \
         f"{op.name} {resp.status}: Content-Type {resp.headers.get('Content-Type')!r}"
@@ -138,7 +142,8 @@ def conforms(op, resp: Response) -> None:
     except ValueError:
         pytest.fail(f"{op.name} {resp.status}: the body isn't JSON: {resp.raw[:200]!r}")
     errors = [e.message for e in validator(schema).iter_errors(body)]
-    assert not errors, f"{op.name} {resp.status}: the body breaks the contract: {errors}; body {str(body)[:300]}"
+    where = "" if key == resp.status else f"'s {key}"
+    assert not errors, f"{op.name} {resp.status}: the body breaks the contract{where}: {errors}; body {str(body)[:300]}"
 
 
 def token(**changes) -> str:

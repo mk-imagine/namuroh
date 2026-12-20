@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fixture",
+  "description": "The shapes of the conformance suite's own test contract (#218). Each response kind has its own shape, so a test can tell which one a status was checked against.",
+  "$defs": {
+    "Things": {
+      "type": "object",
+      "required": ["things"],
+      "properties": {
+        "things": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Problem": {
+      "description": "The 4XX range's shape.",
+      "type": "object",
+      "required": ["problem"],
+      "properties": {
+        "problem": { "type": "string" }
+      }
+    },
+    "Error": {
+      "description": "default's shape.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "type": "string" }
+      }
+    }
+  }
+}

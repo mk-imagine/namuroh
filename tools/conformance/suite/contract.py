@@ -33,12 +33,26 @@ class Operation:
     method: str
     template: str             # as the contract has it, such as /published/{slug}
     request: dict | None      # the request body's schema, when it takes one
-    responses: dict           # status -> schema, for those with a JSON body
+    responses: dict           # every response the contract lists, by its key: a status
+                              # (200), a range ("4XX") or "default"; each its JSON body's
+                              # schema, or None for one with no JSON body
     secured: bool
-    statuses: set = field(default_factory=set)   # every status the contract lists
     params: dict = field(default_factory=dict)   # path parameter name -> Param
     query: dict = field(default_factory=dict)    # query parameter name -> Param
     headers: set = field(default_factory=set)    # header parameters' names, in lower case
+
+    @property
+    def statuses(self) -> set[int]:
+        """The statuses the contract lists by number. A check that expects one,
+        such as 400 for a broken parameter, runs only when the contract lists
+        it so: a range or default doesn't say which status the service sends."""
+        return {key for key in self.responses if isinstance(key, int)}
+
+    def response(self, status: int) -> int | str | None:
+        """The key of the contract's response for a status, as OpenAPI 3.1
+        picks it: the status itself, else its range (4XX), else default, which
+        describes every status the others don't. None when there is none."""
+        return next((key for key in (status, f"{status // 100}XX", "default") if key in self.responses), None)
 
     @property
     def conditional(self) -> bool:
@@ -63,6 +77,18 @@ class Operation:
 
 
 TEMPLATE = re.compile(r"\{([^{}]+)\}")
+RESPONSE_KEY = re.compile(r"[1-5](?:[0-9]{2}|XX)")   # OpenAPI 3.1's, beside default
+
+
+def response_key(name: str, key) -> int | str:
+    """A key of an operation's responses, as OpenAPI 3.1 allows it: a status
+    (200, quoted or not), a range of them ("4XX"), or "default"."""
+    key = str(key)
+    if key == "default":
+        return key
+    if not RESPONSE_KEY.fullmatch(key):
+        raise ValueError(f"{name}: response {key!r} isn't a status, a range such as 4XX, or default")
+    return key if key.endswith("XX") else int(key)
 
 
 class Contract:
@@ -96,18 +122,19 @@ class Contract:
                 if "requestBody" in op:
                     body = self.resolve(op["requestBody"])
                     request = self.resolve(body["content"]["application/json"]["schema"])
-                responses, statuses = {}, set()
-                for status, resp in op.get("responses", {}).items():
-                    statuses.add(int(status))
+                responses = {}
+                for key, resp in op.get("responses", {}).items():
+                    if str(key).startswith("x-"):
+                        continue   # an extension, not a response
                     resp = self.resolve(resp)
                     content = resp.get("content", {}).get("application/json")
-                    if content:
-                        responses[int(status)] = self.resolve(content["schema"])
+                    responses[response_key(f"{method.upper()} {path}", key)] = \
+                        self.resolve(content["schema"]) if content else None
                 # An empty requirement ({}) lets a caller in with no token.
                 security = op.get("security", default_security)
                 out.append(Operation(method, path, request, responses,
                                      secured=bool(security) and all(security),
-                                     statuses=statuses, params=params,
+                                     params=params,
                                      headers=self.header_params(item, op),
                                      query=self.query_params(path, item, op)))
         return out
