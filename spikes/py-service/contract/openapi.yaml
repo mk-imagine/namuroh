@@ -1,0 +1,130 @@
+openapi: 3.1.0
+info:
+  title: pyspike
+  version: "1"
+  description: >-
+    The Python service spike's slice (Stage 4, #201): a placeholder, not the
+    lottery calculator's API. Public reads of a fixed list of games from the
+    database, and a signed-in user's own saved picks. The shapes are in
+    contract.json (ADR 0008). Paths are as the service serves them; the
+    gateway would forward /api/lottery/{path} to them, and GET /games and
+    /games/{game_id} with no token (PUBLIC_READS).
+security:
+  - bearer: []
+paths:
+  /games:
+    get:
+      operationId: listGames
+      summary: The games, by ID. Public.
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/GameQuery/properties/limit" }
+          example: 10
+        - name: max_price
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/GameQuery/properties/max_price" }
+          example: 2.5
+      responses:
+        "200":
+          description: Up to limit games.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Games" }
+        "400":
+          description: A query parameter breaks its schema, or is given twice.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /games/{game_id}:
+    get:
+      operationId: getGame
+      summary: One game. Public.
+      security: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/GameId" }
+          example: game-a
+      responses:
+        "200":
+          description: The game.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Game" }
+        "400":
+          description: The ID breaks its schema.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "404":
+          description: No such game.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /picks:
+    get:
+      operationId: listPicks
+      summary: The signed-in user's picks, newest first.
+      responses:
+        "200":
+          description: Up to 100 picks.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Picks" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: createPick
+      summary: Save a pick for the signed-in user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "contract.json#/$defs/NewPick" }
+      responses:
+        "201":
+          description: The saved pick.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Pick" }
+        "400":
+          description: The body isn't a valid pick, or is null.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        An access token for the service's audience alone, from the gateway's
+        token exchange (ADR 0006). The service checks it itself (ADR 0007).
+  responses:
+    Unauthorized:
+      description: No token, or one that fails a check (ADR 0007).
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Forbidden:
+      description: A valid token without the service's group.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    Unavailable:
+      description: The database is out of reach, or busy past the wait.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
