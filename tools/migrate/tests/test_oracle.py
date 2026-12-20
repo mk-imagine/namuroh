@@ -6,6 +6,7 @@ throwaway one: each test drops its schemas and the admin user's history table.
 
 import os
 import secrets
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -237,6 +238,75 @@ def test_a_wrong_owner_password_is_refused_before_anything_runs(tmp_path, env):
     assert result.returncode == 1
     assert "svc_t1/: can't sign in as its owner: ORA-01017" in result.stderr
     assert tables("svc_t1") == {"A", "C"}
+
+
+# Passwords the migrations' quoting can and can't carry (#242), each as a
+# file, as production hands them over (ADR 0013).
+PRINTABLE_BUT_QUOTES = "".join(chr(c) for c in range(0x20, 0x7F) if chr(c) not in "\"'")
+
+
+def vault_like() -> str:
+    """30 characters as Vault's DBAAS_DEFAULT_PASSWORD gives them (#220):
+    letters, digits, #, - and _, each kind at least once, in any order."""
+    alphabet = string.ascii_letters + string.digits + "#-_"
+    chars = list("Aa1#-_") + [secrets.choice(alphabet) for _ in range(24)]
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+
+def user_exists(name: str) -> bool:
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from all_users where username = :u", u=name.upper())
+        return cur.fetchone()[0] == 1
+
+
+def admin_history_exists() -> bool:
+    with admin() as conn:
+        cur = conn.cursor()
+        cur.execute("select count(*) from user_tables where table_name = 'SCHEMA_MIGRATIONS'")
+        return cur.fetchone()[0] == 1
+
+
+def with_secret(env: dict, var: str, path: Path, value: str) -> Env:
+    path.write_text(value + "\n")
+    return Env({**{k: v for k, v in env.items() if k != var}, f"{var}_FILE": str(path)})
+
+
+@pytest.mark.parametrize("value, reason", [
+    # Unchecked, this one creates svc_t1 with the password Pw1, expired: the
+    # rest of its line is a comment.
+    ('Pw1" password expire --', 'has a "'),
+    ("Pw1abc\nPw1def", "has a control character, such as a line break"),
+], ids=["double-quote", "newline"])
+def test_a_password_the_quoting_cant_carry_is_refused_before_any_sql(tmp_path, env, value, reason):
+    root = tree(tmp_path / "m", {**ADMIN_FILES, "svc_t1/001_items.sql": "create table items (x number)"})
+    secret = tmp_path / "db-svc-t1-owner"
+    bad = with_secret(env, "MIG_SVC_T1_PASSWORD", secret, value)
+    for command in ("plan", "apply"):
+        result = run(root, bad, command)
+        assert result.returncode == 1, result.stdout
+        assert result.stderr.startswith(f"error: MIG_SVC_T1_PASSWORD_FILE: {secret}: {reason};")
+        assert result.stdout == "" and "Pw1" not in result.stderr
+    assert not user_exists("svc_t1") and not admin_history_exists()
+
+
+def test_todays_passwords_and_every_character_allowed_still_work(tmp_path, env):
+    """Vault's generated passwords, as production's are (#220), and one with
+    every character the runner takes: each creates its user and signs in."""
+    root = tree(tmp_path / "m", {**ADMIN_FILES,
+                                 "_admin/003_svc_t2.sql": 'create user svc_t2 identified by "{{SVC_T2_PASSWORD}}"',
+                                 "_admin/004_svc_t2_grants.sql": "grant create session to svc_t2",
+                                 "svc_t1/001_items.sql": "create table items (x number)"})
+    owner, every = vault_like(), PRINTABLE_BUT_QUOTES
+    good = with_secret(env, "MIG_SVC_T1_PASSWORD", tmp_path / "db-svc-t1-owner", owner)
+    good = with_secret(good, "MIG_SVC_T2_PASSWORD", tmp_path / "db-svc-t2-runtime", every)
+    result = run(root, good)
+    assert result.returncode == 0, result.stderr
+    assert "applied svc_t1/001_items.sql" in result.stdout  # signed in as svc_t1, with owner
+    assert tables("svc_t1") == {"ITEMS"}
+    for user, password in (("svc_t1", owner), ("svc_t2", every)):
+        oracledb.connect(user=user, password=password, dsn=os.environ["DB_DSN"]).close()
 
 
 def keycloak_version(env: dict) -> subprocess.CompletedProcess:

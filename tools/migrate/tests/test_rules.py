@@ -150,3 +150,60 @@ def test_secret_file_refusals(tmp_path: Path):
     assert len(e.value.problems) == 3
     assert "both ADMIN_PASSWORD and ADMIN_PASSWORD_FILE" in e.value.problems[0]
     assert "is empty" in e.value.problems[1] and "No such file" in e.value.problems[2]
+
+
+# A password the migrations' quoting can't carry is refused, named by its
+# variable and file, never shown (#242).
+VAULT_LIKE = "Ab3#-_" * 5  # 30 characters, as Vault's DBAAS_DEFAULT_PASSWORD gives (#220)
+PRINTABLE_BUT_QUOTES = "".join(chr(c) for c in range(0x20, 0x7F) if chr(c) not in "\"'")
+
+
+@pytest.mark.parametrize("value", [
+    'Pw1"x', 'Pw1" password expire --', "Pw1'x", "Pw1\nPw2", "Pw1\rx", "Pw1\tx", "Pw1\0x", "Pw1\x7fx",
+    "Pw1éx", "﻿Pw1x", "Pw1 x", "A" * 1025,
+], ids=["dquote", "dquote-reparsed", "squote", "newline", "cr", "tab", "nul", "del",
+        "e-acute", "bom", "nbsp", "1025-bytes"])
+def test_a_password_the_quoting_cant_carry_is_refused(value):
+    with pytest.raises(rules.RuleError) as e:
+        rules.with_secret_files({"MIG_SVC_X_PASSWORD": value, "MIG_DATA_TS": "USERS"})
+    [problem] = e.value.problems
+    assert problem.startswith("MIG_SVC_X_PASSWORD: has ")
+    assert "printable ASCII but \" and ', at most 1024 bytes" in problem
+    assert value not in problem and "Pw1" not in problem and "A" * 30 not in problem
+
+
+def test_a_refused_password_from_a_file_names_the_variable_and_the_file(tmp_path: Path):
+    (tmp_path / "db-svc-x-owner").write_text('Pw1"x\n')
+    (tmp_path / "db-svc-x-runtime").write_text("Pw1\nPw2\n")
+    with pytest.raises(rules.RuleError) as e:
+        rules.with_secret_files({"MIG_SVC_X_PASSWORD_FILE": str(tmp_path / "db-svc-x-owner"),
+                                 "MIG_SVC_X_APP_PASSWORD_FILE": str(tmp_path / "db-svc-x-runtime")})
+    assert e.value.problems == [
+        f"MIG_SVC_X_PASSWORD_FILE: {tmp_path}/db-svc-x-owner: has a \"; a password the migrations take is"
+        " printable ASCII but \" and ', at most 1024 bytes (deploy/README.md)",
+        f"MIG_SVC_X_APP_PASSWORD_FILE: {tmp_path}/db-svc-x-runtime: has a control character, such as a"
+        " line break; a password the migrations take is printable ASCII but \" and ', at most 1024 bytes"
+        " (deploy/README.md)"]
+
+
+def test_every_password_problem_is_reported_at_once(tmp_path: Path):
+    with pytest.raises(rules.RuleError) as e:
+        rules.with_secret_files({"MIG_A_PASSWORD": 'a"', "MIG_B_PASSWORD": "b\n",
+                                 "MIG_BACKUP_DUMP_PASSWORD": "it's", "MIG_C_PASSWORD_FILE": str(tmp_path / "missing")})
+    assert [p.split(":")[0] for p in e.value.problems] == [
+        "MIG_C_PASSWORD_FILE", "MIG_A_PASSWORD", "MIG_B_PASSWORD", "MIG_BACKUP_DUMP_PASSWORD"]
+
+
+@pytest.mark.parametrize("value", [VAULT_LIKE, "Pw1" + "0123456789abcdef" * 2, PRINTABLE_BUT_QUOTES, "A" * 1024,
+                                   " Pw1 -- /* :1 {{X}} \\1 ", "x"],
+                         ids=["vault-like", "hex", "printable-but-quotes", "1024-bytes", "sql-ish", "one"])
+def test_a_password_the_quoting_carries_is_taken(tmp_path: Path, value):
+    (tmp_path / "owner").write_text(value + "\n")
+    env = {"MIG_SVC_X_PASSWORD_FILE": str(tmp_path / "owner"), "MIG_SVC_X_APP_PASSWORD": value}
+    assert rules.with_secret_files(env) == {"MIG_SVC_X_PASSWORD": value, "MIG_SVC_X_APP_PASSWORD": value}
+
+
+def test_only_the_migrations_passwords_are_checked():
+    # ADMIN's password only signs in, and other settings aren't passwords.
+    env = {"ADMIN_PASSWORD": 'any"thing', "MIG_DATA_TS": "it's", "OTHER_PASSWORD": "a\nb"}
+    assert rules.with_secret_files(env) == env

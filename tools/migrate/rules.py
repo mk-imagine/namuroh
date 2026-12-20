@@ -18,6 +18,8 @@ SCHEMA_FOLDER = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 SQLPLUS_SLASH = re.compile(r"^\s*/\s*$", re.MULTILINE)
 ALLOWED_OTHER_FILES = {"README.md"}
+# Oracle's limit on a password (CREATE USER; ORA-28218 past it).
+PASSWORD_MAX_BYTES = 1024
 
 
 class RuleError(Exception):
@@ -48,14 +50,19 @@ def sha256(text: str) -> str:
 
 
 def with_secret_files(env: Mapping[str, str]) -> dict[str, str]:
-    """The environment, with each secret given as a file read in (ADR 0013).
+    """The environment, with each secret given as a file read in (ADR 0013),
+    and each password checked (#242).
 
     `ADMIN_PASSWORD_FILE` and `MIG_<NAME>_FILE` name files holding what
     `ADMIN_PASSWORD` and `MIG_<NAME>` would, which is how production hands
     secrets over. One trailing newline is dropped. Setting both, a file that
-    can't be read, or an empty one is a RuleError.
+    can't be read, or an empty one is a RuleError. So is a `MIG_<NAME>_PASSWORD`,
+    from a file or not, that a migration's text can't carry (`password_problem`),
+    named by its variable and file, never its value. Every command reads the
+    environment here first, so a password is refused before any SQL runs.
     """
     out = dict(env)
+    source = {}  # how a problem names each password: its variable, and its file
     problems = []
     for key, path in env.items():
         name = key.removesuffix("_FILE")
@@ -75,9 +82,45 @@ def with_secret_files(env: Mapping[str, str]) -> dict[str, str]:
             continue
         out[name] = text
         del out[key]
+        source[name] = f"{key}: {path}"
+    for name, value in out.items():
+        if name.startswith("MIG_") and name.endswith("_PASSWORD") and (problem := password_problem(value)):
+            problems.append(f"{source.get(name, name)}: {problem}")
     if problems:
         raise RuleError(problems)
     return out
+
+
+def password_problem(value: str) -> str | None:
+    """Why a password can't go into a migration's text, or None (#242).
+
+    Each `MIG_<NAME>_PASSWORD` fills a `{{<NAME>_PASSWORD}}` as it is: inside
+    `identified by "…"`, which creates a database user, or, for the dump
+    password, inside 019's `'…'`. So a password is printable ASCII but `"`
+    and `'`, at most 1024 bytes:
+    - `"` ends the quoted password, so `create user` fails, or reads the rest
+      as more of the statement;
+    - `'` ends 019's string; Autonomous Database refuses it in a password too;
+    - a control character: Oracle's rules leave out the return character,
+      python-oracledb refuses NUL, and a line break inside a secret file is
+      a mistake, not part of a password;
+    - outside ASCII: Oracle recommends ASCII alone, and an invisible character,
+      such as a byte order mark, is easily missed;
+    - past 1024 bytes, Oracle refuses it.
+    The answer names what's wrong, never the value. ADMIN's password isn't
+    checked: it only signs in, through the driver.
+    """
+    found = [f"a {q}" for q in ('"', "'") if q in value]
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        found.append("a control character, such as a line break")
+    if any(ord(c) > 0x7F for c in value):
+        found.append("a character outside ASCII")
+    if (size := len(value.encode("utf-8"))) > PASSWORD_MAX_BYTES:
+        found.append(f"{size} bytes, past Oracle's {PASSWORD_MAX_BYTES}")
+    if not found:
+        return None
+    return (f"has {' and '.join(found)}; a password the migrations take is printable ASCII"
+            f" but \" and ', at most {PASSWORD_MAX_BYTES} bytes (deploy/README.md)")
 
 
 def owner_password_var(schema: str) -> str:

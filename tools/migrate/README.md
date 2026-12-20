@@ -18,7 +18,8 @@ docker run --rm --env-file <env file> -v "$PWD/migrations:/migrations:ro" namuro
 - Every check runs before anything is applied:
   - file and folder names;
   - each schema's history: an applied file that changed, a recorded file missing from disk (#19), or an unapplied file sorting before the newest applied one (#15);
-  - the variables each pending file needs, and each existing owner's password.
+  - the variables each pending file needs, and each existing owner's password;
+  - before any SQL, each `MIG_<NAME>_PASSWORD`, given as a file or not (#242): printable ASCII but `"` and `'`, at most 1024 bytes. A password goes into a migration's text as it is, inside `identified by "…"` or, for the dump password, 019's `'…'`, so the runner refuses any other, naming its variable and file, never its value. ADMIN's password only signs in, so it isn't checked. Why each character is refused: `password_problem` in `rules.py`.
 - A run holds the Oracle user lock `NAMUROH_MIGRATE` from start to end (#17). A second run waits `--lock-timeout` seconds (30 by default), then stops, naming the session that holds the lock.
 - Each file goes to Oracle whole, as one statement (#14). A file of DML is committed together with its record.
 - `--admin-only` plans or applies the admin folder alone. It's the first step of a restore into a fresh database (ADR 0009, #52): it makes what a dump doesn't carry (the profiles, `db_backup`, ADMIN's record of the admin folder) before the import brings back the schemas, each with its own record.
