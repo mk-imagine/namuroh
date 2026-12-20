@@ -5,6 +5,10 @@ set -eu
 V="$(cat /version)"
 case "$1" in
   step)
+    # The step /events/fail names fails, as any step can (#260).
+    if [ "$(cat /events/fail 2>/dev/null || true)" = "$2" ]; then
+      echo "$2 $V: failed" >> /events/log; echo "$2 $V: failed on purpose (test.sh)" >&2; exit 1
+    fi
     # The migration runner refuses a schema ahead of its own files, as the
     # real one does (a recorded file missing from disk, ADR 0003).
     if [ "$2" = migrate ]; then
