@@ -83,16 +83,21 @@ fi
 
 mkdir -p "$STATE_DIR/records"
 exec 9>"$STATE_DIR/lock"
-# 75, not 1: launch.sh counts a new version's failures, and this is none.
-flock -n 9 || { echo "deployer: another deploy is running" >&2; exit 75; }
+# A skip, not a failure: 75, not 1, so launch.sh counts it for nothing, and
+# ends a timer pass well (#164). Nothing changed, nothing posted.
+flock -n 9 || {
+  echo "deployer: another deploy is running (it holds $STATE_DIR/lock), so this run skips: nothing changed, nothing posted" >&2
+  exit 75
+}
 
 # A heartbeat after every run (ADR 0015): deploy_ok, 1 when the run ended
 # well (deployed, repaired, or up to date) and 0 when it failed, in the
-# metric namespace namuroh. Two alarms watch it (infra/alerts.tf): one when
-# every run fails for a while, one when it stops arriving at all, as when
-# the VM is gone. Posted with Oracle's CLI on the host's network, through the
-# VM's instance principal. No COMPARTMENT_ID: no heartbeat (HEARTBEAT_FILE
-# collects them instead, "NAME VALUE" lines, for tests).
+# metric namespace namuroh; none from a pass that skips (above) or a run
+# that refuses (refuse, below). Two alarms watch it (infra/alerts.tf): one
+# when every run fails for a while, one when it stops arriving at all, as
+# when the VM is gone. Posted with Oracle's CLI on the host's network,
+# through the VM's instance principal. No COMPARTMENT_ID: no heartbeat
+# (HEARTBEAT_FILE collects them instead, "NAME VALUE" lines, for tests).
 heartbeat() { # NAME VALUE...
   if [ -n "${HEARTBEAT_FILE:-}" ]; then
     while [ $# -ge 2 ]; do echo "$1 $2" >> "$HEARTBEAT_FILE"; shift 2; done
@@ -153,10 +158,18 @@ print(r.get("deployer", {}).get("version", ""), r.get("commit", ""))' "$json" 2>
   echo "deployer: the installed deployer's files, version ${have##*/}, aren't the running record's (version ${want%% *}${want:+, commit ${want#* }}; record ${rec:-none}): deploy/README.md, \"The deployer's own files\"" >&2
   echo 0
 }
+# A refusal by design, as a rollback's over a newer schema (#164): exit 1,
+# since what was asked wasn't done, but no heartbeat. It isn't a failed
+# deploy, so not deploy_ok 0. Nor 1: it deployed nothing, and while the
+# timer's runs are failing, a 1 would hide "deploys are failing".
+REFUSED=no
+refuse() { REFUSED=yes; die "$@"; }
 finish() {
   rc=$?
   if [ "$rc" -eq 0 ]; then ok=1; else ok=0; fi
-  if [ -n "$SELF_ROOT" ]; then
+  if [ "$REFUSED" = yes ]; then
+    say "refused, not failed: no heartbeat posted"
+  elif [ -n "$SELF_ROOT" ]; then
     heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)" deployer_files_ok "$(files_ok)"
   else
     heartbeat deploy_ok "$ok" keycloak_up "$(keycloak_up)"
@@ -344,7 +357,7 @@ deploy() {
     if [ -s "$WORK/ahead" ]; then
       say "the schema is ahead of this release by: $(tr '\n' ' ' < "$WORK/ahead")"
       [ "${ACCEPT_NEWER_SCHEMA:-no}" = yes ] ||
-        die "not rolled back: its older code would run against those migrations. If it can, run: deployer.sh rollback --accept-newer-schema"
+        refuse "not rolled back: its older code would run against those migrations. If it can, run: deployer.sh rollback --accept-newer-schema"
       say "rolling back anyway (--accept-newer-schema); the schema stays ahead"
     fi
   fi
