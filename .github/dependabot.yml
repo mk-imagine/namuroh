@@ -89,6 +89,12 @@ updates:
       timezone: America/Los_Angeles
     commit-message:
       prefix: deps
+    ignore:
+      # gen/'s schemars stays at 0.8, the version typify uses: typify's API
+      # takes schemars 0.8's types, which 1.x removed (typify 0.11 still
+      # depends on 0.8). Drop this once typify moves to schemars 1.
+      - dependency-name: schemars
+        versions: [">= 1"]
     groups:
       cargo-quakes-minor-and-patch:
         update-types: [minor, patch]
