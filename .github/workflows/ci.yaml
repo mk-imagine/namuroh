@@ -366,10 +366,25 @@ jobs:
           python3 -m unittest discover -s tools/dependabot -p 'test_*.py'
           python3 tools/dependabot/check_coverage.py
 
+  # Every PR: each image's paths in tools/release/images.json are exactly the
+  # files its build reads (#234). A Dockerfile's edit or a new file in a build
+  # context can change what a build reads, wherever the PR's paths are.
+  image-paths:
+    name: image-paths
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Each image's paths are what its build reads, and which images a push releases
+        run: python3 -m unittest discover -s tools/release -p 'test_changed.py'
+
   ci:
     name: ci
     if: always()
-    needs: [changes, dependabot, migrate, contracts, whoami, pages, quakes, conformance, keycloak, gateway, app, browser, infra, release, deployer]
+    needs: [changes, dependabot, image-paths, migrate, contracts, whoami, pages, quakes, conformance, keycloak, gateway, app, browser, infra, release, deployer]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
