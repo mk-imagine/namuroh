@@ -14,6 +14,11 @@
 # STATE_DIR/self/bad, which the deployer won't install again. A run that
 # found the lock taken (exit 75) counts for nothing, nor does the run that
 # installed the trial version: that was the older version's.
+#
+# The unit's pass (no ARGS) that found the lock taken, as during a deploy by
+# hand, skipped: it ends well, exit 0, so the unit doesn't show failed
+# (#164). A command given as ARGS that found it taken keeps its 75: what
+# was asked wasn't done.
 set -u
 ENV_FILE="${DEPLOYER_ENV:-/etc/namuroh/deployer.env}"
 [ -r "$ENV_FILE" ] || { echo "launch: no settings at $ENV_FILE" >&2; exit 2; }
@@ -30,6 +35,10 @@ say() { echo "launch: $*" >&2; }
 ran="$(readlink -f "$INSTALL_LINK")" || { say "$INSTALL_LINK leads nowhere: run send-deployer.sh"; exit 1; }
 rc=0
 "$ran/deploy/deployer/deployer.sh" "$@" || rc=$?
+if [ "$rc" -eq 75 ] && [ $# -eq 0 ]; then
+  say "another deploy holds the lock, so this pass skipped; not a failure, and not counted toward a trial"
+  exit 0
+fi
 
 trial="$(cat "$SELF/trial" 2>/dev/null || true)"
 version="${trial%% *}" count="${trial#* }"

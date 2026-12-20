@@ -8,7 +8,8 @@
 #   setting; a second run finds nothing to do;
 #   a release changing whoami restarts whoami alone, after the migrations;
 #   a rollback (#93) over a newer schema stops, naming the migrations the
-#   release before lacks, unless told to accept them; then it redeploys that
+#   release before lacks, unless told to accept them, and posts no
+#   heartbeat: a refusal isn't a failure (#164); then it redeploys that
 #   release without its migrations, which its older runner would refuse, and holds there while main is still
 #   the release rolled back from; the same release deployed as an ordinary
 #   deploy is refused at the migrations; a newer release ends the hold;
@@ -45,7 +46,10 @@
 #   left half-staged; one that passes both and then fails three runs is
 #   rolled back by launch.sh, its units with it, and never installed again;
 #   a fixed release then installs, names the unit it dropped, and keeps
-#   two versions.
+#   two versions;
+#   the timer's pass through launch.sh that finds the lock taken skips and
+#   ends well, posting nothing and counting for nothing in a trial, between
+#   failures that still count; a command given to launch.sh exits 75 (#164).
 # A stand-in registry that doesn't answer ends the test at once, with its
 # log; two runs at once don't clash (#254).
 # Its own registry, keys, Compose project and volumes, removed afterward.
@@ -274,10 +278,13 @@ check "a migration and whoami changed: migrations and realm, then whoami alone" 
 check "a migration and whoami changed: R2 is current" is "$(current)" "$R2"
 
 mark
+before="$(beats)"
 check "rollback (#93) over a newer schema: refused without the flag" refused rollback
 check "  ... naming the migration R1 lacks" said "the schema is ahead of this release by: svc_test/v2.sql"
 check "  ... with nothing run" added_is ""
 check "  ... and R2 still current" is "$(current)" "$R2"
+check "  ... posting no heartbeat (#164): a refusal, not a failed deploy" is "$(beats)" "$before"
+check "  ... saying so" said "refused, not failed: no heartbeat posted"
 check "rollback with --accept-newer-schema: redeploys R1" ok rollback --accept-newer-schema
 check "  ... saying so" said "rolling back anyway"
 check "rollback: skips the migrations, which R1's runner would refuse; whoami back to v1" \
@@ -471,6 +478,7 @@ self_settings
 cp "$WORK/keys/A/cosign.pub" "$WORK/key-before"
 launch() { DEPLOYER_ENV="$WORK/deployer.env" "$OPT/launch.sh" "$@" > "$WORK/out" 2>&1; }
 launch_fails() { ! launch "$@"; }
+exits() { want="$1"; shift; rc=0; "$@" || rc=$?; [ "$rc" -eq "$want" ]; }
 installed() { v="$(readlink "$OPT/namuroh")"; echo "${v##*/}"; }
 files_ok() { [ "$(posted deployer_files_ok)" = "deployer_files_ok $1" ]; }
 systemctl_said() { grep -qx "$1" "$WORK/systemctl.log" 2>/dev/null; }
@@ -498,6 +506,19 @@ check "  ... posts deployer_files_ok 1: the installed files are the running reco
 check "  ... the units already match: systemd untouched" test ! -e "$WORK/systemctl.log"
 check "deployer files: a run outside INSTALL_LINK leaves them alone" ok
 check "  ... saying so" said "this run leaves the deployer's files alone"
+
+# The timer's pass while a deploy by hand holds the lock (#164): it skips,
+# and the unit ends well, posting nothing. A command given to launch.sh
+# that finds the lock taken wasn't done, so it still fails.
+exec 8>"$WORK/state/lock"
+flock -n 8
+before="$(beats)"
+check "the timer's pass, another deploy holding the lock: skips, and ends well" launch
+check "  ... the deployer saying why" said "another deploy is running (it holds $WORK/state/lock), so this run skips"
+check "  ... launch.sh saying it isn't a failure" said "this pass skipped; not a failure, and not counted toward a trial"
+check "  ... posting nothing" is "$(beats)" "$before"
+check "a deploy given to launch.sh, the lock taken: exits 75, as it wasn't done" exits 75 launch deploy "$(current)"
+exec 8>&-
 
 # A release changing the drill, and adding a unit and its timer.
 S1="$(checkout s1)"
@@ -590,13 +611,15 @@ check "  ... INSTALL_LINK as it was" is "$(installed)" "$V1"
 check "  ... nothing half-staged" no_stage
 
 # One that passes both, then fails every run: launch.sh falls back after
-# three, to the version before, whose units come back with it.
+# three, to the version before, whose units come back with it. It fails
+# just after it takes the lock, so a pass that finds the lock taken skips
+# (#164).
 S5="$(checkout s5)"
 cp "$S1/deploy/deployer/namuroh-test.service" "$S1/deploy/deployer/namuroh-test.timer" "$S5/deploy/deployer/"
 cp "$S1/deploy/deployer/files.txt" "$S5/deploy/deployer/files.txt"
 cp "$S1/deploy/deployer/drill.sh" "$S5/deploy/deployer/drill.sh"
 # shellcheck disable=SC2016 # the script's own text
-sed -i 's/^mkdir -p "$STATE_DIR\/records"$/die "broken on purpose (#233 test)"/' "$S5/deploy/deployer/deployer.sh"
+sed -i 's/^WORK="$(mktemp -d .*$/die "broken on purpose (#233 test)"/' "$S5/deploy/deployer/deployer.sh"
 echo "# changed by the broken release (#233 test)" >> "$S5/deploy/deployer/namuroh-drill.timer"
 V5="$(pack "$S5")"
 R15="$(from A "$(commit 15)" "$S5")"
@@ -606,8 +629,15 @@ check "  ... its unit written" grep -q "the broken release" "$WORK/units/namuroh
 check "  ... on trial" is "$(trial)" "$V5 0"
 check "its first run fails" launch_fails
 check "  ... 1 of 3" is "$(trial)" "$V5 1"
+exec 8>"$WORK/state/lock"
+flock -n 8
+before="$(beats)"
+check "the timer's pass while a deploy holds the lock (#164): skips, and ends well" launch
+check "  ... counting for nothing: neither a failure nor the trial's end" is "$(trial)" "$V5 1"
+check "  ... posting nothing" is "$(beats)" "$before"
+exec 8>&-
 check "its second run fails" launch_fails
-check "  ... 2 of 3" is "$(trial)" "$V5 2"
+check "  ... 2 of 3: the skip between didn't break the run of failures" is "$(trial)" "$V5 2"
 check "its third run fails" launch_fails
 check "  ... and launch.sh falls back" said "FALLBACK: the deployer's new version, $V5, failed 3 runs in a row"
 check "  ... INSTALL_LINK back on the version before" is "$(installed)" "$V1"
