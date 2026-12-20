@@ -46,6 +46,8 @@
 #   rolled back by launch.sh, its units with it, and never installed again;
 #   a fixed release then installs, names the unit it dropped, and keeps
 #   two versions.
+# A stand-in registry that doesn't answer ends the test at once, with its
+# log; two runs at once don't clash (#254).
 # Its own registry, keys, Compose project and volumes, removed afterward.
 # Needs only Docker (and python3, flock, which a VM has).
 set -eu
@@ -53,8 +55,9 @@ cd "$(dirname "$0")"
 HERE="$(pwd)"
 ROOT="$(cd ../.. && pwd)"
 RUN_ID="deployer-test-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
-PORT=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
-REG="127.0.0.1:$PORT"
+# The registry's port, at random; another if a program already holds it.
+pick_port() { PORT=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000)) REG="127.0.0.1:$PORT"; }
+pick_port
 WORK="$(mktemp -d)"
 REGISTRY_IMAGE="registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e"
 BUSYBOX="busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"
@@ -73,9 +76,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# The registry, on the host's network: the Docker daemon pulls from it at
-# 127.0.0.1, and containers reach it at their network's gateway.
-docker run -d --name "$RUN_ID-registry" --network host -e "REGISTRY_HTTP_ADDR=0.0.0.0:$PORT" "$REGISTRY_IMAGE" >/dev/null
 export COSIGN_NETWORK=host COSIGN_REGISTRY_FLAGS="--allow-http-registry" CRANE_FLAGS="--insecure"
 export COSIGN_DOCKER_CONFIG="$WORK/docker"
 mkdir -p "$COSIGN_DOCKER_CONFIG" && echo '{}' > "$COSIGN_DOCKER_CONFIG/config.json"
@@ -83,7 +83,37 @@ HERE="$ROOT/tools/release"
 # shellcheck source=tools/release/crane.sh
 . "$ROOT/tools/release/crane.sh"
 HERE="$(pwd)"
-for _ in $(seq 30); do crane catalog "$REG" >/dev/null 2>&1 && break; sleep 1; done
+registry_up() {
+  for _ in $(seq 30); do
+    crane catalog "$REG" >/dev/null 2>&1 && return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "$RUN_ID-registry" 2>/dev/null)" = true ] || return 1
+    sleep 1
+  done
+  return 1
+}
+# The registry, on the host's network: the Docker daemon pulls from it at
+# 127.0.0.1, and containers reach it at their network's gateway. Its debug
+# server is off: the image's config puts it at :5001, which a second run at
+# the same time would find taken, and the registry would stop (#254).
+# It must answer before any test, or the test ends here saying why: a
+# registry that couldn't start would otherwise fail a later step with no
+# word. A port another program holds, as the system's own ephemeral ports
+# can, stops it at once: then another port, up to 5 in all.
+up=no
+for try in 1 2 3 4 5; do
+  docker run -d --name "$RUN_ID-registry" --network host -e "REGISTRY_HTTP_ADDR=0.0.0.0:$PORT" \
+    -e REGISTRY_HTTP_DEBUG_ADDR= "$REGISTRY_IMAGE" >/dev/null
+  if registry_up; then up=yes; break; fi
+  if [ "$try" -eq 5 ] || ! docker logs "$RUN_ID-registry" 2>&1 | grep -q "listen tcp 0.0.0.0:$PORT: bind: address already in use"; then break; fi
+  echo "the stand-in registry's port, $PORT, is taken; trying another" >&2
+  docker rm -f "$RUN_ID-registry" >/dev/null
+  pick_port
+done
+[ "$up" = yes ] || {
+  echo "FAIL: the stand-in registry, $RUN_ID-registry, doesn't answer at $REG, so no test ran. Its log ends:"
+  docker logs --tail 10 "$RUN_ID-registry" 2>&1 | sed 's/^/    /'
+  exit 1
+} >&2
 
 # Two key pairs: A, the release key; B, another.
 for k in A B; do

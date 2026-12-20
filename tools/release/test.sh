@@ -37,6 +37,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# The registry on a network of its own, so its ports, 5000 and the debug
+# server's 5001, are its own too: runs at the same time don't share them.
 docker network create --internal "$RUN_ID" >/dev/null
 docker run -d --name "$RUN_ID-registry" --network "$RUN_ID" --network-alias registry "$REGISTRY" >/dev/null
 
@@ -47,6 +49,21 @@ export COSIGN_DOCKER_CONFIG="$WORK/docker"
 mkdir -p "$COSIGN_DOCKER_CONFIG" && echo '{}' > "$COSIGN_DOCKER_CONFIG/config.json"
 # shellcheck source=tools/release/crane.sh
 . "$HERE/crane.sh"
+# Up before any test, or the test ends here saying why (#254): a registry
+# that couldn't start would otherwise fail a later step with no word.
+registry_up() {
+  for _ in $(seq 30); do
+    crane catalog registry:5000 >/dev/null 2>&1 && return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "$RUN_ID-registry" 2>/dev/null)" = true ] || return 1
+    sleep 1
+  done
+  return 1
+}
+registry_up || {
+  echo "FAIL: the stand-in registry, $RUN_ID-registry, doesn't answer at registry:5000, so no test ran. Its log ends:"
+  docker logs --tail 10 "$RUN_ID-registry" 2>&1 | sed 's/^/    /'
+  exit 1
+} >&2
 
 # Four tiny images, pushed into the throwaway registry from inside its network.
 for x in a b c d; do
@@ -57,7 +74,7 @@ for x in a b c d; do
 done
 # push TAR REPO:TAG prints REPO@DIGEST.
 push() { CRANE_WORK="$WORK" crane push "/work/$1.tar" "registry:5000/$2" 2>/dev/null; }
-for _ in 1 2 3 4 5; do A="$(push a namuroh-test:a)" && break; sleep 1; done
+A="$(push a namuroh-test:a)"
 B="$(push b namuroh-test:b)"
 echo "images: $A, $B"
 
