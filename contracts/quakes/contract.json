@@ -38,7 +38,7 @@
         "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
         "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
         "depth_km": { "type": "number", "description": "Below sea level; negative above it." },
-        "url": { "type": "string", "format": "uri", "maxLength": 400, "description": "The event's page at USGS." }
+        "url": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 400, "description": "The event's page at USGS, always https: the service refuses a feed with any other (feed.schema.json), so a reader may link it as it is." }
       }
     },
     "Quakes": {
