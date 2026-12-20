@@ -47,6 +47,11 @@
 #   rolled back by launch.sh, its units with it, and never installed again;
 #   a fixed release then installs, names the unit it dropped, and keeps
 #   two versions;
+#   a rollback (#260) refused at its schema check, or failing after it,
+#   leaves the deployer's files and units as they were, and the next run
+#   posts deployer_files_ok 1; one that goes through installs the older
+#   record's; a record that only its own deployer files can deploy fails
+#   once, installing them, and the next run deploys it;
 #   the timer's pass through launch.sh that finds the lock taken skips and
 #   ends well, posting nothing and counting for nothing in a trial, between
 #   failures that still count; a command given to launch.sh exits 75 (#164).
@@ -135,8 +140,10 @@ for v in v1-1 v2-1 v1-2 v2-2 v3-1; do build "$v"; done
 
 # release KEY COMMIT SOURCE NAME=VERSION...: pushes and signs each image for
 # COMMIT, then publishes the record as main, as the release workflow does.
+# SOURCE, the compose file's folder: in testdata, or a path.
 release() {
   key="$1" commit="$2" source="$3"; shift 3
+  case "$source" in /*) ;; *) source="$HERE/testdata/$source" ;; esac
   released=""
   for pair in "$@"; do
     name="${pair%%=*}" v="${pair#*=}"
@@ -146,7 +153,7 @@ release() {
     released="$released{\"name\": \"$name\"},"
   done
   previous="$("$ROOT/tools/release/last-record.sh" "$REG" "$WORK/keys/$key/cosign.pub" 2>/dev/null | sed -n 's/^previous=//p')"
-  RELEASED="[${released%,}]" RELEASE_IMAGES="$HERE/testdata/images.json" RECORD_SOURCE="$HERE/testdata/$source" \
+  RELEASED="[${released%,}]" RELEASE_IMAGES="$HERE/testdata/images.json" RECORD_SOURCE="$source" \
     COSIGN_PRIVATE_KEY="$(cat "$WORK/keys/$key/cosign.key")" COSIGN_PASSWORD="pw-$key" \
     "$ROOT/tools/release/record.sh" "$REG" "$WORK/keys/$key/cosign.pub" "${previous:-none}" "$commit" refs/heads/main \
     > "$WORK/record.out" 2>&1 || { cat "$WORK/record.out"; exit 1; }
@@ -495,9 +502,9 @@ commit() { printf 'c%039d' "$1"; }
 # The images as they run, so a record changes nothing but what a test does.
 ALL="keycloak=v2-2 keycloak-config=v2-2 migrate=v2-1 whoami=v3-1"
 # shellcheck disable=SC2086 # the images are words
-from() { # KEY COMMIT SOURCE: a record carrying SOURCE's deployer files
+from() { # KEY COMMIT SOURCE [COMPOSE]: a record carrying SOURCE's deployer files
   export DEPLOYER_SOURCE="$3"
-  release "$1" "$2" release $ALL
+  release "$1" "$2" "${4:-release}" $ALL
   unset DEPLOYER_SOURCE
 }
 
@@ -665,6 +672,94 @@ check "its first run: up to date, and confirmed" launch
 check "  ... deployer_files_ok 1" files_ok 1
 check "  ... R16 current" is "$(current)" "$R16"
 check "  ... no trial" is "$(trial)" none
+
+# --- A rollback, and the deployer's own files (#260) --------------------------
+# A rollback installs the older record's files only once that record runs:
+# refused at its schema check, or failed after it, the newer record still
+# runs, and its files stay. Run as the runbook runs it, at the link.
+at_link() { DEPLOYER_ENV="$WORK/deployer.env" "$OPT/namuroh/deploy/deployer/deployer.sh" "$@" > "$WORK/out" 2>&1; }
+fails() { ! "$@"; }
+# fail_step STEP: the stand-ins fail STEP from now on; none: no step.
+fail_step() { docker run --rm -v "${RUN_ID}_events:/e" "$BUSYBOX" sh -c "echo $1 > /e/fail"; }
+drill_timer_is() { cmp -s "$WORK/units/namuroh-drill.timer" "$OPT/versions/$1/deploy/deployer/namuroh-drill.timer"; }
+
+# R17: new deployer files, a unit among them, and a migration R16 lacks.
+S7="$(checkout s7)"
+echo "# R17's drill (#260 test)" >> "$S7/deploy/deployer/drill.sh"
+echo "# R17's drill timer (#260 test)" >> "$S7/deploy/deployer/namuroh-drill.timer"
+V7="$(pack "$S7")"
+ALL="keycloak=v2-2 keycloak-config=v2-2 migrate=v3-1 whoami=v3-1"
+R17="$(from A "$(commit 17)" "$S7")"
+check "a record with new deployer files and a migration: deploys" launch
+check "  ... installing them" is "$(installed)" "$V7"
+check "the next run: the new version, up to date" launch
+check "  ... its trial over" is "$(trial)" none
+check "  ... R17 current, R16 before it" is "$(current) $(cat "$WORK/state/previous")" "$R17 $R16"
+before="$(beats)"
+mark
+check "rollback to R16, over R17's migration: refused" fails at_link rollback
+check "  ... naming it" said "the schema is ahead of this release by: svc_test/v3.sql"
+check "  ... nothing run" added_is ""
+check "  ... R17 still current" is "$(current)" "$R17"
+check "  ... no heartbeat" is "$(beats)" "$before"
+check "  ... the deployer's files still R17's (#260)" is "$(installed)" "$V7"
+check "  ... their units too" drill_timer_is "$V7"
+check "  ... the version kept for a fallback as it was" is "$(cat "$WORK/state/self/previous")" "$V6"
+check "  ... and no new trial" is "$(trial)" none
+check "the next run: up to date" launch
+check "  ... saying so" said "up to date"
+check "  ... deployer_files_ok 1: the files are the running record's" files_ok 1
+
+# Accepted, but failing after the schema check: the realm's step fails.
+fail_step keycloak-config
+mark
+check "rollback with --accept-newer-schema, failing after its schema check: fails" fails at_link rollback --accept-newer-schema
+check "  ... past the check" said "rolling back anyway"
+check "  ... at the realm" said "keycloak-config failed"
+check "  ... which ran, and failed" added_is "keycloak-config v2: failed"
+check "  ... R17 still current" is "$(current)" "$R17"
+check "  ... the deployer's files still R17's" is "$(installed)" "$V7"
+check "  ... their units too" drill_timer_is "$V7"
+check "  ... deploy_ok 0" beat 0
+check "  ... deployer_files_ok 1" files_ok 1
+fail_step none
+
+mark
+check "rollback with --accept-newer-schema: rolls back to R16" at_link rollback --accept-newer-schema
+check "  ... the realm alone: only the runner differs" added_is "keycloak-config v2"
+check "  ... R16 current" is "$(current)" "$R16"
+check "  ... installing R16's deployer files, now that it runs" is "$(installed)" "$V6"
+check "  ... saying so" said "installed the deployer's files, version $V6"
+check "  ... their units too" drill_timer_is "$V6"
+check "  ... deployer_files_ok 1" files_ok 1
+check "  ... R16's version on trial" is "$(trial)" "$V6 0"
+check "the next run: R16's version, holding after the rollback" launch
+check "  ... saying so" said "holding after a rollback"
+check "  ... ending its trial" is "$(trial)" none
+check "  ... deployer_files_ok 1" files_ok 1
+
+# An ordinary deploy still installs before its deploy steps (#233): a
+# record whose compose file only its own plan.py allows fails once, at the
+# allowlist, and the next run, the new version's, deploys it.
+S8="$(checkout s8)"
+sed -i 's/"cap_drop", "attach",/"cap_drop", "attach", "stdin_open",/' "$S8/deploy/deployer/plan.py"
+V8="$(pack "$S8")"
+mkdir -p "$WORK/stdin-open"
+sed 's/^    command: \["serve", "whoami"\]$/&\n    stdin_open: true/' testdata/release/compose.yaml > "$WORK/stdin-open/compose.yaml"
+check "the new plan.py allows stdin_open" grep -q '"stdin_open"' "$S8/deploy/deployer/plan.py"
+check "  ... and the compose file asks for it" grep -q '^    stdin_open: true$' "$WORK/stdin-open/compose.yaml"
+R18="$(from A "$(commit 18)" "$S8" "$WORK/stdin-open")"
+check "a record only its own deployer files can deploy: fails, at the allowlist" launch_fails
+check "  ... saying why" said "stdin_open isn't allowed"
+check "  ... yet installs them, before the deploy steps" is "$(installed)" "$V8"
+check "  ... on trial" is "$(trial)" "$V8 0"
+check "  ... R16 still current" is "$(current)" "$R16"
+check "  ... deployer_files_ok 0: not the running record's" files_ok 0
+check "the next run, the new version's: deploys it" launch
+check "  ... R18 current" is "$(current)" "$R18"
+check "  ... its trial over" is "$(trial)" none
+check "  ... deployer_files_ok 1" files_ok 1
+check "  ... the hold after the rollback over" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

@@ -23,7 +23,9 @@
 # Each deploy:
 #   1. verifies the record's signature (main), then every image it lists;
 #      then installs the deployer's own files the record carries (#233,
-#      self-install.sh), which the next run uses; this run keeps its own;
+#      self-install.sh), which the next run uses; this run keeps its own.
+#      A rollback installs them only at its end, once it has gone through
+#      (#260);
 #   2. renders the record's compose file in a sandbox (no network, nothing but
 #      the record), and refuses anything but ordinary container settings
 #      (plan.py check);
@@ -267,6 +269,22 @@ running_record() { cat "$STATE_DIR/current" 2>/dev/null || true; }
 has_service() { plan services | grep -qx "$1"; }
 has_step() { plan steps | grep -qx "$1"; }
 
+# The deployer's own files, from the verified record (#233), for the next
+# run; this one goes on with its own. A repair restores what runs, and
+# leaves them be, so does a run outside INSTALL_LINK. A refusal doesn't stop
+# the deploy: deployer_files_ok says so.
+install_self() {
+  [ -n "$SELF_ROOT" ] && [ "${SKIP_MIGRATIONS:-}" != repair ] || return 0
+  want="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("deployer", {}).get("version", ""))' \
+    "$RECORD/files/release.json")"
+  if [ -z "$want" ] || [ ! -d "$RECORD/files/deployer" ]; then
+    say "the record carries no deployer files (it predates #233): the installed ones stay"
+  elif ! DEPLOYER_ENV="$ENV_FILE" "$DEPLOY_DIR/self-install.sh" install "$RECORD/files/deployer" "$want" 2>"$WORK/err"; then
+    cat "$WORK/err" >&2
+    say "the record's deployer files weren't installed; the installed ones stay: $(tail -1 "$WORK/err")"
+  fi
+}
+
 deploy() {
   record="$1"
   digest="${record##*@sha256:}"
@@ -294,20 +312,13 @@ deploy() {
   say "verified the record and its $(wc -l < "$RECORD/images") images"
   confirm_self
 
-  # 1b. The deployer's own files, from the verified record (#233), for the
-  #     next run; this one goes on with its own. A repair restores what
-  #     runs, and leaves them be, so does a run outside INSTALL_LINK. A
-  #     refusal doesn't stop the deploy: deployer_files_ok says so.
-  if [ -n "$SELF_ROOT" ] && [ "${SKIP_MIGRATIONS:-}" != repair ]; then
-    want="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("deployer", {}).get("version", ""))' \
-      "$RECORD/files/release.json")"
-    if [ -z "$want" ] || [ ! -d "$RECORD/files/deployer" ]; then
-      say "the record carries no deployer files (it predates #233): the installed ones stay"
-    elif ! DEPLOYER_ENV="$ENV_FILE" "$DEPLOY_DIR/self-install.sh" install "$RECORD/files/deployer" "$want" 2>"$WORK/err"; then
-      cat "$WORK/err" >&2
-      say "the record's deployer files weren't installed; the installed ones stay: $(tail -1 "$WORK/err")"
-    fi
-  fi
+  # 1b. The deployer's own files (install_self), before the deploy steps,
+  #     so a deploy that fails later still brings the record's: the timer
+  #     tries main's record again, and the next run is theirs. Then a record
+  #     that only the new files can deploy, as one a widened allowlist lets
+  #     through, fails once, and deploys at the next run. Not a rollback's:
+  #     see its end.
+  if [ "${SKIP_MIGRATIONS:-}" != rollback ]; then install_self; fi
 
   # 2. Rendered in the sandbox, and checked.
   cp "$RECORD/images" "$RECORD/deploying"
@@ -451,6 +462,12 @@ deploy() {
   for d in "$STATE_DIR"/records/*; do
     case "${d##*/}" in "$keep_current"|"$keep_previous") ;; *) rm -rf "${d:?}" ;; esac
   done
+  # A rollback's deployer files, only now that its record runs (#260). No
+  # timer run tries a rollback again: one that stopped, refused at its
+  # schema check or failed partway, leaves the newer record running, and
+  # every later run finds it up to date. Files installed before the stop
+  # would stay the older release's under it.
+  if [ "${SKIP_MIGRATIONS:-}" = rollback ]; then install_self; fi
   say "running $record (commit $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$RECORD/files/release.json"))"
 }
 
