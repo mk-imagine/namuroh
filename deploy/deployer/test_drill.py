@@ -2,15 +2,21 @@
 comparison and one user's object grants, the import's expected errors,
 the runner's settings and the secrets drill.sh reads for them, the token
 and signing-key readers, the dump's password version and Vault's secret
-bundle (#169), and the drill's database version against production's. The
-rest needs a database and runs only on the VM (deploy/README.md, The
-restore drill).
+bundle (#169), what each step's container gets, the files root reads and
+writes on the VM, never through a link, and the drill's database version
+against production's. The rest needs a database and runs only on the VM
+(deploy/README.md, The restore drill).
   python3 -m unittest discover -s deploy/deployer -p 'test_*.py'
 """
 
 import base64
+import inspect
 import json
+import os
 import re
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -175,6 +181,112 @@ class DumpVersion(unittest.TestCase):  # 169
     def test_the_runner_gets_the_dump_passwords_version_too(self):
         env = drill.runner_env(Path("/work"), "dsn")
         self.assertEqual(env["MIG_BACKUP_DUMP_VERSION_FILE"], "/work/secrets/db-backup-dump.version")
+
+
+class Theirs(unittest.TestCase):
+    """What root does on the VM with paths a container could have changed:
+    out/ is the one folder a container writes, and the label in it the one
+    file root reads there; secrets/ is root's alone."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.work = Path(self.dir.name)
+        (self.work / "out").mkdir()
+        self.elsewhere = self.work / "elsewhere.json"
+        self.elsewhere.write_text(json.dumps({"name": "n.dmp", "version": 7}))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_label_never_follows_a_link(self):
+        (self.work / "out" / "dump.json").symlink_to(self.elsewhere)
+        with self.assertRaisesRegex(ValueError, "a link, not followed"):
+            drill.label(self.work)
+
+    def test_label_refuses_a_fifo_without_waiting_on_it(self):
+        os.mkfifo(self.work / "out" / "dump.json")
+        before = signal.signal(signal.SIGALRM, lambda *_: self.fail("label waited on a FIFO"))
+        signal.alarm(5)
+        try:
+            with self.assertRaisesRegex(ValueError, "not a regular file"):
+                drill.label(self.work)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
+
+    def test_label_refuses_a_file_too_large_for_one(self):
+        (self.work / "out" / "dump.json").write_text(" " * 70000 + "{}")
+        with self.assertRaisesRegex(ValueError, "over 65536 bytes"):
+            drill.label(self.work)
+
+    def test_label_prints_why_it_refuses_and_exits_1(self):
+        (self.work / "out" / "dump.json").symlink_to(self.elsewhere)
+        out = subprocess.run([sys.executable, "-I", drill.__file__, "label", str(self.work)],
+                             capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("dump.json", out.stderr)
+        self.assertIn("a link, not followed", out.stderr)
+
+    def bundle(self, value: bytes = b"Pw7abc", version: int = 7) -> str:
+        return json.dumps({"data": {"version-number": version, "secret-bundle-content": {
+            "content-type": "BASE64", "content": base64.b64encode(value).decode()}}})
+
+    def test_a_secret_is_never_written_through_a_link(self):
+        target = self.work / "roots"
+        target.write_text("root's own")
+        (self.work / "dump-password").symlink_to(target)
+        with self.assertRaises(FileExistsError):
+            drill.read_bundle(self.bundle(), self.work / "dump-password")
+        self.assertEqual(target.read_text(), "root's own")
+
+    def test_nor_its_version_through_a_link(self):
+        target = self.work / "roots"
+        target.write_text("root's own")
+        (self.work / "dump-password.version").symlink_to(target)
+        with self.assertRaises(FileExistsError):
+            drill.read_bundle(self.bundle(), self.work / "dump-password")
+        self.assertEqual(target.read_text(), "root's own")
+
+    def test_nor_over_a_file_already_there(self):
+        (self.work / "dump-password").write_bytes(b"old")
+        with self.assertRaises(FileExistsError):
+            drill.read_bundle(self.bundle(), self.work / "dump-password")
+        self.assertEqual((self.work / "dump-password").read_bytes(), b"old")
+
+    def test_a_secret_is_roots_alone_when_written(self):
+        drill.read_bundle(self.bundle(), self.work / "dump-password")
+        for name in ("dump-password", "dump-password.version"):
+            self.assertEqual((self.work / name).stat().st_mode & 0o777, 0o600, name)
+
+
+class Inputs(unittest.TestCase):
+    """drill.sh gives each step's container the files drill.py inputs names,
+    and nothing else of WORK but out/."""
+
+    def read_by(self, step) -> set[str]:
+        source = inspect.getsource(step)
+        named = {f"secrets/{n}" for n in re.findall(r'secret\(work, "([^"]+)"\)', source)}
+        named |= set(re.findall(r'work / "([^"]+\.json)"', source))
+        return named | ({"drill.env"} if "settings(work)" in source else set())
+
+    def test_each_step_gets_every_file_it_reads(self):
+        for name, step in (("fetch", drill.fetch), ("restore", drill.restore), ("keycloak", drill.keycloak)):
+            self.assertLessEqual(self.read_by(step), set(drill.INPUTS[name]), name)
+
+    def test_the_runner_steps_get_every_file_the_runner_reads(self):
+        env = drill.runner_env(Path("/work"), "dsn")
+        files = {str(Path(v).relative_to("/work")) for k, v in env.items() if k.endswith("_FILE")}
+        for step in ("fetch", "restore"):
+            self.assertLessEqual(files, set(drill.INPUTS[step]), step)
+
+    def test_the_keycloak_check_gets_no_database_password(self):
+        self.assertEqual(sorted(drill.INPUTS["keycloak"]),
+                         ["drill.env", "production-certs.json", "secrets/keycloak-bootstrap-admin"])
+
+    def test_inputs_prints_them_a_line_each(self):
+        out = subprocess.run([sys.executable, "-I", drill.__file__, "inputs", "restore"],
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.split("\n")[:-1], drill.INPUTS["restore"])
 
 
 class Readers(unittest.TestCase):

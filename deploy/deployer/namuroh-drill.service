@@ -12,3 +12,9 @@ Type=oneshot
 ExecStart=/opt/namuroh/deploy/deployer/drill.sh
 # Creating and deleting the database take up to 30 minutes each, at most.
 TimeoutStartSec=2h
+# The run's work folder, with the secrets it reads from Vault, goes in
+# /run/namuroh-drill, root's alone, which systemd removes when the run
+# ends, however it ends: also when it's killed outright (the OOM killer,
+# or SIGKILL), which runs no cleanup of drill.sh's own.
+RuntimeDirectory=namuroh-drill
+RuntimeDirectoryMode=0700

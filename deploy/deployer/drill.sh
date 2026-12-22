@@ -16,7 +16,9 @@
 #      only, on a Docker network of its own, and signs the realm's `drill`
 #      user in through it (drill.py keycloak);
 #   5. removes its work folder, with the secrets it read, then deletes the
-#      database, whether the checks passed or not;
+#      database, whether the checks passed or not; a run killed outright,
+#      which runs no cleanup, leaves its folder in the unit's runtime
+#      folder, which systemd removes however the run ends;
 #   6. posts drill_ok, 1 or 0, and on a pass records its time for the
 #      hourly check's drill_age_days (backup-age.sh), in DATA_STATE_DIR, on
 #      the data volume, so it outlives the VM (#165); and records the
@@ -49,8 +51,8 @@ die() { echo "drill: $*" >&2; exit 1; }
 setting() { sed -n "s/^$1=//p" "$SETTINGS_FILE" | tail -1; }
 # Oracle's CLI prints its own errors (a usage error, for one) on stdout, so
 # a call whose output is discarded keeps it and shows it when it fails.
-# OCI_CLI replaces it, and DRILL_WORK_BASE the work folder's parent, for
-# tests (drill-test.sh).
+# OCI_CLI replaces it, and DRILL_WORK_BASE the work folder's parent outside
+# systemd, for tests (drill-test.sh).
 oci() {
   if [ -n "${OCI_CLI:-}" ]; then "$OCI_CLI" "$@" --auth instance_principal --region "$OCI_REGION"
   else docker run --rm -i --network host "$OCI_CLI_IMAGE" "$@" --auth instance_principal --region "$OCI_REGION"; fi
@@ -59,8 +61,20 @@ oci() {
 exec 8>"$STATE_DIR/drill.lock"
 flock -n 8 || die "another drill is running"
 
-work="$(mktemp -d "${DRILL_WORK_BASE:-/run}/namuroh-drill.XXXXXX")"
-chmod 700 "$work"
+# The work folder, root's alone (0700, fresh), with every secret the run
+# reads: in the unit's runtime folder, /run/namuroh-drill, which systemd
+# makes root's alone and removes when the run ends, however it ends, a kill
+# that runs no trap included (RuntimeDirectory=, namuroh-drill.service);
+# outside systemd, in /run.
+work="$(mktemp -d "${RUNTIME_DIRECTORY:-${DRILL_WORK_BASE:-/run}}/namuroh-drill.XXXXXX")"
+# No container can change what root reads or writes here (ADR 0013's way,
+# as the deployer hands secrets over):
+# - secrets/ is root's alone: what the run reads from Vault and makes. No
+#   container mounts it, or the work folder; each gets only the files it
+#   reads, each alone and read-only (checks, below).
+# - out/ is the migrate image's user's (10001): the one folder a container
+#   writes, for the checks' results. Root reads one file there, the dump's
+#   label, never through a link (drill.py label), and nothing else.
 mkdir -m 700 "$work/secrets" "$work/out"
 result=0
 post() {
@@ -217,13 +231,22 @@ PY
 bucket="$(setting BACKUP_BUCKET_URI)"
 printf 'DSN=%s\nBUCKET_URI=%s\nKEYCLOAK_URL=http://%s:8080\nKEYCLOAK_HEALTH=http://%s:9000/health/ready\n' \
   "$dsn" "$bucket" "$KEYCLOAK" "$KEYCLOAK" > "$work/drill.env"
-# The migrate image runs as its own user, 10001.
-chown -R 10001 "$work/secrets" "$work/out" "$work/drill.env" "$work/production-certs.json"
-chmod 711 "$work"
+# The migrate image runs as its own user, 10001: out/, still empty, is
+# its alone.
+chown 10001 "$work/out"
 
+# NETWORK STEP: drill.py STEP, in the release's migrate image, given only
+# the files STEP reads (drill.py inputs), each root's and 0444, as the
+# deployer's secrets are, each mounted alone and read-only; and out/.
 checks() {
-  docker run --rm --network "$1" -v "$work:/work" -v "$HERE/drill.py:/drill/drill.py:ro" \
-    --entrypoint python "$image_migrate" -I /drill/drill.py "$2" /work
+  local files f mounts=()
+  files="$(python3 -I "$HERE/drill.py" inputs "$2")" || die "drill.py names no inputs for $2"
+  for f in $files; do
+    chmod 444 "$work/$f"
+    mounts+=(-v "$work/$f:/work/$f:ro")
+  done
+  docker run --rm --network "$1" "${mounts[@]}" -v "$work/out:/work/out" \
+    -v "$HERE/drill.py:/drill/drill.py:ro" --entrypoint python "$image_migrate" -I /drill/drill.py "$2" /work
 }
 
 say "the admin folder, and the newest nightly backup"
@@ -241,16 +264,17 @@ else
   say "the dump names no password version: made before dumps named theirs (#169), so trying the current one, $current"
   cp "$work/secrets/db-backup-dump" "$work/secrets/dump-password"
 fi
-chown 10001 "$work/secrets/dump-password"
 
 say "restoring and checking the copy"
 checks host restore || die "the restore's checks failed"
 
 say "Keycloak on the copy"
 docker network create "$NETWORK" >/dev/null
-install -m 400 -o 1000 "$work/secrets/db-svc-keycloak-runtime" "$work/kc-db-password"
+# Its database password as production's Keycloak gets it: root's file, 0444,
+# alone and read-only.
+chmod 444 "$work/secrets/db-svc-keycloak-runtime"
 docker run -d --name "$KEYCLOAK" --network "$NETWORK" \
-  -v "$work/kc-db-password:/run/secrets/db-svc-keycloak-runtime:ro" \
+  -v "$work/secrets/db-svc-keycloak-runtime:/run/secrets/db-svc-keycloak-runtime:ro" \
   -e KC_DB_URL="jdbc:oracle:thin:@$dsn" -e KC_DB_SCHEMA=SVC_KEYCLOAK \
   -e KC_DB_USERNAME=svc_keycloak_app -e KC_DB_PASSWORD_FILE=/run/secrets/db-svc-keycloak-runtime \
   -e KC_HTTP_ENABLED=true -e KC_HOSTNAME="http://$KEYCLOAK:8080" \
