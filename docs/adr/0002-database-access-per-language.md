@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): the `oracledb` crate run as a service, and its pool (#12). **Revised 2026-12-19 by ADR 0022:** the Rust crate's pin moves to `=26.0.0-beta.7`.
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): the `oracledb` crate run as a service, and its pool (#12). **Revised 2026-12-19 by ADR 0022:** the Rust crate's pin moves to `=26.0.0-beta.7`. **Revised 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): python-oracledb run as a service, through its asyncio API (#201).
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -28,7 +28,7 @@ Services don't retry a sign-in that waiting won't fix: a wrong password (`ORA-01
 |---|---|---|
 | Go | go-ora v2 (v2.9.0), through `database/sql` | Pure Go. Use `BuildJDBC` with the descriptor, and set its `SSL` option when the descriptor says `tcps`. `BuildJDBC` can't read an easy-connect string (`host:port/service`), which is one more reason every environment uses a full descriptor |
 | Rust | Oracle's `oracledb` crate, pinned exactly (`=26.0.0-beta.7`; revision 2026-12-19, ADR 0022) | Pure Rust; TLS through rustls with its own root certificates; no OpenSSL. Published by Oracle (the 0.9.x versions are an unrelated older crate). Fallback: `oracle-rs`. Its API is blocking: a service calls it on its runtime's blocking threads (tokio's `spawn_blocking`). Its pool (26.0.0-beta.6, and 26.0.0-beta.7) has no idle timeout and no wait timeout (ADR 0010). Ran as a service against Oracle Free in the quakes spike (2026-12-18): filtered reads, a 500-row `MERGE` in one round trip (`execute_batch`, with null magnitudes and places among the rows), deletes, and `INSERT … RETURNING … INTO` |
-| Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check |
+| Python | python-oracledb, thin mode (26.2.0) | Used by the migration runner and the S0 check. Run as a service through its asyncio API in the Python service spike (2026-12-20, Oracle Free; revision 2026-12-22, #201): `create_pool_async`, every call awaited, with filtered reads, an insert with `RETURNING … INTO` and its commit, at the cap under load. Over TLS, **the sync API** reaches Autonomous Database at every deploy, from the same base image and version: the migration runner. **The asyncio API's** TLS is unproven: it may take another path through the driver (not checked). namuroh-dev's TLS check after the lottery's first merge is its first test |
 | TypeScript | node-oracledb, thin mode (26.1.0) | Connected to Always Free and ran queries in the DRCP spike; ran as a service against Oracle Free in the TypeScript service spike (conformance suite, 2026-12-17). Bind variables can't be named `:uid`, which Oracle reserves (`ORA-01745`) |
 
 **Shared conventions:**
@@ -79,6 +79,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 - New tables need no grant: the schema privilege covers them.
 - Identity columns need no sequence grant.
 - Runtime users add no sessions; owners connect only while migrations run.
+- A Python service uses the asyncio API alone (ADR 0008, "Python as a server"), so no handler blocks the event loop on a round trip (revision 2026-12-22, #201).
 
 ## Alternative considered: the service signs in as the owner
 

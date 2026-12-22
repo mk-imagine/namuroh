@@ -1,0 +1,5 @@
+# Candidate B: Starlette on uvicorn (ASGI). Compiled with hashes into
+# requirements-starlette.txt (README, "Dependencies").
+-r requirements-stdlib.in
+starlette==1.11.2
+uvicorn==0.58.0

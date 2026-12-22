@@ -1,6 +1,6 @@
 # ADR 0008: Contract format and generated types
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript as a server, and its runtime validator (#44, #48). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): Rust as a server, and its request checks (#44). **Revised again 2026-12-19** (proposed and accepted the same day): TypeScript's checks at a trust boundary, rule 3 widened to paths, queries and outside data, the renderer's check, lone surrogates refused, integers within 2^53 − 1 (rule 6), and every contract compiled by Ajv in the contracts check (#48). **Revised 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): typify 0.11.0, whose generated code adds a second runtime crate, `json-serde`, from typify's own authors; and Rust's request check on `jsonschema` 0.66 (#248, #246).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript as a server, and its runtime validator (#44, #48). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): Rust as a server, and its request checks (#44). **Revised again 2026-12-19** (proposed and accepted the same day): TypeScript's checks at a trust boundary, rule 3 widened to paths, queries and outside data, the renderer's check, lone surrogates refused, integers within 2^53 − 1 (rule 6), and every contract compiled by Ajv in the contracts check (#48). **Revised 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): typify 0.11.0, whose generated code adds a second runtime crate, `json-serde`, from typify's own authors; and Rust's request check on `jsonschema` 0.66 (#248, #246). **Revised again 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): Python as a server, its request checks (rule 7) and type check (rule 8), its helper package, and four checks added to the conformance suite: a write sent chunked, a pattern's value with a final newline, an integer written `5.0` and `NaN`; and an integer written `5.0` accepted in every language (#201).
 **Spike (#48):** ts-validator. Results in `spikes/ts-validator/README.md` and its `results/`. Its code is under the tag `archive/spike-ts-validator`.
 **Spike:** S4. Results in `spikes/s4/README.md`. Its code, `rust/gen/` and `check-generated.sh` included, is under the tag `archive/spike-s4`.
 
@@ -25,7 +25,7 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 | Go | go-jsonschema 0.24.1 | `--package contract --tags json`, and `--capitalization` for `API`, `ID`, `UID` and `URL` |
 | Rust | typify 0.11.0 (revision 2026-12-22; 0.10.2 before), through the program in `rust/gen/` | `uuid`, `date-time`, `date` and `uri` strings become `String` |
 | TypeScript | json-schema-to-typescript 16.0.0 | `--additionalProperties false`, `--unreachableDefinitions` |
-| Python | datamodel-code-generator 0.111.0 | Emits `msgspec.Struct` |
+| Python | datamodel-code-generator 0.111.0 | Emits `msgspec.Struct`: `--output-model-type msgspec.Struct --target-python-version 3.14 --use-standard-collections --use-union-operator --disable-timestamp`. 3.14 is the generator's newest target; the services run 3.15 |
 
 - `rust/gen/` is `cargo typify`'s own code, about 40 lines, with that mapping added. `cargo typify` would add `uuid` and `chrono` at runtime, and its command line can't change that.
 - Go's `--capitalization` makes fields read `ID` and `NamurohUID`, not `Id` and `NamurohUid`. It matches whole words only, and not plurals: `ids` stays `Ids`.
@@ -37,6 +37,50 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 **TypeScript as a server** (revision 2026-12-17, #44): Node's own `node:http`, no framework. Node runs the `.ts` files directly; `tsc` only checks them, in the build. The runtime dependencies are the validator (Ajv and ajv-formats), the token library (ADR 0007) and the driver (ADR 0002). The validator is a deliberate exception to S4's criterion: it is the one way TypeScript checks what it receives, and it reads the contract rather than generated code. The renderer (`services/app/render/`) carries it too, for the check before a public file is written (rule 3). The browser app doesn't.
 
 **Rust as a server** (revision 2026-12-19, #44): axum 0.8, the gateway's framework. The types come from typify, with the settings above unchanged. **Every request body and every query is checked against `contract.json` at runtime** with the `jsonschema` crate (0.66 since 2026-12-22, 0.37 before; no default features, so it fetches no remote `$ref`s), compiled once at start, before serde gives it a generated type. As in TypeScript, the schema is the check and can't drift from the contract; the generated types are the shape. typify's types alone are not enough: they check string lengths and patterns (as newtypes), but not number ranges, so `{"latitude": 1000}` decodes into a valid `NewPlace`.
+
+**Python as a server** (revision 2026-12-22, #201): **Starlette 1.11 on uvicorn 0.58** (HTTP parsed by h11 0.16), asyncio, with async handlers and python-oracledb's asyncio pool (ADR 0010). The types come from datamodel-code-generator, with the settings above. As in TypeScript and Rust, the schema is the check (rule 7) and the generated Structs are the shape. Alone, the Structs got 3 of 36 hostile bodies wrong: they refused an integer written `5.0` or `1e0`, and accepted `"game-a\n"` against `^[a-z0-9-]{1,32}$`.
+- **The runtime dependencies:**
+  - the HTTP layer: Starlette and uvicorn, with h11, anyio, idna and click;
+  - the validator, jsonschema-rs, and msgspec;
+  - the token library, PyJWT with cryptography (ADR 0007);
+  - the driver (ADR 0002).
+
+  That's 14 distributions, 49.2 MB. The validator is a deliberate exception to S4's criterion, as Ajv is for TypeScript: it reads the contract rather than generated code, and the generated Structs still need msgspec alone.
+- **Why uvicorn, not Python's own `http.server`:**
+  - The gateway streams every request body to a service (`reqwest::Body::wrap_stream`, `services/gateway/src/web.rs`), so every write through it arrives with `Transfer-Encoding: chunked` and no `Content-Length`. uvicorn reads chunked bodies; `http.server` reads no body at all, and has no chunked decoding.
+  - asyncio sets `TCP_NODELAY` on its connections. `http.server` doesn't, and its answers waited about 40 ms each for the client's delayed ACK.
+  - Both faults were fixed in `http.server` only by code of the spike's own, and the conformance suite saw neither. Python's documentation says "`http.server` is not recommended for production".
+  - *Considered:* `http.server` with that code, which leads on most of the spike's numbers by margins the lottery won't feel: 8 packages, not 14; 27.8 MiB idle, not 32.8; 811–816 requests a second at the cap of 3, not 657–679. It stays the fallback. *Not measured:* uvicorn with a bare ASGI app and routes by hand (3 packages not 6), and Starlette with plain `def` handlers on its thread pool.
+- **Nothing blocking on the event loop:**
+  - Every database call goes through the asyncio pool (`create_pool_async`), awaited.
+  - A library call that waits on the network or a disk runs on a thread (`asyncio.to_thread`), with a timeout of its own: the token keys' refresh for an unknown key ID, an outside fetch (ADR 0021), a file read after start.
+  - Computation stays on the loop when the contract's limits bound it, as the lottery's math is bounded; anything longer goes to a thread.
+  - The helper package's loop watch logs a warning when the loop wakes more than 0.5 s late, so a blocked loop shows in the log as itself, not as a slow database. It's the spike's instrument (`watch_loop`), kept as it is.
+- **Starlette's `request.url` is never read.** Starlette's two advisories of the past year that poison it (CVE-2026-48710, CVE-2026-54282) don't reach a service that takes the query from `scope["query_string"]` and its path parameters from the router. The test stage fails on `request.url` anywhere in the service or the helper package.
+- **Unknown paths and methods answer 401** with `WWW-Authenticate: Bearer`, through Starlette's 404 and 405 handlers, as quake watch's do. A signed-in route takes the user from a `@signed_in` decorator, which runs ADR 0007's check and passes the handler the token's `namuroh_uid`. Starlette's `AuthenticationMiddleware` isn't used: its refusals are plain text, without `WWW-Authenticate` or the contract's error shape.
+- **The body cap is the service's own:** read from the request's stream, chunk by chunk, so a chunked body is cut off as it arrives (uvicorn sets none). uvicorn's other limits stay at their defaults. Behind the gateway they matter less, and they weren't tested.
+- **The image:**
+  - `python:3.15-slim-trixie`, pinned by digest: the migration runner's. Stages for the types (`gen`, `gen-out`), the packages, the code, the tests (`test`) and the runtime, which is the last, default stage.
+  - Packages installed with `--require-hashes` from a pip-compile lock (`requirements.txt`, compiled from `requirements.in` in that image), into their own folder (`pip install --target /app/deps`) on `PYTHONPATH`, never into the base image's `site-packages`.
+  - **The standard library compiled in the build** (`python -m compileall -j 0 /usr/local/lib/python3.15`, 20.7 MB of bytecode, 7.8 MB gzipped). The base image ships it without bytecode, and a read-only image run with `PYTHONDONTWRITEBYTECODE=1` can't cache any, so every start, and every health check, compiled each module it imported. Compiled:
+    - the imports took 0.31 s, against 0.92 s as shipped;
+    - the first answer came 618 ms after the start, against 1,230 ms;
+    - a health check took 33 ms, against 115 ms.
+  - The service's code compiled too, with freshly generated types and the contract it checks, never the committed copy.
+  - **pip removed from the runtime stage** (`python -m pip uninstall -y pip`). Nothing in a running service installs anything, its root is read-only, and pip is 12.6 MB that nothing uses. *Not tried in the spike:* the lottery's first image is the first without it. The migration runner keeps its pip. Its image isn't run read-only, and changing it is outside this revision.
+  - A system user, 10001, with no home and no shell; `python -P`, so the working folder isn't on `sys.path`. Not `-I`, which would ignore `PYTHONPATH`.
+  - **Run read-only from its first release** (`read_only: true`, no tmpfs) and with `cap_drop: [ALL]`, in both compose files. Neither Python, python-oracledb's thin mode nor uvicorn writes a file. The deployer's allowlist (`deploy/deployer/plan.py`) accepts both settings today. It doesn't accept `security_opt`, so `no-new-privileges`, which the spike also set, waits for #251.
+- **The health check:**
+  - **The check itself:** the helper's bare-socket probe (`python -P -m <helper>.healthcheck`) against the loopback liveness listener (ADR 0019's revision of 2026-12-18). It reads the answer to its end.
+  - **The interval:** every 30 s, after a start checked every second (`interval: 30s`, `start_period: 30s`, `start_interval: 1s`, `timeout: 5s`, `retries: 3`).
+  - **Why not every 2 s, as the other services:** each check starts an interpreter, 33 ms and a brief 20 MB in the container. Every 2 s, that's under 2% of one CPU for as long as the service runs. Nothing reads a service's health once it is up: the deployer's `compose up --wait` and `depends_on` read it at start, and `start_interval` keeps that fast. The deployer reads Keycloak's health later, and no other.
+  - *Not tried:* `start_interval` (Docker Engine 25 and later; production installs 29, `infra/host/docker.sh`) under the deployer's `--wait`. If it doesn't hold, the interval is 2 s, as the others'.
+- **One log format.** The helper writes JSON lines on stdout, `{"time","level","msg",…}`, as the other services do, and nothing else is written:
+  - uvicorn's own loggers (`uvicorn`, `uvicorn.error`) go through a handler of the helper's, at INFO;
+  - so does the asyncio loop's exception handler, for a task that failed with no one awaiting it;
+  - uvicorn's access log stays off. The service logs its refusals itself (ADR 0007, item 12), and an access line would put every query string in the log.
+
+  Without this, uvicorn's lines reach Python's last-resort handler: plain text on stderr, warnings and errors only (the spike's `log_config=None`).
 
 **Committed copies.** The generated code is committed, for editors and review. Builds never use it. CI runs `tools/contracts/check.sh`, which validates every contract, regenerates each service's types and fails on any difference. A service generates types when its Dockerfile has a `gen-out` stage, from `contracts/<service>`.
 
@@ -57,10 +101,41 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 4. **Rust services check every request body and query against the contract's JSON Schema at runtime,** with `jsonschema` (draft 2020-12), before serde types it. An empty body, `null`, two values and text that isn't JSON are refused before it. A query is read parameter by parameter as the type its schema gives (`number`, `integer`, `boolean`, `string`), a parameter given twice is refused, and parameters the schema doesn't declare are ignored, as unknown fields are.
 5. **Rust services enable serde_json's `float_roundtrip`.** Without it serde_json reads some decimals to a neighboring double: `0.9999999999999999` became `1.0`, so a body just under `minimum: 1` passed the check and was saved. The conformance suite caught it. TypeScript needs nothing like it: `JSON.parse` reads decimals exactly (#48).
 6. **Every integer in a contract has a `maximum` of 9007199254740991 (2^53 − 1) or less,** or is sent as a string (revision 2026-12-19, #48). `JSON.parse` rounds a larger one to a neighboring double, and no validator in JavaScript can see it: `9007199254740993` reads as `9007199254740992`, which Ajv accepts as a valid `integer`. Go and Rust read it exactly, so without the limit a TypeScript reader and the others would disagree on the value.
+7. **Python services check every request body, query and path parameter against the contract's JSON Schema at runtime,** with jsonschema-rs (`Draft202012Validator`, formats checked, compiled once at start from `contract.json`). Only then does `msgspec.convert(…, strict=False)` give the value a generated type (revision 2026-12-22, #201).
+   - **Bodies:** a size cap first, on the request's stream. Then msgspec's JSON parser (`msgspec.json.decode`, with no type). It refuses text that isn't JSON, two values, `NaN`, `Infinity`, a number past a double (`1e400`) and a lone surrogate. An empty body and `null` are refused by name, as Go's `DecodeJSON` does. Then the schema.
+   - **Queries:** read from the raw query string (`scope["query_string"]`), percent-decoded as UTF-8, or refused. Each declared parameter is read as the type its schema gives:
+     - `number` and `integer` by the JSON grammar, then msgspec's parser;
+     - `true` or `false` for `boolean`.
+
+     A parameter given twice is refused, and undeclared ones are ignored, as unknown fields are. The object is then checked like a body.
+   - **Path parameters:** against their schema.
+   - **`strict=False` only after the schema has passed the value,** so that a JSON Schema integer written `5.0` becomes `5`. Every other mismatch has already been refused.
+   - **Never** any of these, in a service or its helper package:
+     - `json.loads` on a request: it takes `NaN` and lone surrogates;
+     - `int()` or `float()` on a query value: they take `+5`, ` 5`, `5_0`, `NaN` and Arabic-Indic digits;
+     - for a contract's `pattern`, Python's `re`, its `jsonschema` package, or msgspec's `Meta(pattern=…)` alone. All three let `$` match before a final newline, which ECMA-262 doesn't, and the contract means ECMA-262. jsonschema-rs reads patterns as ECMA-262 does. Oracle's `regexp_like` matches before a final newline too, so a database check on a pattern adds `instr(x, chr(10)) = 0`, or a fixed length.
+8. **Python services type-check with `mypy --strict`** in their test stage, over the service, its generated types and the helper package (revision 2026-12-22, #201). The breaking-change table below holds for Python only through a type check, as S4's Python caller ran it: without one, a renamed field fails at run time, not in the build. *Not run* on the spike's code.
 
 **Where the rules live** (proposed after S4; the first two built in Phase 1):
 - **One conformance suite for every service,** whatever its language. It's a black-box HTTP test run in CI, and covers S4's body checks (`null`, missing fields, out-of-range values) and ADR 0007's token checks. It is the one place the rules are checked across languages, and it sits outside the request path. *Built* (`tools/conformance/`, #37): it reads each service's contract and, for every operation that takes a body, sends `null`, an array, each required field missing or `null`, each field of the wrong type, each length or range limit broken by one, a body that isn't JSON, two JSON values and an empty body, each expecting 400 with the error shape; and a valid body with an unknown field, which must be accepted. Every success, for a new user with no data, must match the contract, which catches an empty list sent as `null` instead of `[]`.
-- **A small helper package per language,** shared by that language's services. Each holds decoding that refuses `null`, ADR 0007's token check and the error shape, so each rule is written once per language, not once per service. *Built for Go* (#38).
+
+  *Widened (revision 2026-12-22, #201):* four checks, each of which one of the spike's Python readers got wrong while the suite passed it:
+  - **A write sent chunked.** Every operation that takes a body is also sent a valid body with `Transfer-Encoding: chunked` and no `Content-Length`, in two chunks, as the gateway sends every write. It must be answered as the same body sent whole is.
+  - **A final newline.** A string with a `pattern`, in a body, a query or a path, is sent a valid value with a final `\n`. It must be refused with 400.
+  - **`5.0` for an integer.** An integer, in a body or a query, is sent its valid example with a zero fraction. JSON Schema counts that an integer, so it must be accepted, in every language (decided 2026-12-22; see "Consequences"). Quake watch's query reader refuses it today. Its fix is a follow-up PR, apart from this revision's, and this check lands with that fix, so the suite never fails quake watch.
+  - **`NaN`.** A body with `NaN` where a number goes, and a query number written `NaN`, must be refused with 400.
+- **A small helper package per language,** shared by that language's services. Each holds decoding that refuses `null`, ADR 0007's token check and the error shape, so each rule is written once per language, not once per service. *Built for Go* (#38). *Built for Python* (revision 2026-12-22, #201): `namuroh`, a package that holds:
+  - the request checks (rule 7) and the error shape;
+  - ADR 0007's token check, with its key cache and the `@signed_in` decorator;
+  - the configuration reader, with `<NAME>_FILE` for each secret (ADR 0013);
+  - the JSON log lines and uvicorn's handler;
+  - the liveness listener and the health check;
+  - the loop watch;
+  - the pools' settings and their retry (ADR 0010).
+
+  It is shared by the lottery calculator and Stage 5's accounts. Its name doesn't shadow the standard library, as `platform` would.
+  - **Where it lives:** in the lottery's folder (`services/lottery/namuroh/`) until accounts needs it, then in `libs/python/` (ADR 0012), as Go's lives in whoami.
+  - **Its tests** run in the lottery's test stage. The spike's offline checks become pytest cases there: `check/hostile.py`, 36 bodies and 19 queries checked against what the contract means, and `check/keys.py`, the key cache against a key server that counts fetches.
 - **Optionally, a generic guard at the gateway:** refuse bodies that aren't JSON objects, and bodies over a size limit. It knows no contract, so contract changes never touch the gateway. It's a second line only; services keep their own checks.
 - **Not a single runtime handler for all languages.** Three were considered:
   - **The gateway validating every body against the contracts** would tie every service's releases to the gateway's, and miss calls between services.
@@ -110,6 +185,41 @@ Also checked:
 
 **Rust as a server** (spike `spikes/quakes`, 2026-12-18, Oracle Free): a quakes-like contract (public `GET /quakes` with six query filters, optional fields, coordinates as numbers; signed-in `GET` and `POST /places`) served by axum passed the conformance suite with two additions in the spike, `type: number` in bodies and query parameters: 109 of 109 checks (47 token checks, 27 bodies, 32 queries, 2 answers for a new user, 1 public read; 5 skipped, as the contract has no path parameters or conditional writes). With the runtime check off (`SKIP_SCHEMA_CHECK=1`, a mutation), 17 checks failed, every number range in a body or a query: `latitude` just past 90 was saved and answered 201, and `limit=501` answered 200.
 
+**Python as a server** (spike `spikes/py-service`, 2026-12-20, namurim: Linux arm64, 4 CPUs, rootless Docker 29.10.1; Oracle Free 23.26.4). The spike served a placeholder contract (two public reads with an integer, a number and a pattern in the query and the path; a signed-in list and a write) two ways: Python's `http.server` (A) and Starlette on uvicorn (B).
+- **The conformance suite: 97 passed and 4 skipped, in each candidate,** run as a non-root user with a read-only root and every capability dropped. None of the 68 tokens it sent was in either log.
+  - The 97: 47 token checks, 27 bodies, 16 queries, 5 public reads and 2 answers.
+  - The 4 skips: 3 conditional writes (none in the contract) and 1 query parameter with no example.
+  - With the schema check off, the Structs alone (a mutation), it still passed 97. The suite sent nothing they got wrong, hence the checks added above.
+- **36 hostile bodies and 19 queries,** each read four ways against what the contract means:
+
+  | Way | Bodies wrong | Queries wrong |
+  |---|---|---|
+  | msgspec's parser, then jsonschema-rs, then `msgspec.convert` | 0 | 0 |
+  | the Structs alone (`msgspec.json.decode(raw, type=…)`) | 3 | 2 |
+  | msgspec's parser, then Python's `jsonschema` 4.26.0 | 1 | 0 |
+  | `json.loads`, then `jsonschema`; queries by `parse_qs` and `int()` or `float()` | 4 | 8 |
+
+  Oracle's `regexp_like` matched `'game-a' || chr(10)` against `^[a-z0-9-]{1,32}$` too (`measure/regexp.py`), though not `chr(13) || chr(10)`.
+- **Writes sent chunked,** as the gateway's code sends them (`measure/chunked.py`), in each candidate: one chunk, 201; two chunks, 201; over the cap, 400. Through the gateway itself: not run.
+- **Startup and memory,** with the standard library compiled, median of 3:
+
+  | | A | B |
+  |---|---|---|
+  | From the start to the first answer | 550 ms | 618 ms |
+  | Private memory (RssAnon), idle | 27.8 MiB | 32.8 MiB |
+  | Private memory, peak under 8 workers at the cap of 3 | 29.9 MiB | 39.3 MiB |
+
+  B served 657–679 requests a second at p50 11.0–11.4 ms, against A's 811–816 at p50 9.1 ms. A reached those numbers only after it buffered each answer into one send and turned off Nagle's algorithm; before, it served 204–240 a second.
+- **The health check, median of 10:**
+
+  | Check | Standard library as shipped | Compiled |
+  |---|---|---|
+  | `urllib.request` | 302 ms | 85 ms |
+  | A bare socket | 115 ms, 24.7 MB peak | 33 ms, 20.4 MB peak |
+  | `python -c pass` | 21 ms | 16 ms |
+- **On a busy machine,** while other stacks' databases started (load average 4–8), Oracle Free's commits stalled for seconds (`log file sync`). Each candidate then answered a few requests 503 after their 5 s wait for a session, as the pool's wait is meant to: 3–9 of 3,700–7,400 in B's three runs. On a quieter machine, none, and B's loop watch logged nothing.
+- **The packages, against PyPI and GitHub's advisory database** (both read 2026-12-20): each was pinned at its latest release, and no pinned version has an open advisory.
+
 **The conformance suite against whoami** (#37, 2026-12-13): every check passed. Broken on purpose, whoami failed it when it sent an empty list as `null` (5 failures). It still passed when it let a `null` body through: whoami's `NewNote` refuses `null` anyway, because the generated decoder turns it into an empty `text`, which `minLength` refuses. A contract like that can't show whether the service refuses `null` on purpose; the service's own unit tests have to.
 
 ## Consequences
@@ -119,7 +229,16 @@ Also checked:
 - typify makes one newtype per constrained string, even when two shapes' constraints are equal (`NewPlaceName`, `PlaceName`): moving a value between shapes needs a `try_from`.
 - **TypeScript** checks what it receives with Ajv against the contract (rule 3). That is a runtime dependency, 1.37 MB with its four dependencies and ajv-formats, and 60–90 ms to import and 120–210 ms to compile a contract at start. The renderer's image carries it too, in 6.2 MB of `node_modules`. The browser bundle carries none.
 - **Text with a lone surrogate** is refused by TypeScript and Rust, but Go stores U+FFFD in its place. whoami's notes are read only by their writer; a Go service storing text that others read would want rule 3's refusal too.
-- **Python** checks what it decodes (msgspec).
+- **Python** checks what it receives with jsonschema-rs against the contract (rule 7), after msgspec's parser, and then converts it with msgspec. It type-checks with mypy (rule 8; revision 2026-12-22, #201).
+  - **The runtime dependencies beyond msgspec:** jsonschema-rs, 14.6 MB, a compiled extension from the project behind Rust's `jsonschema` crate; and the HTTP layer, Starlette and uvicorn with their four.
+  - **jsonschema-rs is 0.x,** where a minor release may break, and it released 78 times in the past year. A break reverts the whole monthly pip group (ADR 0016).
+  - **h11,** uvicorn's parser, has had no release in 20 months. Its last fixed a flaw that accepted malformed chunked bodies (CVE-2025-43859).
+- **The image** (Starlette on uvicorn): 214.8 MB of files, of which 144.9 MB is the base image and 20.7 MB the compiled standard library; 79.2 MB gzipped. It runs read-only.
+- **An integer written `5.0` is accepted in every language,** as the contract's JSON Schema means (decided 2026-12-22, #201). Python and TypeScript accept it already: jsonschema-rs and Ajv count it an integer, as JSON Schema does. Rust refuses it today:
+  - quake watch's query reader answers `limit=10.0` with 400, since `services/quakes/src/check.rs` reads an integer with `parse::<i64>()` (read from the code, not run);
+  - serde_json, like Go's `encoding/json`, won't decode it into an integer field. No Go or Rust contract has an integer in a body today.
+
+  So quake watch's query reader takes an integral number by the JSON grammar, and a future Go or Rust body integer is read the same way. That fix is a follow-up PR, apart from this revision's; the suite's `5.0` check lands with it. *Considered:* refusing it everywhere, a rule that integers are written without a fraction or an exponent. The schema can't say that, so Python and TypeScript would have to refuse it themselves.
 - **Upgrading a generator or formatter** changes the generated code, so the committed copies are regenerated with it (`tools/contracts/check.sh --write`).
 - **Sizes.** Tool images are for builds only. Their times are from scratch with download caches warm, so mostly compile time:
 
@@ -129,12 +248,13 @@ Also checked:
 | Rust caller (distroless cc) | 39.8 MB | 865 MB, 42 s |
 | TypeScript caller (Node 24 slim) | 261 MB | 323 MB, 4 s |
 | Python caller (Python 3.14 slim) | 191 MB | 326 MB, 15 s |
+| Python service (Python 3.15 slim, Starlette on uvicorn; revision 2026-12-22) | 214.8 MB of files, 79.2 MB gzipped (355.2 MB by `docker image inspect` with the containerd image store) | not measured |
 
 ## Open for Phase 1
 
 - **Several schema files,** such as one per service, with `$ref` between them. Not tried.
 - **Unions (`oneOf`), nullable fields, maps and recursive types.** Not tried.
-- **Rust or TypeScript as a server.** In S4 both ran only as callers. *TypeScript's is done (revision 2026-12-17, #44).* *Rust's is done (revision 2026-12-19, #44).* **The conformance suite's number and query checks** (the spike's `conformance/quakes_numbers.py` and `conformance/test_query.py`) move into `tools/conformance/` with Stage 3's first slice.
+- **Rust or TypeScript as a server.** In S4 both ran only as callers. *TypeScript's is done (revision 2026-12-17, #44).* *Rust's is done (revision 2026-12-19, #44).* *Python's is done (revision 2026-12-22, #201):* it ran as a caller in S4, and as a server in the Python service spike. **The conformance suite's number and query checks** (the spike's `conformance/quakes_numbers.py` and `conformance/test_query.py`) move into `tools/conformance/` with Stage 3's first slice.
 - **Rolling out a breaking change across services that deploy separately:** versioning (`Manifest.version`), and running old and new side by side.
 - **Reporting the null-body behavior** to go-jsonschema.
 - **Whether a TypeScript service at a trust boundary needs a runtime validator.** *Decided (revision 2026-12-17, #48):* yes, rule 3. *Widened (revision 2026-12-19, #48):* paths, queries and outside data too, the renderer's check, rule 6, and the Ajv strict compile.

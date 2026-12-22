@@ -1,0 +1,7 @@
+# Candidate A: Python's own http.server, no web framework. Compiled with
+# hashes into requirements-stdlib.txt (README, "Dependencies").
+oracledb==26.2.0
+pyjwt==2.15.1
+cryptography==51.0.1
+jsonschema-rs==0.67.0
+msgspec==0.23.0
