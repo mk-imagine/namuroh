@@ -12,7 +12,7 @@
 #   build, then the last (default) stage: the service, distroless, non-root
 # Only the src stage's files go into the service: tests/ and testdata/ are
 # the test stages' alone, so changing them changes no release image.
-FROM rust:1.100-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS tools
+FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS tools
 RUN rustup component add rustfmt
 WORKDIR /tools
 COPY gen/Cargo.toml gen/Cargo.lock ./
@@ -27,7 +27,7 @@ RUN mkdir -p /gen/src && quakes-gen /contract/contract.json /gen/src/contract.rs
 FROM scratch AS gen-out
 COPY --from=gen /gen/ /
 
-FROM rust:1.100-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS src
+FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS src
 RUN rustup component add clippy rustfmt
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
