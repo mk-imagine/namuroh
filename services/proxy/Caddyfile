@@ -34,9 +34,22 @@
 	}
 }
 
+# Each upstream sees the browser's own Accept-Encoding (#259). By default
+# Caddy asks for gzip when a browser asks for nothing, then unzips the
+# answer itself: the work done twice, and a file sent plain under its
+# compressed copy's ETag.
+(as-asked) {
+	transport http {
+		compression off
+	}
+}
+
 # The site (ADR 0018): the gateway's paths to the gateway (ADR 0006), and
 # everything else to the app's server. These paths are reserved: no app
-# route or page uses them.
+# route or page uses them. Nothing is compressed here (#259): the app's
+# server compresses its files, and the gateway its public reads, the only
+# answers the same for every visitor. The rest, sign-in and every answer
+# that depends on the session, goes as sent.
 {$SITE_HOST} {
 	import tls-{$TLS_MODE}
 	import headers
@@ -58,11 +71,15 @@
 	}
 	@gateway path /login /callback /logout /backchannel-logout /healthz /api/*
 	handle @gateway {
-		reverse_proxy gateway:8000
+		reverse_proxy gateway:8000 {
+			import as-asked
+		}
 	}
 	# Pre-rendered files, the shell, assets, and the app's own 404s.
 	handle {
-		reverse_proxy app:8080
+		reverse_proxy app:8080 {
+			import as-asked
+		}
 	}
 }
 
@@ -87,6 +104,14 @@ Disallow: /
 " 200
 	}
 	@keycloak path /realms/namuroh/* /resources/* /.well-known/*
+	# Keycloak gzips its theme's files under /resources/ for a browser that
+	# asks, the same for everyone, but sends no Vary: Accept-Encoding with
+	# them, so Caddy adds it (#259). Nothing on this name is compressed
+	# here: the realm's pages, the sign-in form above all, carry the
+	# sign-in's own codes beside text from the request, such as the
+	# username, so a compressed size could leak them (BREACH). Keycloak
+	# leaves them as they are, and so does Caddy.
+	header /resources/* +Vary Accept-Encoding
 	handle @keycloak {
 		# The password form, per client address. The token endpoint isn't
 		# limited: every refresh and token exchange comes from the gateway,
@@ -101,7 +126,9 @@ Disallow: /
 				window 1m
 			}
 		}
-		reverse_proxy keycloak:8080
+		reverse_proxy keycloak:8080 {
+			import as-asked
+		}
 	}
 	handle {
 		respond 404
