@@ -16,13 +16,14 @@ else
 fi
 case "$password" in *[!A-Za-z0-9]*|"") echo "the password must be letters and digits" >&2; exit 1 ;; esac
 
+# In /tmp, a tmpfs: the root filesystem is read-only (#251). The script runs
+# as redis (the Dockerfile's USER), so the file is already redis's.
 acl="$(mktemp)"
 chmod 600 "$acl"
 cat > "$acl" <<ACL
 user default off
 user gateway on >$password ~login:* ~session:* ~sid:* ~token:* ~lock:* resetchannels +@all -@dangerous -@admin
 ACL
-chown redis:redis "$acl" /data 2>/dev/null || true
 
 exec docker-entrypoint.sh redis-server \
   --appendonly yes --appendfsync everysec --save "" --dir /data \
