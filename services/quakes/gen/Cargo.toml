@@ -6,7 +6,9 @@ publish = false
 
 # Build-time only: turns contract.json into src/contract.rs.
 [dependencies]
-typify = "=0.10.2"
+typify = "=0.11.0"
+# The schemars typify itself uses: its API (add_root_schema, with_conversion)
+# takes schemars 0.8's types, which 1.x no longer has. Moves when typify does.
 schemars = "=0.8.22"
 serde_json = "1"
 rustfmt-wrapper = "0.3.0"
