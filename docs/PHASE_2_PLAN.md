@@ -52,6 +52,7 @@ What it taught, each now fixed and checked:
 | The session budget for Phase 2's services is settled in Stage 0, by measurement | 2026-12-16 |
 | Invites stay: by email, to students and others, and per service | 2026-12-16 |
 | The lottery's data: hand-entered rules and fixed prizes with New York's open data as the base; a stopgap daily fetch from the California Lottery's site behind a switch; permission asked for (Stage 4) | 2026-12-17 |
+| The lottery calculator (ADR 0025): New York's open data dropped; California's stopgap, behind its switch, the source of draws, jackpots, payouts per tier and California-only games; four slices. Python as a server: Starlette on uvicorn, its request checks and its helper package (ADRs 0008, 0007, 0002 and 0010 revised) | 2026-12-22 |
 | Email through OCI Email Delivery from `notify.namuroh.com` or the owner's school account, chosen by a setting (Stage 0) | 2026-12-17 |
 | Both demonstrations (quake watch, the lottery calculator) carry an explicit notice: for demonstration and entertainment purposes only, and what users save in them is not considered secure in any way | 2026-12-17 |
 | Out of Phase 2: v1's roster system (shelved for a redesign), the travel proxy (v1's, and its standalone successor `namu-shadowproxy`, are both taken down), and the blog until the end | 2026-12-16 |
@@ -129,7 +130,7 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
   1. **Permission:** the owner asks the California Lottery, and LotteryUSA, for permission or a feed (the correct fix).
   2. **The base, always on:** Powerball and Mega Millions, with:
      - their rules, odds and national fixed prizes, entered by hand from the official rules with the date read;
-     - winning numbers from New York's open data, once its license is confirmed.
+     - winning numbers from New York's open data, once its license is confirmed. *Dropped (2026-12-22, ADR 0025):* its terms' clause against automated access was left unconfirmed, with no request sent.
 
      A notice says California pays tiers 2–9 differently.
   3. **A stopgap fetch** from the California Lottery's site:
@@ -137,6 +138,13 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
      - **how often:** once a day, with an honest user agent;
      - **when it stops:** at the first refusal, block or failed validation, keeping the last good data and raising an alarm;
      - **switching it off:** a setting, off on the day permission is refused or a feed is granted. The page then falls back to the base.
+
+     *Decided 2026-12-22 (ADR 0025):* with New York dropped, the stopgap is the source of draws too, behind its switch, off by default, and recorded as against the site's terms. Its JSON's shape hasn't been read: its slice starts with a spike that reads it, one request per endpoint, and ADR 0021's egress allow list comes before the switch is first on. Signed-in tickets are checked against California's draws and payouts. No request is planned to the Powerball or Mega Millions groups, or to New York.
+- **Slices** (ADR 0025):
+  1. the service with hand-entered rules and the math, as public reads;
+  2. the `/lottery` screen;
+  3. California's stopgap behind its switch, with its alarms, starting with the spike of its JSON;
+  4. signed-in tickets checked against California's draws.
 - **Stored** with the time each value was fetched and its source.
 - **The math:** expected value per tier, a shared jackpot when several tickets win, lump sum against annuity, and taxes.
 - **Signed-in writes:** a user saves games and tickets: the game, the draw date, the numbers, the price paid. After each draw, a job matches every saved ticket to its prize tier, and the user sees what they spent against what they won, beside the expected value for the same tickets.
