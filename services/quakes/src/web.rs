@@ -130,6 +130,7 @@ mod tests {
         assert_eq!(f.since_ms, Some(1797552000000));
         assert_eq!(f.after, Some((1797631883794, "us7000u76d".into())));
         assert_eq!(f.limit, DEFAULT_LIMIT);
+        assert_eq!(filter(&c, Some("limit=5.0")).unwrap().limit, 5);
         assert!(filter(&c, Some("since=soon")).is_err());
     }
 }
