@@ -15,7 +15,8 @@
 #   4. runs the release's Keycloak on the copy, as its runtime user, validate
 #      only, on a Docker network of its own, and signs the realm's `drill`
 #      user in through it (drill.py keycloak);
-#   5. deletes the database, whether the checks passed or not;
+#   5. removes its work folder, with the secrets it read, then deletes the
+#      database, whether the checks passed or not;
 #   6. posts drill_ok, 1 or 0, and on a pass records its time for the
 #      hourly check's drill_age_days (backup-age.sh), in DATA_STATE_DIR, on
 #      the data volume, so it outlives the VM (#165); and records the
@@ -99,10 +100,15 @@ leftovers() { drill_databases || echo "unknown: the listing failed"; }
 
 finish() {
   local code=$?
+  # The work folder first, with every secret the run read from Vault: what
+  # follows can wait up to 30 minutes on a database's delete, and systemd
+  # stops a run (at TimeoutStartSec, or by hand) with SIGTERM, which runs
+  # this, then SIGKILL after TimeoutStopSec (90 s by default), which ends it
+  # wherever it is.
+  rm -rf "$work"
   docker rm -f "$KEYCLOAK" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   delete_databases
-  rm -rf "$work"
   left="$(leftovers)"
   if [ -n "$left" ]; then
     echo "drill: still in namuroh-drill after the cleanup, so the next drill can't create its database: $left" >&2

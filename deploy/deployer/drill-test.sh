@@ -11,7 +11,9 @@
 # falls back to the current version, saying so, and fails if that's the
 # wrong one. Every run records its result, 1 or 0, in the data volume's
 # drill-result, for the hourly check to post until the next run; with no
-# data-volume folder, nowhere. What the checks do on a database runs only on the VM
+# data-volume folder, nowhere. A run systemd stops (SIGTERM, then SIGKILL
+# while its database still deletes) leaves no work folder, and so none of
+# its secrets, behind. What the checks do on a database runs only on the VM
 # (deploy/README.md, The restore drill). Needs python3 and flock.
 set -eu
 cd "$(dirname "$0")"
@@ -23,7 +25,9 @@ failures=0
 check() { label="$1"; shift; if "$@"; then echo "PASS: $label"; else echo "FAIL: $label"; failures=$((failures + 1)); fi; }
 
 # The stand-in: STUB/db holds a database's OCID while it exists; STUB/stuck
-# makes its delete fail; each drill_ok posted goes to STUB/posts.
+# makes its delete fail; STUB/kill makes it SIGKILL the drill (STUB/pid), as
+# systemd does a stopped run's TimeoutStopSec after its SIGTERM; each
+# drill_ok posted goes to STUB/posts.
 mkdir "$WORK/stub" "$WORK/state" "$WORK/data" "$WORK/run"
 cat > "$WORK/oci" <<'SH'
 #!/bin/sh
@@ -32,6 +36,7 @@ case "$*" in
     if [ -f "$STUB/db" ]; then printf '{"data": [{"id": "%s", "lifecycle-state": "AVAILABLE"}]}\n' "$(cat "$STUB/db")"
     else echo '{"data": []}'; fi ;;
   *"autonomous-database delete"*)
+    if [ -f "$STUB/kill" ]; then kill -KILL "$(cat "$STUB/pid")"; exit 1; fi
     if [ -f "$STUB/stuck" ]; then echo FAILED; else rm -f "$STUB/db"; echo SUCCEEDED; fi ;;
   *"metric-data post"*)
     echo "$*" | sed -n 's/.*"value": \([0-9]*\).*/\1/p' >> "$STUB/posts" ;;
@@ -88,7 +93,9 @@ check "no work folder left behind" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
 
 # Whole runs (#169). The stand-in Docker plays drill.py's steps: fetch
 # writes the newest dump's label (STUB/label, if any); restore passes only
-# with the password that made it (STUB/made: db-backup-dump-v<that>).
+# with the password that made it (STUB/made: db-backup-dump-v<that>), and
+# with STUB/stop, systemd stops the run there: SIGTERM to the drill, its
+# parent, whose PID goes to STUB/pid.
 mkdir -p "$WORK/bin" "$WORK/data" "$WORK/state/records/abc"
 echo "ghcr.io/x/namuroh-release@sha256:abc" > "$WORK/state/current"
 printf 'migrate img-migrate\nkeycloak img-keycloak\n' > "$WORK/state/records/abc/deploying"
@@ -104,6 +111,7 @@ case "$*" in
     label="null"; [ -f "$STUB/label" ] && label="$(cat "$STUB/label")"
     printf '{"name": "namuroh-2026-12-16T11-30-00Z.dmp", "version": %s}\n' "$label" > "$work/out/dump.json" ;;
   *"drill.py restore /work"*)
+    if [ -f "$STUB/stop" ]; then echo "$PPID" > "$STUB/pid"; kill -TERM "$PPID"; exit 1; fi
     cat "$work/secrets/dump-password" > "$STUB/opened"
     [ "$(cat "$work/secrets/dump-password")" = "db-backup-dump-v$(cat "$STUB/made")" ] ||
       { echo "FAIL the import: ORA-39176: decryption password is incorrect"; exit 1; } ;;
@@ -140,6 +148,14 @@ check "  ... with the import's ORA-39176" said "ORA-39176"
 check "  ... posting drill_ok 0" posted 0
 check "  ... and its result, 0, replacing the pass's 1" result_is 0
 check "no work folder left behind, after whole runs either" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
+
+# Stopped (at TimeoutStartSec, or by hand): SIGTERM during the restore, which
+# runs the cleanup, then SIGKILL while that waits on the database's delete.
+touch "$WORK/stub/stop" "$WORK/stub/kill"
+check "a run stopped during the restore, then killed while its database deletes, fails" fails whole
+check "  ... killed in the cleanup, at the database's delete" said "deleting ocid1.autonomousdatabase.oc1..drill"
+check "  ... with no work folder left behind, so none of its secrets" sh -c '[ -z "$(ls -A "$1/run")" ]' sh "$WORK"
+rm -f "$WORK/stub/stop" "$WORK/stub/kill" "$WORK/stub/pid"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"
