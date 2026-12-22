@@ -1,5 +1,7 @@
 # Quake watch (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-quakes` (`git checkout archive/spike-quakes`), and isn't reused in v2; its measurements stay in `results/`. The Run steps below need that checkout.
+
 Rust's first service, quake watch (Phase 2, Stage 3, #200), reduced to what wasn't known: a contract server in Rust (#44), Rust's token checks (#39), the beta `oracledb` crate's pool against its cap (ADR 0002, ADR 0010, #12), the outbound fetch's rules (#196), a scheduled job inside the service, and the image. It's a proof, not the service: its contract (`contract/`) is quakes-like, and its schema is made by a script, not migrations. Its results became ADR 0021 (fetching outside data) and revisions of ADRs 0002, 0007, 0008 and 0010, accepted 2026-12-19.
 
 **Status (2026-12-18):** done, on Oracle Free, locally (Linux arm64). The service passes the conformance suite, 109 of 109 with two additions for numbers and queries, and real Keycloak tokens; its job fetched USGS for real twice, and every failure was tried against a stub. Each question's answer is below, with its numbers.

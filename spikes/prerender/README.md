@@ -1,5 +1,7 @@
 # Spike: pre-rendering pages when published (#195)
 
+> **Archived.** This spike's code is under the tag `archive/spike-prerender` (`git checkout archive/spike-prerender`), and isn't reused in v2. The Run steps below need that checkout.
+
 **Status:** Run 2026-12-17 on namurim (arm64, rootless Docker). Every check passes: 14 of 14, in six phases. Not carried into Stage 1 or 2 as code; the ADR decides from it.
 **Issue:** #195 (Phase 2, Stage 0), on ADR 0018's open points. Builds on `spikes/spa-serving/`.
 
