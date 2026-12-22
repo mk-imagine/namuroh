@@ -26,6 +26,7 @@ The plan offered two options: a root-only file on the VM, written by hand over S
 - One secret per credential, named for what it unlocks, such as `db-svc-whoami-runtime`, `db-svc-whoami-owner`, `db-admin` and `keycloak-client-gateway`.
 - Terraform (#89) creates the vault, the key, the dynamic group and the policy, never a secret's value: Terraform's state would hold any value it sets.
 - Values go in through the console. Where only machines need a value, Vault generates it, so no one ever sees it.
+  *Note (2026-12-22, #220):* the first service secrets, whoami's and Keycloak's four (2026-12-14), came before this was practiced: they are 30 letters and digits made outside Vault, and stay, since re-creating them isn't needed. From the pages service on (2026-12-17), a service's database passwords are Vault-generated, with the settings in `deploy/README.md`.
 
 **The VM reads secrets through its instance principal.**
 - A dynamic group matches production's instance alone.

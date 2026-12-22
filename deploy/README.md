@@ -473,6 +473,13 @@ BACKUP_BUCKET_URI=https://objectstorage...oraclecloud.com/n/.../b/.../o/   # the
 
 **Its secrets,** by Vault's names (`infra/vault.tf`, `vm_secret_names`), each read by the deployer at deploy time. Values go in through the console, where Vault can generate those that only machines use (ADR 0013).
 
+**How a database password is generated** (#220). A new service's `db-svc-…-owner` and `db-svc-…-runtime`, like the pages service's, are made with Vault's automatic generation, so no one sees them:
+- generation type `PASSPHRASE`;
+- template `DBAAS_DEFAULT_PASSWORD`;
+- length 30.
+
+Its values are letters, digits, `#`, `-` and `_`, which every use of a database password takes as it is (see what a password the migrations take may hold, below). whoami's and Keycloak's four secrets (2026-12-14) came before this: they are 30 letters and digits, made outside Vault. They stay as they are; re-creating them isn't needed.
+
 | Secret | Who gets it |
 |---|---|
 | `db-admin` | The migrations, as ADMIN. It already exists: the database was created with it |
