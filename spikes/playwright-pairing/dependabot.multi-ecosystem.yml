@@ -1,0 +1,150 @@
+# Candidate 1: .github/dependabot.yml with a multi-ecosystem group for the
+# browser test. Its docker and pip entries leave the ecosystems' shared
+# entries and join one group, so one PR moves the Playwright image and the
+# Playwright pip package (with pytest and the rest of its requirements).
+# A copy for the spike; the real file is unchanged.
+version: 2
+
+# The browser test's image and its pip requirements, as one PR (#243, #264).
+multi-ecosystem-groups:
+  browser:
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+
+updates:
+  # Group-only options (commit-message) stay on the group above.
+  - package-ecosystem: docker
+    directory: /tools/browser
+    patterns: ["*"]
+    multi-ecosystem-group: browser
+
+  - package-ecosystem: pip
+    directory: /tools/browser
+    patterns: ["*"]
+    multi-ecosystem-group: browser
+
+  - package-ecosystem: docker
+    directories:
+      - /services/app
+      - /services/gateway
+      - /services/keycloak
+      - /services/keycloak-config
+      - /services/pages
+      - /services/proxy
+      - /services/quakes
+      - /services/redis
+      - /services/whoami
+      - /tools/conformance
+      - /tools/contracts
+      - /tools/contracts/ajv
+      - /tools/migrate
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns:
+          - quay.io/keycloak/keycloak
+          - adorsys/keycloak-config-cli
+
+  - package-ecosystem: gomod
+    directories:
+      - /services/whoami
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      gomod-minor-and-patch:
+        update-types: [minor, patch]
+
+  # An exact pin (`=`), such as the Rust oracledb crate's beta (ADR 0002),
+  # stays exact; a prerelease pin is offered newer prereleases too.
+  - package-ecosystem: cargo
+    directories:
+      - /services/gateway
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    ignore:
+      # rand stays at 0.8, the version openidconnect uses, so the gateway
+      # carries one copy. Drop this once openidconnect moves to a newer rand.
+      # A range, since Dependabot counts 0.8 -> 0.10 as a minor update.
+      - dependency-name: rand
+        versions: [">= 0.9"]
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Quake watch's own entry, apart from the gateway's: the gateway holds
+  # rand at 0.8, while quake watch uses 0.10, the version oracledb uses.
+  - package-ecosystem: cargo
+    directories:
+      - /services/quakes
+      - /services/quakes/gen
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      cargo-quakes-minor-and-patch:
+        update-types: [minor, patch]
+
+  # package.json, and its package-lock.json, which Dependabot updates too.
+  - package-ecosystem: npm
+    directories:
+      - /services/app
+      - /services/pages
+      - /tools/contracts/ajv
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  # requirements.in, compiled with hashes into requirements.txt by pip-compile.
+  - package-ecosystem: pip
+    directories:
+      - /tools/conformance
+      - /tools/contracts
+      - /tools/migrate
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      pip-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      actions:
+        patterns: ["*"]
