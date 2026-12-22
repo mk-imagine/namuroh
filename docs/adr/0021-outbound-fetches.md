@@ -1,7 +1,7 @@
 # ADR 0021: Fetching outside data from production
 
 **Status:** Accepted (2026-12-19). Proposed 2026-12-18.
-**Spike:** the quakes spike (`spikes/quakes/`), Stage 3's Stage 0 questions. Research on #196 (2026-12-17).
+**Spike:** the quakes spike, Stage 3's Stage 0 questions. Results in `spikes/quakes/README.md`; its code is under the tag `archive/spike-quakes`. Research on #196 (2026-12-17).
 
 ## Context
 

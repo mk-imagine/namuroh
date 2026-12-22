@@ -1,7 +1,7 @@
 # ADR 0008: Contract format and generated types
 
 **Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12:** Go's settings add `--capitalization` (#46), and every image a generator runs in is pinned by digest, which the contracts check enforces (#41). **Revised 2026-12-13** (proposed and accepted the same day): the conformance suite and Go's helper package are built (#37, #38), and exhaustruct's command needs a workaround (#88). **Revised 2026-12-17** (proposed and accepted the same day): TypeScript as a server, and its runtime validator (#44, #48). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): Rust as a server, and its request checks (#44). **Revised again 2026-12-19** (proposed and accepted the same day): TypeScript's checks at a trust boundary, rule 3 widened to paths, queries and outside data, the renderer's check, lone surrogates refused, integers within 2^53 − 1 (rule 6), and every contract compiled by Ajv in the contracts check (#48).
-**Spike (#48):** `spikes/ts-validator/`, with its results.
+**Spike (#48):** ts-validator. Results in `spikes/ts-validator/README.md` and its `results/`. Its code is under the tag `archive/spike-ts-validator`.
 **Spike:** S4. Results in `spikes/s4/README.md`. Its code, `rust/gen/` and `check-generated.sh` included, is under the tag `archive/spike-s4`.
 
 ## Context
@@ -106,7 +106,7 @@ Also checked:
 - **A lone surrogate:** `"a\ud800b"`, written through the pages service's store, was stored as `61 ef bf bd 62` (U+FFFD) in Oracle Free's AL32UTF8, and read back as `"a\ufffdb"`. A Rust reader gets valid UTF-8, `"a\u{fffd}b"`; serde_json itself refuses the escape ("unexpected end of hex escape"). Go's `encoding/json` replaces it with U+FFFD, with no error.
 - **Ajv's cost on a server:** 1.37 MB of packages; 59–91 ms to import and 121–206 ms to compile the pages contract (5 cold starts); 0.43 µs for a small body, 3.3 ms for the largest page.
 - **Ajv's cost in the browser,** against the app's bundle then (31,087 bytes gzipped): compiling at runtime, +45,474 bytes gzipped (+146%), and under Node's `--disallow-code-generation-from-strings`, the restriction a CSP without `'unsafe-eval'` applies, `ajv.compile` failed; Ajv's standalone code, +3,834 bytes (+12%).
-- **USGS's feed schema** (`spikes/quakes/feed.schema.json`) failed Ajv's strict mode at start: its `coordinates` tuple has no `maxItems`.
+- **USGS's feed schema** (the quakes spike's `feed.schema.json`, under the tag `archive/spike-quakes`) failed Ajv's strict mode at start: its `coordinates` tuple has no `maxItems`.
 
 **Rust as a server** (spike `spikes/quakes`, 2026-12-18, Oracle Free): a quakes-like contract (public `GET /quakes` with six query filters, optional fields, coordinates as numbers; signed-in `GET` and `POST /places`) served by axum passed the conformance suite with two additions in the spike, `type: number` in bodies and query parameters: 109 of 109 checks (47 token checks, 27 bodies, 32 queries, 2 answers for a new user, 1 public read; 5 skipped, as the contract has no path parameters or conditional writes). With the runtime check off (`SKIP_SCHEMA_CHECK=1`, a mutation), 17 checks failed, every number range in a body or a query: `latitude` just past 90 was saved and answered 201, and `limit=501` answered 200.
 

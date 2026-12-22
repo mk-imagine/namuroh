@@ -1,5 +1,7 @@
 # TypeScript checks at a trust boundary (spike, #48)
 
+> **Archived.** This spike's code is under the tag `archive/spike-ts-validator` (`git checkout archive/spike-ts-validator`), and isn't reused in v2; `results/` stays here. The steps below need that checkout, which also holds the quakes spike's files the build reads.
+
 The evidence for ADR 0008's revision of 2026-12-19 (#48): what the generated TypeScript types let through, what Ajv refuses, what Ajv costs in the browser, and what a lone surrogate becomes in the database. Kept, like the other spikes, for the numbers the ADR cites; `results/` holds them, trimmed to what it quotes.
 
 ```sh
