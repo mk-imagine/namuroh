@@ -1,5 +1,5 @@
 # The browser test's dependencies (#34), compiled with hashes into
 # requirements.txt: see tools/browser/README.md. Playwright's version must
 # match the image's browsers (the FROM line in the Dockerfile).
-playwright==1.66.0
+playwright==1.66.1
 pytest==9.2.0
