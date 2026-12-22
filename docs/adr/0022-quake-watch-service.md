@@ -1,6 +1,6 @@
 # ADR 0022: The quake watch service, its fetch and its staleness alarm
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-19.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-22 by ADR 0025:** the hourly check reads the lottery calculator's stopgap the same way, from its slice 3.
 **Spike:** quakes. Results in `spikes/quakes/README.md`.
 **Revises:** ADR 0002 (the Rust crate's pin, beta.7); ADR 0006 and ADR 0020 (`SERVICES` and `PUBLIC_READS` gain `quakes`); ADR 0009 (the drill checks the quakes runtime user).
 
@@ -57,6 +57,7 @@ Stage 3's quake watch is the first Rust service and the first to fetch outside d
   - **the service posting its own metrics:** containers can't reach the instance principal (the metadata endpoint is blocked to them), and it would need a key;
   - **the check reading the database:** a session from a cap with none to spare, and a credential on the VM;
   - **failures in the public contract:** `as_of` is public; how often USGS fails isn't the page's concern.
+- **The lottery calculator's check is the same** (revision 2026-12-22, ADR 0025), from its slice 3: `docker exec <lottery> python -P -m lottery feed-status` prints three values in place of two, `AGE_HOURS STOPPED UNMATCHED`, for its stale, stopped, unmatched and silent alarms.
 - *Not established:* whether `absent()` fires on a metric never posted. Until the first post, assume `quakes_silent` doesn't; after the first deploy, check that both metrics have points in Metrics Explorer.
 
 **4. The fetch follows ADR 0021 as written.** One addition: `If-None-Match` from a stored `ETag`, beside `If-Modified-Since` (USGS sends no ETag today; the stand-in neither).
