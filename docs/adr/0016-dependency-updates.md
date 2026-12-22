@@ -1,7 +1,7 @@
 # ADR 0016: Dependency updates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named. **Revised 2026-12-16** (proposed and accepted the same day): CI checks that `dependabot.yml` lists every manifest's folder; the driver commit says `[dependabot skip]` (#72). **Revised 2026-12-18** (proposed and accepted the same day): monthly, with each ecosystem's minor and patch updates grouped, to cut CI's Actions minutes.
-**Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2026-12-12:** `dependabot.yml` is in place, weekly, with GitHub Actions updates grouped; Oracle Free is left to follow production by hand; Dependabot's PRs skip the PR-text check. **Revised 2026-12-13** (proposed and accepted the same day): the driver files follow the version Keycloak names, and move in Keycloak's own upgrade PR (#86, #72). **Revised 2026-12-14** (proposed 2026-12-13): the driver tooling built (#72); keycloak-config-cli's release follows Keycloak's. **Revised 2026-12-14** (proposed and accepted the same day): the cooldown skips images outside Docker Hub, named. **Revised 2026-12-16** (proposed and accepted the same day): CI checks that `dependabot.yml` lists every manifest's folder; the driver commit says `[dependabot skip]` (#72). **Revised 2026-12-18** (proposed and accepted the same day): monthly, with each ecosystem's minor and patch updates grouped, to cut CI's Actions minutes. **Revised 2026-12-22** (proposed and accepted the same day): the browser test's image installs its browser from its pinned `playwright` pip package, on a plain Python base, so Playwright has one version and one Dependabot PR moves it (#243, #264).
+**Spike:** none. The bots' docs and source code were read on 2026-12-12; the findings are below. For the 2026-12-22 revision, `spikes/playwright-pairing/`.
 
 ## Context
 
@@ -32,6 +32,12 @@ Later the repo also holds GitHub Actions workflows, Go modules, a Python service
   - A commit pushed with the workflow's token doesn't start CI on its own, so the PR's CI then waits for one click to run again. Keycloak's releases are about monthly; a GitHub App's token can remove the click later. The commit says `[dependabot skip]`, since Dependabot otherwise stops rebasing a PR once another commit is pushed to it; Dependabot then rebases over the commit, and the workflow pushes it again (revision 2026-12-16).
   - If the new release names the same driver version, the workflow does nothing.
 
+**Playwright has one version, its pip package's** (revision 2026-12-22; #243, #264). The browser test's image (`tools/browser`) is built on `python:3.15-slim-trixie` by digest, the other Python tools' base, not on `mcr.microsoft.com/playwright/python`. Its build installs `requirements.txt`, whose hash-pinned `playwright` names the browser build it launches, then runs `playwright install --with-deps --only-shell chromium`, which downloads that build and the Debian packages it needs. A Dependabot pip PR then moves the package and its browser together, and the docker ecosystem moves only the Python base.
+- Before, the image's tag held the browsers and the pip pin held the package, in two ecosystems' groups. Dependabot moved the image alone (#243), and every browser test failed with "Executable doesn't exist"; #264 moved both by hand.
+- `libatomic1` is installed first: from Playwright 1.65 the package's bundled Node.js needs it on Linux, and `--with-deps` runs on that Node.js, so it can't install it.
+- The image adds `curl` and a `pwuser` user, as the Playwright image had: `test.sh` runs `curl` in it and gives the state volume to `pwuser`.
+- `dependabot.yml` doesn't change: `/tools/browser` stays in the docker entry, now for the Python base, and in the pip entry, now Playwright's only version.
+
 **Renovate isn't used.**
 
 ## Evidence
@@ -47,12 +53,17 @@ Read 2026-12-12 in the bots' docs and source. Several behaviors are documented o
 
 Also found:
 - Dependabot's jobs use no Actions minutes, and work on private repositories without a paid plan. Its PRs' runs are treated like forks': read-only token, and only Dependabot's own secrets.
-- Dependabot holds new releases back by a default cooldown of 3 days. Release dates come only from Docker Hub, so images from other registries aren't held back (revision 2026-12-14): quay.io (Keycloak), gcr.io (distroless) and mcr.microsoft.com (Playwright, the browser test's). Dependabot's first Monday run, 2026-12-14, logged "No verified registry publication date source" for each, and opened a Keycloak digest update (#132) the day the digest appeared. Where release dates were known, the cooldown applied: a Go module two days old was held back, and so was a new Caddy tag on Docker Hub.
+- Dependabot holds new releases back by a default cooldown of 3 days. Release dates come only from Docker Hub, so images from other registries aren't held back (revision 2026-12-14): quay.io (Keycloak), gcr.io (distroless) and mcr.microsoft.com (Playwright, the browser test's, until revision 2026-12-22). Dependabot's first Monday run, 2026-12-14, logged "No verified registry publication date source" for each, and opened a Keycloak digest update (#132) the day the digest appeared. Where release dates were known, the cooldown applied: a Go module two days old was held back, and so was a new Caddy tag on Docker Hub.
 - Renovate's hosted app asks for write access to code, issues, pull requests, checks and workflows.
 - With the workflow's own token, GitHub creates a PR's runs in an approval-required state; an App's or a personal token lets them run automatically.
 
 Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependabot schema (0.40.0), which fails a copy with a wrong interval. GitHub's docs don't say how Dependabot keeps pip-compile's hashes, which Python it compiles with, or which compose files its `docker-compose` ecosystem reads; the first `pip` PRs show the first two.
 - Dependabot stops rebasing a PR once extra commits are pushed to it, unless their messages say `[dependabot skip]` (GitHub's docs, "Managing pull requests for dependency updates", read 2026-12-16).
+Checked 2026-12-22, for Playwright (`spikes/playwright-pairing/`, on arm64 Linux):
+- **One version on a plain Python base works:** `tools/browser/test.sh` passes, from an empty stack, with the image built on `python:3.12-slim-trixie` in the spike and on `python:3.15-slim-trixie` as adopted: the 35 browser tests (27, 1 and 7) and every check around them. On 3.15 the image is 1.42 GB on disk and 377 MB compressed, against 3.80 GB and 1.09 GB for the Playwright image's, and its base is a 54 MB download, against 1.03 GB. In the spike, cold builds on 3.12 took 53 to 101 s, against 61 to 105 s for the Playwright image, on a loaded host. The browser build comes from Playwright's CDN (134 MB for the headless shell), and Playwright checks no checksum for it.
+- **A multi-ecosystem group wouldn't hold the pair:** GitHub's docs give one PR per group, for version updates only, but each ecosystem still picks its own newest version. `playwright` 1.66.1 reached PyPI at 15:22 UTC on 2026-12-18, the `v1.66.1-noble` image was built 30 minutes later, and Dependabot opened #243 13 hours after that: the pip release was inside its cooldown, the image, with no publication date, had none, so a group would have carried the image alone.
+- **Nothing local can try a multi-ecosystem group:** the Dependabot CLI (v1.99.0) runs one ecosystem per job, with a flag that only skips ungrouped updates; GitHub's backend joins the PRs. Its updater and proxy images are amd64-only, and the spike's host is arm64. A real trial needs a scratch repository.
+- **A check that the `FROM` tag and the pin agree** fails #243's change and passes `main` as it was, on the Playwright image, in milliseconds (`spikes/playwright-pairing/check_pairing.py`). Not adopted: with one version there's nothing to compare.
 - First runs: a cargo update in the gateway (#116); Dependabot's Keycloak digest PR (#132) ran the driver workflow, which found the driver matching, and CI's `keycloak` job, with the driver check and the upgrade test passing. No Keycloak release has yet changed the driver.
 
 ## Consequences
@@ -64,6 +75,9 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 - **Bot PRs never see secrets.** If a test on a bot PR ever needs one, it goes in Dependabot's own store, decided then.
 - **A Keycloak PR whose driver changes waits for a click** before its CI runs again.
 - **Driver fixes released between Keycloak releases wait for Keycloak's next release,** about a month at most. A driver release that fixes a security problem can still be taken by hand, as a PR that changes the driver alone; the CI check then fails, so that PR states why it differs from Keycloak's version.
+- **The browser test's build fetches its browser** (revision 2026-12-22): the headless shell from Playwright's CDN and about 120 Debian packages from Debian's archive, on each CI run, where it pulled one 1.03 GB image from mcr.microsoft.com. Neither is pinned by digest: the browser build is the one the hash-pinned package names, fetched over TLS, and the packages are the archive's current ones, as for `tools/migrate`'s `git`. The image is test-only: no release or deploy reads it. An outage of the CDN or the archive fails the `browser` job, as an outage of mcr.microsoft.com would have before.
+- **Playwright's releases arrive in the monthly pip group PR,** which runs the `browser` job, held back 3 days like any PyPI release. The docker group moves the Python base, as for the other Python tools.
+- **The browser test runs on Debian 13,** like the repo's other images, not on the Playwright image's Ubuntu 24.04. Playwright supports both, on arm64 too.
 - **#72 closes in Stage 1,** once each mechanism has opened a PR and CI ran the matching test on it. No service pins `oracledb` yet (the gateway uses no database), so its first PR waits for the first Rust database service; that part moves to that service's issue.
 
 ## Alternatives considered
@@ -72,6 +86,9 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 - **Renovate, self-hosted in Actions:** covers everything, but needs a GitHub App or a personal token with the `workflow` scope, its runs use Actions minutes, and the checksum script is still ours.
 - **A `pom.xml` for the driver files, updated by Dependabot:** bumps the version, but drops the SHA-256 pin or leaves it wrong.
 - **Updating the driver files by hand:** easily forgotten; ADR 0004 wants each release as a PR.
+- **For Playwright, a multi-ecosystem group** of the browser test's docker and pip entries (revision 2026-12-22): one PR, but each ecosystem picks its own version, and the cooldown holds the PyPI release while the mcr image moves at once, as in #243. It can't be tried without a scratch repository.
+- **For Playwright, a workflow that recompiles `requirements.txt` on Dependabot's image PR,** as the driver workflow does for Keycloak: a second `pull_request_target` workflow with write access, and a click before CI runs again, for what one Dockerfile line now does.
+- **For Playwright, a CI check that the `FROM` tag and the pin agree, alone, or ignoring `playwright` in the pip entry:** a mismatched PR would fail in seconds rather than the `browser` job's 10 minutes, but each release would still be paired by hand.
 - **Following the newest driver on Maven Central,** with a weekly workflow opening its own PRs (this ADR before its 2026-12-13 revision): it would run pairings Keycloak never tested, through a second stream of PRs, for little gain.
 
 ## Open for Phase 1
@@ -81,3 +98,4 @@ Checked 2026-12-12, for the file itself: it passes `check-jsonschema`'s Dependab
 - **The `oracledb` pin's first PR** (#72): the first Rust service that pins it lists its folder in `dependabot.yml` (CI checks) and runs its database tests against Oracle Free in its own CI job, whose paths include its `Cargo.toml` and `Cargo.lock`.
 - **Which driver version to follow.** *Decided (revision 2026-12-13):* the one Keycloak's `pom.xml` names.
 - **A driver differing from Keycloak's on purpose,** as in a security fix taken by hand: how the CI check lets such a PR through. Not designed yet.
+- **Playwright's first release after the 2026-12-22 revision:** its pip group PR passes the `browser` job with no edit by hand, and the job's time with the new image is noted.

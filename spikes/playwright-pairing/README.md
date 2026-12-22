@@ -1,6 +1,6 @@
 # Spike: one Dependabot PR for Playwright's image and pip package (#243, #264)
 
-**Status:** Run 2026-12-22 on namurim (arm64, rootless Docker 29.10.1, BuildKit 0.35.1), from `main` at `f79ff9d`. `main` moved to `ae5e676` during the run, which only archives other spikes; the check was run again there. Recommends candidate 2. Not carried into `tools/browser`; ADR 0016's revision decides from it.
+**Status:** Run 2026-12-22 on namurim (arm64, rootless Docker 29.10.1, BuildKit 0.35.1), from `main` at `f79ff9d`. `main` moved to `ae5e676` during the run, which only archives other spikes; the check was run again there. Recommends candidate 2, adopted: ADR 0016, revised 2026-12-22, and `tools/browser/Dockerfile` on `python:3.15-slim-trixie` (see "Adopted" below).
 **Issue:** follows #243 (closed) and #264 (merged).
 
 ## The question
@@ -65,10 +65,10 @@ Cold builds ran in a new `docker-container` builder, pruned before each run, so 
 
 | Tree | Result |
 |---|---|
-| `main` (`f79ff9d`, and again at `ae5e676`) | exit 0: 1.66.1, 1.66.1, 1.66.1 |
+| `main` (`f79ff9d`, and again at `ae5e676`), on the Playwright image | exit 0: 1.66.1, 1.66.1, 1.66.1 |
 | #243's head (`f2e1187`) | exit 1: `FAIL: Playwright's versions disagree (Dockerfile FROM tag 1.66.1; requirements.in pin 1.66.0; requirements.txt pin 1.66.0)` |
 
-It runs in milliseconds, so it would fit CI's `dependabot` job, which took 4 to 6 s on #243 and #264, beside `check_coverage.py`, and it would have failed #243 in seconds with the reason, where the `browser` job took 10 minutes to fail. It guards; it moves nothing, so the pair would still be moved by hand at each release. With candidate 2 there's one version, and nothing for it to compare.
+It runs in milliseconds, so it would fit CI's `dependabot` job, which took 4 to 6 s on #243 and #264, beside `check_coverage.py`, and it would have failed #243 in seconds with the reason, where the `browser` job took 10 minutes to fail. It guards; it moves nothing, so the pair would still be moved by hand at each release. With candidate 2 there's one version, and nothing for it to compare: on the adopted Dockerfile it exits 1 with `no Playwright version found in: Dockerfile FROM tag`, as its last test expects. It stays a spike file, not a CI step.
 
 ## Recommendation
 
@@ -76,7 +76,13 @@ It runs in milliseconds, so it would fit CI's `dependabot` job, which took 4 to 
 
 Candidate 1 isn't recommended: it can't be tried without a scratch repository, and by #243's timeline it would have produced the same mismatch. Candidate 3 isn't needed with candidate 2. It stays here as the guard to add if candidate 1 is chosen after a scratch-repository trial, or if the Playwright image is kept with the pair moved by hand.
 
-When adopted: `tools/browser/Dockerfile` becomes `plain-python.Dockerfile`, with the comments in it and in `requirements.in` about matching the `FROM` line gone. `dependabot.yml` doesn't change: `/tools/browser` stays in the docker entry (now the Python base) and the pip entry (now the only Playwright version). The docker group will offer the Python base's newer minor releases, as it did for the other Python tools (on `python:3.15-slim-trixie`); `greenlet` 3.5.6, the one compiled package, has `cp315` arm64 wheels on PyPI, and the 3.15 build above installs `requirements.txt` unchanged. Starting on the tools' 3.15 base, with `requirements.txt` recompiled with 3.15, skips that PR.
+## Adopted (2026-12-22)
+
+ADR 0016's revision takes candidate 2, on the other Python tools' base:
+- `tools/browser/Dockerfile` is `plain-python.Dockerfile` on `python:3.15-slim-trixie`, by the digest `tools/conformance`, `tools/contracts` and `tools/migrate` use (`b70a7fb3`), with their `pip install --root-user-action=ignore`.
+- `requirements.txt` is recompiled with Python 3.15 (pip-compile 7.7.0, in that image), with the command in its header: only the header's Python changed, since every pin stays and pip-compile lists each pin's files' hashes for every Python. `requirements.in`'s comment no longer asks for a match with the `FROM` line.
+- `dependabot.yml`, CI's `browser` job and `test.sh` are unchanged: `/tools/browser` stays in the docker entry (now the Python base) and the pip entry (now Playwright's only version), and `test.sh` builds the image as before.
+- `tools/browser/test.sh` on the adopted image, from an empty stack: 27, 1 and 7 passed, every check between and after them, 5 gateway refreshes and none refused, exit 0, in 720 s. The image is 1.42 GB on disk, 377 MB compressed; Python 3.15.3 launches Chrome 161.0.8219.4 (`chromium_headless_shell-1260`).
 
 ## Run
 
@@ -84,7 +90,7 @@ From the repository root, with Docker (the commands as run, 2026-12-22):
 
 ```sh
 # Candidate 3: the check, and its tests
-python3 spikes/playwright-pairing/check_pairing.py                       # main: exit 0
+python3 spikes/playwright-pairing/check_pairing.py                       # main on the Playwright image: exit 0
 git fetch origin pull/243/head:refs/remotes/origin/pr-243
 mkdir -p "$TMPDIR/pr243" && git archive origin/pr-243 tools/browser | tar -x -C "$TMPDIR/pr243"
 python3 spikes/playwright-pairing/check_pairing.py --root "$TMPDIR/pr243"  # #243: exit 1
