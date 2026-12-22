@@ -21,15 +21,21 @@ python-oracledb and the migrations:
       with a random password, add a temporary password-login client, sign
       in, and compare the token's namuroh_uid and the signing keys.
 
-WORK holds its inputs (drill.env, NAME=value; the secrets, one file each)
-and gets its result, WORK/out/<step>.json: {"ok": bool, "checks": [[ok,
-what]]}. Each check prints PASS or FAIL. No secret is printed.
+WORK holds its inputs (drill.env, NAME=value; the secrets, one file each),
+each step's own (INPUTS), which drill.sh mounts each alone and read-only,
+and gets its result in WORK/out, the one folder it may write:
+<step>.json, {"ok": bool, "checks": [[ok, what]]}. Each check prints PASS
+or FAIL. No secret is printed.
 
-drill.sh also runs two helpers on the VM, with no database:
+drill.sh also runs three helpers on the VM, as root, with no database:
   drill.py secret FILE     reads Oracle's CLI's secret bundle (JSON) on
-      stdin; writes the value to FILE and its version number to FILE.version
+      stdin; writes the value to FILE and its version number to FILE.version,
+      each a new file, never through a link
   drill.py label WORK      prints the fetched dump's version, or nothing
-      for a dump made before its version was recorded
+      for a dump made before its version was recorded, from the one file
+      root reads that a container wrote: never through a link
+  drill.py inputs STEP     prints the files STEP reads, by their paths
+      under WORK
 """
 
 import base64
@@ -37,6 +43,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -119,31 +126,45 @@ def read_log(cur, name: str) -> str:
     return out.getvalue().read()
 
 
+# The runner's secret files, by its setting for each, as production's migrate
+# service gives them (deploy/release/compose.yaml).
+RUNNER_SECRETS = {
+    "ADMIN_PASSWORD_FILE": "drill-admin",
+    "MIG_SVC_WHOAMI_PASSWORD_FILE": "db-svc-whoami-owner",
+    "MIG_SVC_WHOAMI_APP_PASSWORD_FILE": "db-svc-whoami-runtime",
+    "MIG_SVC_KEYCLOAK_PASSWORD_FILE": "db-svc-keycloak-owner",
+    "MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE": "db-svc-keycloak-runtime",
+    "MIG_SVC_PAGES_PASSWORD_FILE": "db-svc-pages-owner",
+    "MIG_SVC_PAGES_APP_PASSWORD_FILE": "db-svc-pages-runtime",
+    "MIG_SVC_QUAKES_PASSWORD_FILE": "db-svc-quakes-owner",
+    "MIG_SVC_QUAKES_APP_PASSWORD_FILE": "db-svc-quakes-runtime",
+    "MIG_BACKUP_DUMP_PASSWORD_FILE": "db-backup-dump",
+    "MIG_BACKUP_DUMP_VERSION_FILE": "db-backup-dump.version",
+    "MIG_KEEPALIVE_PASSWORD_FILE": "db-keepalive",
+}
+_runner = [f"secrets/{name}" for name in RUNNER_SECRETS.values()]
+# What each step reads, by its path under WORK: drill.sh gives the step's
+# container these alone, each read-only, and WORK/out (drill.py inputs).
+INPUTS = {
+    "fetch": ["drill.env", *_runner],
+    "restore": ["drill.env", *_runner, "secrets/dump-password"],
+    "keycloak": ["drill.env", "secrets/keycloak-bootstrap-admin", "production-certs.json"],
+}
+
+
 def runner_env(work: Path, dsn: str) -> dict[str, str]:
     """The runner's settings on the drill's copy, as production's migrate
     service gives them (deploy/release/compose.yaml), each secret as a file.
     The copy's backup job stays off, with no bucket: a drill never writes
     to production's backups."""
-    secrets_dir = work / "secrets"
     return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "DB_DSN": dsn,
         "ADMIN_USER": "ADMIN",
-        "ADMIN_PASSWORD_FILE": str(secrets_dir / "drill-admin"),
         "MIG_DATA_TS": "DATA",
-        "MIG_SVC_WHOAMI_PASSWORD_FILE": str(secrets_dir / "db-svc-whoami-owner"),
-        "MIG_SVC_WHOAMI_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-whoami-runtime"),
-        "MIG_SVC_KEYCLOAK_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-owner"),
-        "MIG_SVC_KEYCLOAK_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-keycloak-runtime"),
-        "MIG_SVC_PAGES_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-owner"),
-        "MIG_SVC_PAGES_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-pages-runtime"),
-        "MIG_SVC_QUAKES_PASSWORD_FILE": str(secrets_dir / "db-svc-quakes-owner"),
-        "MIG_SVC_QUAKES_APP_PASSWORD_FILE": str(secrets_dir / "db-svc-quakes-runtime"),
         "MIG_BACKUP_BUCKET_URI": "none",
         "MIG_BACKUP_JOB_ENABLED": "FALSE",
-        "MIG_BACKUP_DUMP_PASSWORD_FILE": str(secrets_dir / "db-backup-dump"),
-        "MIG_BACKUP_DUMP_VERSION_FILE": str(secrets_dir / "db-backup-dump.version"),
-        "MIG_KEEPALIVE_PASSWORD_FILE": str(secrets_dir / "db-keepalive"),
+        **{setting: str(work / "secrets" / name) for setting, name in RUNNER_SECRETS.items()},
     }
 
 
@@ -256,19 +277,49 @@ def fetch(work: Path) -> None:
         check(True, f"nightly/{name} fetched, with its fingerprint")
 
 
+def read_theirs(path: Path, limit: int = 65536) -> str:
+    """A file a container wrote, as root reads it on the VM: never through a
+    link, which the container could point anywhere, and only a regular file
+    (a FIFO would hang the read), of at most LIMIT bytes. Its folder is one
+    only root can change (drill.sh), so the last part is the only one to
+    guard."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as e:
+        why = "a link, not followed" if os.path.islink(path) else e.strerror
+        raise ValueError(f"{path}: {why}") from None
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError(f"{path}: not a regular file")
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path}: over {limit} bytes")
+    return data.decode()
+
+
 def label(work: Path) -> str:
     """For drill.sh: the fetched dump's version, or "" for none."""
-    version = json.loads((work / "out" / "dump.json").read_text())["version"]
+    version = json.loads(read_theirs(work / "out" / "dump.json"))["version"]
     return "" if version is None else str(version_of(str(version)))
+
+
+def write_new(path: Path, data: bytes) -> None:
+    """A new file of root's, 0600: never over one already there, nor through
+    a link (O_EXCL), so it is always the file just made."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
 
 
 def read_bundle(bundle: str, out: Path) -> None:
     """For drill.sh: Oracle's CLI's secret bundle, as JSON, to the value in
-    OUT and its version number in OUT.version. Prints neither."""
+    OUT and its version number in OUT.version, each a new file. Prints
+    neither."""
     data = json.loads(bundle)["data"]
     value = base64.b64decode(data["secret-bundle-content"]["content"])
-    out.write_bytes(value)
-    out.with_name(out.name + ".version").write_text(f"{version_of(str(data['version-number']))}\n")
+    version = version_of(str(data["version-number"]))
+    write_new(out, value)
+    write_new(out.with_name(out.name + ".version"), f"{version}\n".encode())
 
 
 def restore(work: Path) -> None:
@@ -460,7 +511,14 @@ def main() -> int:
         read_bundle(sys.stdin.read(), work)
         return 0
     if step == "label":
-        print(label(work))
+        try:
+            print(label(work))
+        except ValueError as e:
+            print(f"drill.py label: {e}", file=sys.stderr)
+            return 1
+        return 0
+    if step == "inputs":
+        print("\n".join(INPUTS[sys.argv[2]]))
         return 0
     try:
         {"fetch": fetch, "restore": restore, "keycloak": keycloak}[step](work)
