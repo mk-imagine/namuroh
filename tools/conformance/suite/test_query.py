@@ -1,19 +1,21 @@
 """Query parameters (in: query), from the contract, on every operation that
 declares one; with a valid token if it's secured. Each parameter's example
 is accepted, alone and all together, and the answer matches the contract; a
-number's bounds are accepted, since they're inclusive; a parameter the
-operation doesn't declare is ignored, as unknown fields are. When the
-operation lists 400, each value that breaks a parameter's schema by one rule,
-and a parameter given twice, gets 400 with the error shape. A query parameter
-takes its example as a path parameter does; an optional one with none is left
-unchecked, and its skip says so."""
+number's bounds are accepted, since they're inclusive, and an integer's
+example written with a zero fraction, since JSON Schema counts it an
+integer; a parameter the operation doesn't declare is ignored, as unknown
+fields are. When the operation lists 400, each value that breaks a
+parameter's schema by one rule (`NaN` for a number, a final newline for a
+pattern among them), and a parameter given twice, gets 400 with the error
+shape. A query parameter takes its example as a path parameter does; an
+optional one with none is left unchecked, and its skip says so."""
 
 from urllib.parse import urlencode
 
 import pytest
 
 from conftest import CONTRACT, OPERATIONS, call, conforms, ids, token
-from contract import broken_query, query_bounds, wire
+from contract import broken_query, query_bounds, query_zero_fraction, wire
 
 UNKNOWN = "a_param_from_the_future"
 NO_EXAMPLE = [(op, p) for op in OPERATIONS for p in op.query.values() if p.example is None]
@@ -41,7 +43,7 @@ def test_unchecked_without_an_example(op, param):
 
 GOOD = [(op, p.name, wire(p.example)) for op, q in CHECKED for p in q.values()]
 GOOD += [(op, p.name, value) for op, q in CHECKED for p in q.values()
-         for value in query_bounds(CONTRACT, p).values()]
+         for value in [*query_bounds(CONTRACT, p).values(), *query_zero_fraction(CONTRACT, p).values()]]
 
 
 @pytest.mark.parametrize("op,name,value", GOOD, ids=[f"{op.name}?{n}={v}" for op, n, v in GOOD])

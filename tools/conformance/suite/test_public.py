@@ -1,12 +1,13 @@
 """Public operations (security: []) and path parameters. A public operation
 answers with no token, as the contract says. A path parameter that breaks its
-schema gets 400, and a valid one that names nothing 404, when the operation
-lists them; on a secured operation, with a valid token."""
+schema gets 400, its example with a final newline against a pattern among
+them, and a valid one that names nothing 404, when the operation lists them;
+on a secured operation, with a valid token."""
 
 import pytest
 
 from conftest import CONTRACT, PUBLIC, SECURED, call, conforms, ids, token
-from contract import absent_param, broken_params
+from contract import absent_param, broken_params, final_newline
 
 
 @pytest.mark.parametrize("op", PUBLIC, ids=ids(PUBLIC))
@@ -20,6 +21,9 @@ WITH_PARAMS = [op for op in PUBLIC + SECURED if op.params]
 
 BROKEN = [(op, p, name, value) for op in WITH_PARAMS if 400 in op.statuses
           for p in op.params.values() for name, value in broken_params(CONTRACT, p).items()]
+# Sent quoted, %0A, unlike broken_params()'s values.
+BROKEN += [(op, p, "with a final newline", value) for op in WITH_PARAMS if 400 in op.statuses
+           for p in op.params.values() if (value := final_newline(CONTRACT, p.schema, p.example)) is not None]
 
 
 @pytest.mark.parametrize("op,param,name,value", BROKEN,

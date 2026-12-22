@@ -79,7 +79,7 @@ def ensure(op) -> None:
 
 def call(op, token: str | None = None, body=..., header: str | None = None,
          params: dict | None = None, conditional: dict | None = None,
-         query: list[tuple[str, str]] | None = None) -> Response:
+         query: list[tuple[str, str]] | None = None, chunked: bool = False) -> Response:
     """Sends one request for an operation. body=... sends a valid body when the
     operation takes one; a token is sent as a bearer token unless header says how.
     Path parameters are the contract's examples, unless params gives others;
@@ -88,7 +88,10 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
     A conditional write sends what lets it go ahead (conditions()), and a
     DELETE on its example path first makes that exist (ensure()), so each
     call has something to delete; unless `conditional` gives the headers to
-    send, when the call is sent as it is."""
+    send, when the call is sent as it is.
+    chunked sends the body as the gateway sends every write
+    (reqwest::Body::wrap_stream, services/gateway/src/web.rs): with
+    Transfer-Encoding: chunked and no Content-Length, here in two chunks."""
     if op.method == "delete" and params is None and conditional is None:
         ensure(op)
     headers = conditional if conditional is not None else conditions(op, params) if op.conditional else {}
@@ -98,6 +101,11 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
     else:
         send = True
     data = json.dumps(body).encode() if send else None
+    if chunked and data is not None:
+        # urllib sends a body it can't measure, such as a list, chunked: one
+        # chunk for each item.
+        half = len(data) // 2
+        data = [data[:half], data[half:]]
     url = ENV["TARGET_URL"] + op.concrete(**(params or {})) + ("?" + urlencode(query) if query else "")
     req = urllib.request.Request(url, data=data, method=op.method.upper())
     if data is not None:
