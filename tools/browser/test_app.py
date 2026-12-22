@@ -1,13 +1,17 @@
 """The app's checks, signed out (ADR 0018, ADR 0019): pre-rendered files,
 published pages' files, hydration, headers, real 404s, the trailing-slash
 redirect, the admin shell, the split between the app and the gateway at
-Caddy, and quake watch's screen (ADR 0024). Run by test.sh with test_browser.py's first part; its
+Caddy, quake watch's screen (ADR 0024), and what is compressed and what
+isn't (#259). Run by test.sh with test_browser.py's first part; its
 sign-ins are there. Environment: as test_browser.py's.
 """
 
+import gzip
+import http.client
 import json
 import os
 import re
+import ssl
 import time
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
@@ -588,3 +592,141 @@ def test_stylesheet_with_scripts_off(browser: Browser):
         match = inline_style.search(r.text())
         assert match is None, (path, match and match.group(0))
     ctx.close()
+
+
+# --- Compression (#259) ---------------------------------------------------------
+
+KEYCLOAK = os.environ["KEYCLOAK"]
+# What Chromium sends.
+BROWSER_ENCODINGS = "gzip, deflate, br, zstd"
+# The stack's certificates come from Caddy's own CA.
+INSECURE = ssl.create_default_context()
+INSECURE.check_hostname = False
+INSECURE.verify_mode = ssl.CERT_NONE
+
+
+def raw(url: str, accept_encoding: str | None = None, cookie: str | None = None) -> tuple[int, dict, bytes]:
+    """A GET with no header but these (and Host), answered as sent: the body
+    not decoded, unlike the browser's or Playwright's own requests, and each
+    header's values joined, lower-case names."""
+    u = urlsplit(url)
+    conn = http.client.HTTPSConnection(u.hostname, u.port or 443, context=INSECURE, timeout=15)
+    try:
+        conn.putrequest("GET", u.path + (f"?{u.query}" if u.query else ""), skip_accept_encoding=True)
+        if accept_encoding is not None:
+            conn.putheader("Accept-Encoding", accept_encoding)
+        if cookie is not None:
+            conn.putheader("Cookie", cookie)
+        conn.endheaders()
+        r = conn.getresponse()
+        body = r.read()
+        headers = {k.lower(): ", ".join(r.headers.get_all(k)) for k in set(r.headers.keys())}
+        return r.status, headers, body
+    finally:
+        conn.close()
+
+
+def decoded(encoding: str, body: bytes) -> bytes | None:
+    """The body decoded, where Python can: gzip, not Brotli."""
+    return gzip.decompress(body) if encoding == "gzip" else None
+
+
+def varies(headers: dict) -> bool:
+    return "accept-encoding" in [v.strip().lower() for v in headers.get("vary", "").split(",")]
+
+
+def assert_encodings(url: str, status: int, cases: dict, same_body: bool = True) -> None:
+    """Each Accept-Encoding in `cases` gets the Content-Encoding it maps to
+    (None: none), with `status` and Vary: Accept-Encoding every time, so a
+    cache never gives one client's encoding to another. A compressed answer
+    is smaller than the plain one, decodes to it, and has an ETag of its own
+    when there's one."""
+    code, plain_headers, plain = raw(url)
+    assert code == status, (url, code)
+    assert "content-encoding" not in plain_headers, (url, plain_headers)
+    assert varies(plain_headers), (url, plain_headers)
+    for accept, want in cases.items():
+        code, headers, body = raw(url, accept)
+        assert code == status, (url, accept, code)
+        assert headers.get("content-encoding") == want, (url, accept, headers)
+        assert varies(headers), (url, accept, headers)
+        if want is None:
+            assert not same_body or body == plain, (url, accept)
+            continue
+        assert len(body) < len(plain), (url, accept, len(body), len(plain))
+        if same_body and (text := decoded(want, body)) is not None:
+            assert text == plain, (url, accept)
+        if "etag" in plain_headers:
+            assert headers.get("etag") != plain_headers["etag"], (url, accept, headers)
+
+
+def test_app_files_are_compressed():
+    """#259: the app's server compresses every file it serves, for a browser
+    that asks: they're public, the same for every visitor. The image's files
+    (the hashed script, stylesheet and map, each pre-rendered route, the
+    shell and the not-found page) were compressed at build time, so a
+    browser gets Brotli; a published page, written at run time, is gzipped
+    per request."""
+    _, _, home = raw(f"{SITE}/")
+    _, _, quakes = raw(f"{SITE}/quakes")
+    script = re.search(r"/assets/index-[\w-]+\.js", home.decode()).group(0)
+    sheet = re.search(r"/assets/index-[\w-]+\.css", home.decode()).group(0)
+    land = re.search(r"/assets/land-[\w-]+\.svg", quakes.decode()).group(0)
+    built = {None: None, "identity": None, "gzip": "gzip", "br": "br", BROWSER_ENCODINGS: "br"}
+    for path in (script, sheet, land, "/", "/quakes", "/me", "/admin/pages"):
+        assert_encodings(f"{SITE}{path}", 200, built)
+    assert_encodings(f"{SITE}/no-such-page", 404, built)
+    published = {None: None, "identity": None, "gzip": "gzip", "zstd": None, BROWSER_ENCODINGS: "gzip"}
+    assert_encodings(f"{SITE}/about", 200, published)
+    # The compressed copies are no address of their own.
+    for path in (f"{script}.br", f"{sheet}.gz", "/index.html.br", "/404.html.gz", "/_shell.html.br"):
+        code, _, _ = raw(f"{SITE}{path}", BROWSER_ENCODINGS)
+        assert code == 404, (path, code)
+
+
+def test_public_reads_are_compressed():
+    """#259: the gateway compresses a service's public reads, Brotli or gzip:
+    forwarded with no session and no token, they're the same for every
+    caller. Quake watch's list changes as its job runs, so only its encoding
+    is compared."""
+    cases = {None: None, "identity": None, "gzip": "gzip", "br": "br", BROWSER_ENCODINGS: "br"}
+    assert_encodings(f"{SITE}/api/pages/published/about", 200, cases)
+    deadline = time.monotonic() + 60
+    while len(json.loads(raw(f"{SITE}/api/quakes/recent?limit=50")[2])["quakes"]) < 50:
+        assert time.monotonic() < deadline, "the job hasn't filled the list"
+        time.sleep(1)
+    assert_encodings(f"{SITE}/api/quakes/recent?limit=50", 200, cases, same_body=False)
+    code, headers, body = raw(f"{SITE}/api/quakes/recent?limit=50", "gzip")
+    assert len(json.loads(gzip.decompress(body))["quakes"]) == 50, headers
+
+
+def test_not_compressed_on_purpose():
+    """#259, BREACH: an answer that holds a secret beside text from the
+    request could leak the secret through its compressed size, so none is
+    compressed, whatever the browser accepts. Keycloak's sign-in form holds
+    the sign-in's own codes beside the username the request names. The
+    gateway's sign-in, and everything under /api/ that isn't a public read,
+    stay as sent too. Keycloak gzips its theme's files, the same for
+    everyone, itself; the proxy adds the Vary: Accept-Encoding it leaves
+    out."""
+    for path in ("/login", "/callback?code=x&state=unknown", "/logout", "/healthz",
+                 "/api/session", "/api/whoami/me", "/api/pages/all", "/api/nope/x", "/api/"):
+        code, headers, _ = raw(f"{SITE}{path}", BROWSER_ENCODINGS)
+        assert "content-encoding" not in headers, (path, code, headers)
+
+    code, headers, _ = raw(f"{SITE}/login", BROWSER_ENCODINGS)
+    assert code in (302, 303, 307) and headers["location"].startswith(f"{KEYCLOAK}/realms/namuroh/"), (code, headers)
+    form = f"{headers['location']}&login_hint=chosen-by-the-request"
+    for accept in ("gzip", "zstd", BROWSER_ENCODINGS):
+        code, headers, body = raw(form, accept)
+        assert code == 200 and headers["content-type"].startswith("text/html"), (accept, code, headers)
+        assert "content-encoding" not in headers, (accept, headers)
+    # Why: the request's text and the sign-in's codes, in one answer.
+    page = body.decode()
+    assert "chosen-by-the-request" in page and "session_code=" in page, page[:2000]
+
+    themed = {None: None, "identity": None, "gzip": "gzip", "zstd": None, BROWSER_ENCODINGS: "gzip"}
+    sheets = re.findall(r'href="(/resources/[^"]+\.css)"', page)
+    assert sheets, page[:2000]
+    for sheet in sheets:
+        assert_encodings(f"{KEYCLOAK}{sheet}", 200, themed)

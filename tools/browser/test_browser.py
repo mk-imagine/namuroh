@@ -24,6 +24,7 @@ from urllib.parse import quote
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, expect, sync_playwright
+from test_app import BROWSER_ENCODINGS, raw
 
 SITE = os.environ["SITE"]
 KEYCLOAK = os.environ["KEYCLOAK"]
@@ -164,6 +165,29 @@ def test_session(browser: Browser):
     assert r.status == 200 and r.headers["cache-control"] == "no-store", (r.status, r.headers)
     assert r.json() == {"namuroh_uid": (STATE / "alice-uid").read_text(), "groups": ["whoami"]}, r.text()
     ctx.close()
+
+
+@pytest.mark.before_restart
+def test_signed_in_answers_not_compressed(browser: Browser):
+    """#259, BREACH: an answer that depends on the session is never
+    compressed, whatever the browser accepts, the gateway's own or a
+    service's: its size could leak what it holds. A note long enough that
+    the notes' list is past any compressor's smallest size. A public read
+    still is compressed, signed in: it goes with no session."""
+    ctx = browser.new_context(ignore_https_errors=True, storage_state=ALICE)
+    r = ctx.request.post(f"{SITE}/api/whoami/notes", data=json.dumps({"text": "a long note " * 80}),
+                         headers={"Content-Type": "application/json", "Origin": SITE})
+    assert r.status == 201, (r.status, r.text())
+    ctx.close()
+    cookie = next(c for c in json.loads(ALICE.read_text())["cookies"] if c["name"] == "__Host-namuroh_session")
+    session = f"{cookie['name']}={cookie['value']}"
+    code, _, notes = raw(f"{SITE}/api/whoami/notes", cookie=session)
+    assert code == 200 and len(notes) > 1000, (code, len(notes))
+    for path in ("/api/session", "/api/whoami/me", "/api/whoami/notes"):
+        code, headers, _ = raw(f"{SITE}{path}", BROWSER_ENCODINGS, cookie=session)
+        assert code == 200 and "content-encoding" not in headers, (path, code, headers)
+    code, headers, _ = raw(f"{SITE}/api/quakes/recent?limit=50", BROWSER_ENCODINGS, cookie=session)
+    assert code == 200 and headers.get("content-encoding") == "br", (code, headers)
 
 
 @pytest.mark.before_restart
