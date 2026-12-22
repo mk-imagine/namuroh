@@ -15,7 +15,7 @@
 #   runtime  the last (default) stage: Caddy serving dist/ and those files
 # Both images come from this one build, so they agree on components,
 # template and asset names; tools/release/images.json releases them together.
-FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS deps
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
@@ -50,7 +50,7 @@ RUN vite build \
 # already carries; --ignore-scripts: none of them needs an install script. The volume's mount
 # point is node's (uid 1000), as is the app's server's (below), so a new
 # volume is the renderer's to write whichever container mounts it first.
-FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS render
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS render
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
