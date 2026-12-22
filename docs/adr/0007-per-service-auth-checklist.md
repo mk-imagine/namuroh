@@ -89,7 +89,7 @@ The other realm's token failed at the key lookup, before the issuer check, since
 
 - One checklist and one test set for every language, so a new service is checked the same way, whoever writes it.
 - Python and TypeScript services carry a small key cache of their own, as S3's B does.
-- Rust services carry the same small key cache, about 100 lines with jsonwebtoken (`spikes/quakes/src/token.rs`). It moves to `libs/rust/` when a second Rust service (the blog) needs it.
+- Rust services carry the same small key cache, about 100 lines with jsonwebtoken (the quakes spike's `src/token.rs`, under the tag `archive/spike-quakes`). It moves to `libs/rust/` when a second Rust service (the blog) needs it.
 
 ## Open, for Phase 1
 
