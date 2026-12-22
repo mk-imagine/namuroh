@@ -15,7 +15,8 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, the last drill's result, Keycloak's index check, Keycloak's memory and quake watch's data's age (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
-| `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows |
+| `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows. Then `hardening.py`, below |
+| `deployer/hardening.py` | Each service, in production's compose file and the local stack's, is locked down (#251): below, [Production's compose file](#productions-compose-file). CI runs it; not one of the deployer's own files |
 | `release/compose.yaml` | Production's compose file, carried in each release record (#92) |
 
 ## The deployer
@@ -24,7 +25,7 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 
 1. **Verifies** the record's signature, then every image it lists: signed by `cosign.pub`, from `main`. Then **installs the deployer's own files** the record carries, for the next run (#233, [below](#the-deployers-own-files)). A rollback installs them only at its end, once it has gone through (#260).
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
-3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
+3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, any security option but `no-new-privileges:true` (#251), an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013). A service may also name `<name>.version`: the same read's version number (#169), so the two always agree.
 5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
 6. **Compares Keycloak's version with its schema's** (`migrate keycloak-version`), when Keycloak's image changed. None yet, or the same (a rebuild): the owner run, with no backup. Newer: an upgrade, backed up first (step 7, [Upgrading Keycloak](#upgrading-keycloak)). Older: Keycloak can't run on a newer schema, so Keycloak and `keycloak-config` stay as they run, and the rest deploys.
@@ -73,7 +74,7 @@ The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI wi
 ### Tests
 
 ```sh
-python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries
+python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries, the locked-down check
 deploy/deployer/test.sh                                          # 257 checks
 ```
 
@@ -93,9 +94,9 @@ deploy/deployer/test.sh                                          # 257 checks
 
 Two copies of `test.sh` can run at once on one host (#254): the stand-in registry opens no debug port, and moves to another random port when its first is taken. A registry that doesn't answer stops the test before any check, with its log.
 
-`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. It prints the plan.
+`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251). It prints the plan.
 
-CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf` or `infra/database.tf`.
+CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf` or the local stack's `compose.yaml`.
 
 ## The deployer's own files
 
@@ -459,6 +460,7 @@ The spike's tokens lasted an hour (the realm's and the gateway client's lifetime
 - **Images only by the record's digests:** nothing is built.
 - **Built into images, not mounted:** the migrations, in the migration runner's image, and production's realm, in keycloak-config's (`services/keycloak/realm/production/`).
 - **Restarts:** each long-running service restarts after a reboot on its own (`restart: unless-stopped`).
+- **Locked down** (#251): every service has a read-only root filesystem, drops every Linux capability (`cap_drop: [ALL]`) and gains no privileges on exec (`no-new-privileges:true`), through the file's `x-locked` settings. What a service writes goes to its named volume, or to a tmpfs, emptied at each start: Keycloak's and its owner run's `/tmp` and `/opt/keycloak/data`, keycloak-config's and Redis's `/tmp`, the app server's `/data` and the front door's `/config`. The others write nothing outside their volumes. The local stack's file sets the same for each service the two share, so its tests run production's settings, and `hardening.py` (CI) fails a service in either file without them unless its short exception list names the service with the reason: today only the local database, Oracle Free.
 - **Volumes:** `redis-data` (sessions), `proxy-data` (certificates), and `published`, the renderer's files for published pages and recent releases' assets (ADR 0019). `published` is a cache of the pages schema, which the nightly backup holds; it isn't backed up and the drill ignores it. After a VM rebuild or a restore it starts empty, and the renderer's start writes every published page again.
 - **Networks:** `default`, and `render`, internal, with the pages service and the renderer alone: nothing else reaches the renderer, and the renderer reaches nothing else. The metadata check (step 5) runs on both.
 
