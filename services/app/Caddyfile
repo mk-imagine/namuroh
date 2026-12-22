@@ -19,6 +19,15 @@
 	header X-Content-Type-Options nosniff
 	header Referrer-Policy same-origin
 
+	# Compressed for a browser that asks (#259): every file here is public,
+	# the same for every visitor, so none can leak a secret through its
+	# size. The image's files are compressed at build time (compress.mjs):
+	# file_server sends file.br or file.gz in their place. A published page,
+	# written at run time, is compressed per request: gzip, which came out
+	# smaller than zstd at Caddy's default levels on every page measured.
+	# Both send Vary: Accept-Encoding.
+	encode gzip
+
 	# Vite's files carry a hash in their names: cached a year. Everything else
 	# is HTML, checked each visit, so a new release or a new publish shows at
 	# once.
@@ -43,13 +52,18 @@
 	# never shadow one, then the published page. Anything else is a real 404.
 	@page not path /assets/*
 	try_files @page {path} {path}/index.html /_published/pages{path}.html
-	# The shell, the not-found page and the volume are only ever rewritten to.
-	@internal expression `{http.request.orig_uri.path} in ["/_shell.html", "/404.html"] || {http.request.orig_uri.path}.startsWith("/_published")`
+	# The shell, the not-found page and the volume are only ever rewritten
+	# to, and a compressed copy only ever sent in its file's place.
+	@internal expression `{http.request.orig_uri.path} in ["/_shell.html", "/404.html"] || {http.request.orig_uri.path}.startsWith("/_published") || {http.request.orig_uri.path}.matches("[.](br|gz)$")`
 	error @internal 404
-	file_server
+	file_server {
+		precompressed br gzip
+	}
 
 	handle_errors 404 {
 		rewrite * /404.html
-		file_server
+		file_server {
+			precompressed br gzip
+		}
 	}
 }

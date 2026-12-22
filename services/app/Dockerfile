@@ -9,7 +9,8 @@
 #   test     tsc against the generated types (the app and the renderer),
 #            the pages contract's reserved slugs against the app's routes
 #            (check-reserved.ts), and the renderer's unit tests
-#   build    the bundle, the server-side bundle, and the pre-rendered files
+#   build    the bundle, the server-side bundle, the pre-rendered files, and
+#            a Brotli and a gzip copy of each (compress.mjs)
 #   render   the renderer, app-render (ADR 0019): Node, the server-side
 #            bundle and render/server.ts, writing published pages' files
 #   runtime  the last (default) stage: Caddy serving dist/ and those files
@@ -41,7 +42,8 @@ RUN tsc -p tsconfig.json && tsc -p render && tsc -p test && node check-reserved.
 FROM test AS build
 RUN vite build \
  && vite build --ssr src/prerender.tsx --outDir dist-ssr \
- && node prerender.mjs
+ && node prerender.mjs \
+ && node compress.mjs dist
 
 # Node runs render/server.ts directly (type stripping); the server-side
 # bundle carries the components' dependencies. node_modules holds the
