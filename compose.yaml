@@ -387,7 +387,10 @@ services:
   # test reach Keycloak and the gateway as a browser would.
   proxy:
     <<: *locked
-    # Caddy's autosaved config; its certificates are in its volume.
+    # Caddy's autosaved config; its certificates are in its volume. Its log
+    # says it "failed to install root certificate": the container's own
+    # trust store is read-only, and nothing needs its CA there, as the
+    # gateway trusts proxy-ca's copy.
     tmpfs: [/config]
     build: services/proxy
     volumes: ["proxy-data:/data"]
