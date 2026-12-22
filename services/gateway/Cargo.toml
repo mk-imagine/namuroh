@@ -20,7 +20,10 @@ reqwest = { version = "0.12.28", default-features = false, features = ["json", "
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time", "io-util"] }
-tower-http = { version = "0.7.1", features = ["limit"] }
+# Public reads' answers compressed, Brotli or gzip (#259); tower, which axum
+# already uses, runs the compression on one answer.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+tower-http = { version = "0.7.1", features = ["limit", "compression-br", "compression-gzip"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
 url = "2.5.9"
@@ -28,6 +31,10 @@ url = "2.5.9"
 [dev-dependencies]
 # PEM keys, for the logout token's tests only.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+# Decoding the compressed answers, in their tests only: the same crates the
+# compression uses.
+brotli-decompressor = "6.4.2"
+flate2 = "1.1.11"
 
 [profile.release]
 strip = true
