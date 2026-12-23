@@ -15,7 +15,7 @@ SHA-256 Central publishes beside it; a jar without one is refused.
 
 The Dockerfile is untrusted text when this runs on a Dependabot PR (ADR 0016's
 workflow): the Keycloak tag must match a strict version pattern before it goes
-into a URL. Standard library only.
+into a URL, and only its release part (26.8.2 of 26.8.2-4) ever does. Standard library only.
 """
 
 from __future__ import annotations
@@ -31,7 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-TAG = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+# A release (26.8.2), or quay.io's rebuild of one (26.8.2-4): the same Keycloak
+# on a newer base image, under a tag that never moves. The plain tag moves to
+# the newest rebuild. Only the release part ever goes into a URL.
+TAG = re.compile(r"^(?P<release>\d{1,3}\.\d{1,3}\.\d{1,3})(?:-\d{1,3})?$")
 VERSION = re.compile(r"^\d{1,3}(\.\d{1,3}){3,4}$")
 FROM = re.compile(r"^FROM quay\.io/keycloak/keycloak:([^@\s]+)@sha256:[0-9a-f]{64}\s*$", re.MULTILINE)
 ARTIFACTS = {
@@ -86,7 +89,7 @@ def read(dockerfile: str) -> Pins:
         raise DriverError("want exactly one `FROM quay.io/keycloak/keycloak:<tag>@sha256:<digest>` line")
     tag = froms[0]
     if not TAG.match(tag):
-        raise DriverError(f"Keycloak's tag {tag!r} isn't a plain version such as 26.8.2")
+        raise DriverError(f"Keycloak's tag {tag!r} isn't a version such as 26.8.2 or 26.8.2-4")
     versions = {}
     for artifact in ARTIFACTS:
         found = list(add_line(artifact).finditer(dockerfile))
@@ -100,13 +103,16 @@ def read(dockerfile: str) -> Pins:
 
 
 def named_version(tag: str, get: Fetch = fetch) -> str:
-    """The driver version Keycloak's pom.xml names for this release."""
-    if not TAG.match(tag):
-        raise DriverError(f"Keycloak's tag {tag!r} isn't a plain version")
-    pom = get(POM.format(tag=tag)).decode()
+    """The driver version Keycloak's pom.xml names for this release: a
+    rebuild's is its release's, since only the base image changed."""
+    m = TAG.match(tag)
+    if not m:
+        raise DriverError(f"Keycloak's tag {tag!r} isn't a version such as 26.8.2 or 26.8.2-4")
+    release = m["release"]
+    pom = get(POM.format(tag=release)).decode()
     found = POM_VERSION.findall(pom)
     if len(found) != 1 or not VERSION.match(found[0]):
-        raise DriverError(f"Keycloak {tag}'s pom.xml names no clear oracle-jdbc.version")
+        raise DriverError(f"Keycloak {release}'s pom.xml names no clear oracle-jdbc.version")
     return found[0]
 
 
