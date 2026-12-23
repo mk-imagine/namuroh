@@ -409,13 +409,36 @@ def query_zero_fraction(contract: Contract, param: Param) -> dict[str, str]:
     return {"written with a zero fraction": wire(float(param.example))}
 
 
+def lenient_spellings(contract: Contract, param: Param) -> dict[str, str]:
+    """A number or integer query parameter's value spelled as JSON doesn't
+    write a number, but a lenient parser reads one (Rust's `parse::<f64>()`,
+    Python's float(), JavaScript's Number()): with a plus sign, a leading
+    zero, no digit after the point, or none before it. Each is kept only when
+    that reading is a valid value, so a service that answers 400 refuses the
+    spelling itself, by the JSON grammar, as every language must (ADR 0008,
+    revised 2026-12-23)."""
+    if contract.target(param.schema).get("type") not in ("number", "integer"):
+        return {}
+    text = wire(param.example)
+    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
+    spellings = {
+        "with a plus sign": "+" + digits,
+        "with a leading zero": sign + "0" + digits,
+        "with no digit after the point": sign + str(int(abs(float(text)))) + ".",
+        "with no digit before the point": sign + ".5",
+    }
+    good = validator(param.schema)
+    return {name: value for name, value in spellings.items() if good.is_valid(float(value))}
+
+
 def broken_query(contract: Contract, param: Param) -> dict[str, str]:
     """Values that break a query parameter's schema, one rule each, named for
     the rule, as the query string carries them. A query value is text, so the
     rule each breaks is checked on the value the service reads it as: a number
     for a number, an integer for an integer. A number or an integer is also
-    sent `NaN`, which Rust's and Python's float parsers read; a string with a
-    pattern, its example with a final newline (final_newline())."""
+    sent `NaN`, which Rust's and Python's float parsers read, and spellings
+    JSON doesn't write (lenient_spellings()); a string with a pattern, its
+    example with a final newline (final_newline())."""
     rules = contract.target(param.schema)
     kind = rules.get("type")
     ex = param.example
@@ -423,6 +446,8 @@ def broken_query(contract: Contract, param: Param) -> dict[str, str]:
     if kind in ("number", "integer"):
         out["not a number"] = ("text", "type")
         out["written NaN"] = ("NaN", "type")
+        for name, spelling in lenient_spellings(contract, param).items():
+            out[name] = (spelling, "type")
         if kind == "integer":
             out["not an integer"] = (f"{ex}.5", "type")
         for bound, direction in (("minimum", -1), ("maximum", 1)):
