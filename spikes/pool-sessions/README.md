@@ -1,5 +1,7 @@
 # Spike: what Python's and Node's pools hold (#193)
 
+> **Archived.** This spike's code is under the tag `archive/spike-pool-sessions` (`git checkout archive/spike-pool-sessions`), and isn't reused in v2; its measurements stay in `results/`. The Run steps below need that checkout.
+
 **Status (2026-12-17):** done, on Oracle Free. Phase 2 plan, Stage 0.
 
 **Question:** ADR 0010 says Python's and Node's pools keep idle sessions, where Rust's and Go's hand them back (from the DRCP spike). Is that so with the ADR's own pool settings, and do Phase 2's services fit in the 30?

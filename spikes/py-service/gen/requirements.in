@@ -1,3 +1,0 @@
-# The contract's Python types (ADR 0008's Python row), compiled with hashes
-# into requirements.txt, so the generator and its formatters are locked.
-datamodel-code-generator==0.111.0

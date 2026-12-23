@@ -1,5 +1,7 @@
 # Spike: the migration runner's lock and one-statement files (#17, #14)
 
+> **Archived.** This spike's code is under the tag `archive/spike-migrations` (`git checkout archive/spike-migrations`), and isn't reused in v2. The steps below, and check 8's script, need that checkout.
+
 **Status:** Run 2026-12-12, on Oracle Free and on `namuroh-dev`. Every pass/fail check passed on both, with the same results. Check 8 (a DDL check for CI) was added after, and run on Oracle Free only.
 **Issues:** #17 (one run at a time) and #14 (one DDL statement per file), for the runner (#83). The runner's other rules (#15, #16, #19) are plain logic and need no spike.
 

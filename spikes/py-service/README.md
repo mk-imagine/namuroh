@@ -1,5 +1,7 @@
 # Python service (spike, throwaway)
 
+> **Archived.** This spike's code is under the tag `archive/spike-py-service` (`git checkout archive/spike-py-service`), and isn't reused in v2. The Run steps below need that checkout.
+
 Python's first service, Stage 4's lottery calculator (#201), needs what the TypeScript and Rust spikes settled for theirs: an HTTP server, request checks against the contract (ADR 0008), the token check (ADR 0007), a pool within its cap (ADR 0010), and an image that runs the way the platform runs services. This spike serves a placeholder slice two ways, against Oracle Free, and measures both. It's a proof, not the lottery: the lottery's rules and data are researched separately, and the slice's games are stand-ins.
 
 **Status (2026-12-20):** done, locally, on namurim (Linux arm64, 4 CPUs, rootless Docker 29.10.1, Compose 5.8.1). Both candidates pass the conformance suite (97 passed, 4 skipped as not applicable, no token in their logs), as a non-root user with a read-only root filesystem and every capability dropped. Both pools hand idle sessions back 62–78 s after the last request.

@@ -1,5 +1,7 @@
 # Spike: the single-page app, and how it is served (#194)
 
+> **Archived.** This spike's code is under the tag `archive/spike-spa-serving` (`git checkout archive/spike-spa-serving`), and isn't reused in v2. The Run steps below need that checkout.
+
 **Status:** Run 2026-12-17 on namurim (arm64, rootless Docker), the local stack from empty. Every question passes: 7 of 7 browser checks, and the sign-in limit holds. Not carried into Stage 1 as code; the ADR decides from it.
 **Issue:** #194, for the app's ADR (Phase 2, Stage 0). #195 (pre-rendering) builds on it.
 

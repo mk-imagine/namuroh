@@ -1,6 +1,0 @@
-README.md
-migrations/
-measure/
-*.sh
-*.yaml
-**/__pycache__

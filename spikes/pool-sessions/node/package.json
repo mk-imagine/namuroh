@@ -1,8 +1,0 @@
-{
-  "name": "pool-sessions",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "oracledb": "26.1.0"
-  }
-}

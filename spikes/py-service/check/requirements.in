@@ -1,5 +1,0 @@
-# The check stage's comparison validator: Python's jsonschema, at the
-# conformance suite's version and with its date-time format checker
-# (tools/conformance/requirements.in). Compiled with hashes.
-jsonschema==4.26.0
-rfc3339-validator==0.1.4
