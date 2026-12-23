@@ -1,7 +1,7 @@
 # ADR 0003: Migrations
 
 **Status:** Accepted (2026-12-11). Proposed 2026-12-10. **Revised 2026-12-12** (proposed and accepted the same day): one run at a time (#17), and one statement per file with CI's DDL check (#14), from the migrations spike. **Revised 2026-12-14** (proposed and accepted the same day): an open question from rollback (#93).
-**Spikes:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`. The migrations spike (`spikes/migrations/`) tested the run lock and one-statement files.
+**Spikes:** S1. The runner was `spikes/s1/migrate/`, now under the tag `archive/spike-s1`. The migrations spike tested the run lock and one-statement files. Results in `spikes/migrations/README.md`; its code is under the tag `archive/spike-migrations`.
 
 ## Context
 

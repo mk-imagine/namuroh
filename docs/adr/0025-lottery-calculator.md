@@ -1,7 +1,7 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
 **Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts.
-**Spike:** py-service (`spikes/py-service`), for the platform. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
+**Spike:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
 - ADR 0009: the drill checks the lottery's runtime user.

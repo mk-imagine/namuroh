@@ -135,7 +135,7 @@ In v1, a field change meant editing four layers by hand, a Go struct and a TypeS
 
   It is shared by the lottery calculator and Stage 5's accounts. Its name doesn't shadow the standard library, as `platform` would.
   - **Where it lives:** in the lottery's folder (`services/lottery/namuroh/`) until accounts needs it, then in `libs/python/` (ADR 0012), as Go's lives in whoami.
-  - **Its tests** run in the lottery's test stage. The spike's offline checks become pytest cases there: `check/hostile.py`, 36 bodies and 19 queries checked against what the contract means, and `check/keys.py`, the key cache against a key server that counts fetches.
+  - **Its tests** run in the lottery's test stage. The spike's offline checks, under the tag `archive/spike-py-service`, become pytest cases there: `check/hostile.py`, 36 bodies and 19 queries checked against what the contract means, and `check/keys.py`, the key cache against a key server that counts fetches.
 - **Optionally, a generic guard at the gateway:** refuse bodies that aren't JSON objects, and bodies over a size limit. It knows no contract, so contract changes never touch the gateway. It's a second line only; services keep their own checks.
 - **Not a single runtime handler for all languages.** Three were considered:
   - **The gateway validating every body against the contracts** would tie every service's releases to the gateway's, and miss calls between services.
@@ -199,8 +199,8 @@ Also checked:
   | msgspec's parser, then Python's `jsonschema` 4.26.0 | 1 | 0 |
   | `json.loads`, then `jsonschema`; queries by `parse_qs` and `int()` or `float()` | 4 | 8 |
 
-  Oracle's `regexp_like` matched `'game-a' || chr(10)` against `^[a-z0-9-]{1,32}$` too (`measure/regexp.py`), though not `chr(13) || chr(10)`.
-- **Writes sent chunked,** as the gateway's code sends them (`measure/chunked.py`), in each candidate: one chunk, 201; two chunks, 201; over the cap, 400. Through the gateway itself: not run.
+  Oracle's `regexp_like` matched `'game-a' || chr(10)` against `^[a-z0-9-]{1,32}$` too (the spike's `measure/regexp.py`, under the tag `archive/spike-py-service`), though not `chr(13) || chr(10)`.
+- **Writes sent chunked,** as the gateway's code sends them (`measure/chunked.py`, under the same tag), in each candidate: one chunk, 201; two chunks, 201; over the cap, 400. Through the gateway itself: not run.
 - **Startup and memory,** with the standard library compiled, median of 3:
 
   | | A | B |
@@ -254,7 +254,7 @@ Also checked:
 
 - **Several schema files,** such as one per service, with `$ref` between them. Not tried.
 - **Unions (`oneOf`), nullable fields, maps and recursive types.** Not tried.
-- **Rust or TypeScript as a server.** In S4 both ran only as callers. *TypeScript's is done (revision 2026-12-17, #44).* *Rust's is done (revision 2026-12-19, #44).* *Python's is done (revision 2026-12-22, #201):* it ran as a caller in S4, and as a server in the Python service spike. **The conformance suite's number and query checks** (the spike's `conformance/quakes_numbers.py` and `conformance/test_query.py`) move into `tools/conformance/` with Stage 3's first slice.
+- **Rust or TypeScript as a server.** In S4 both ran only as callers. *TypeScript's is done (revision 2026-12-17, #44).* *Rust's is done (revision 2026-12-19, #44).* *Python's is done (revision 2026-12-22, #201):* it ran as a caller in S4, and as a server in the Python service spike. **The conformance suite's number and query checks** (the quakes spike's `conformance/quakes_numbers.py` and `conformance/test_query.py`, under the tag `archive/spike-quakes`) move into `tools/conformance/` with Stage 3's first slice.
 - **Rolling out a breaking change across services that deploy separately:** versioning (`Manifest.version`), and running old and new side by side.
 - **Reporting the null-body behavior** to go-jsonschema.
 - **Whether a TypeScript service at a trust boundary needs a runtime validator.** *Decided (revision 2026-12-17, #48):* yes, rule 3. *Widened (revision 2026-12-19, #48):* paths, queries and outside data too, the renderer's check, rule 6, and the Ajv strict compile.
