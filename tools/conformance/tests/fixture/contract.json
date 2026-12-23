@@ -18,6 +18,26 @@
         "problem": { "type": "string" }
       }
     },
+    "Name": {
+      "description": "A pattern anchored with $, which ECMA-262 refuses a final newline and Python's re doesn't.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$",
+      "examples": ["game-a"]
+    },
+    "NewThing": {
+      "description": "A body with an integer, a number and patterns, one of each kind a final newline may or may not break.",
+      "type": "object",
+      "required": ["kind", "count", "weight"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/Name" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "weight": { "type": "number", "minimum": 0.5, "maximum": 1000 },
+        "spare": { "type": "integer", "minimum": 3 },
+        "label": { "type": "string", "maxLength": 100 },
+        "link": { "type": "string", "pattern": "^https://", "examples": ["https://example.test/"], "description": "No end anchor: a final newline keeps it." },
+        "words": { "type": "string", "pattern": "^[a-z\\s]+$", "examples": ["a b"], "description": "\\s matches a newline: a final one keeps it." }
+      }
+    },
     "Error": {
       "description": "default's shape.",
       "type": "object",

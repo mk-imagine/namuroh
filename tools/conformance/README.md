@@ -27,7 +27,7 @@ Every public operation (`security: []`) gets:
 - **An answer with no token,** 2xx and matching the contract.
 
 A path parameter (`/published/{slug}`) takes its value from the parameter's `example` (or its schema's `examples`), and must have one. Every operation with one gets, with a valid token if it's secured:
-- **400 with the error shape,** if the operation lists 400, for each value that breaks the parameter's schema by one rule: its pattern, its length limits, and each value of a `not: {enum}` (reserved words).
+- **400 with the error shape,** if the operation lists 400, for each value that breaks the parameter's schema by one rule: its pattern, its length limits, and each value of a `not: {enum}` (reserved words); and its example with a final newline (`%0A`), against a pattern (below).
 - **404 with the error shape,** if it lists 404, for a valid value that names nothing.
 
 Every conditional write, an operation that takes `If-Match` (RFC 9110, section 13), gets, with a valid token on its example path, made to exist first, each when it lists the status:
@@ -38,14 +38,17 @@ Every conditional write, an operation that takes `If-Match` (RFC 9110, section 1
 To call a conditional write that should go ahead, the suite reads the page's `ETag` with the GET on the same path, which the contract must have, and sends it as `If-Match`; when the GET finds nothing, it sends `If-None-Match: *`. A DELETE on its example path is preceded by the PUT on that path with a valid body, so each call has something to delete. A status the contract gives no body, such as 204, must come with none.
 
 A query parameter (`/recent?min_magnitude=4.5`) also takes its value from its `example` (or its schema's `examples`). Every operation with one gets, with a valid token if it's secured:
-- **Accepted, matching the contract:** each parameter's example alone; all of them together, with a parameter the operation doesn't declare, which is ignored as unknown fields are; and each bound of a number or integer, since `minimum` and `maximum` are inclusive.
-- **400 with the error shape,** if the operation lists 400, for each value that breaks a parameter's schema by one rule: for a number or integer, not a number, not an integer (for an integer), and just past each bound (by one for an integer, by the nearest double for a number); for a string, its length limits, a `pattern` broken by a character outside it, and for `format: date-time`, not a date-time, a date with no time, and a time with no offset (RFC 3339 requires one); and each parameter given twice.
+- **Accepted, matching the contract:** each parameter's example alone; all of them together, with a parameter the operation doesn't declare, which is ignored as unknown fields are; each bound of a number or integer, since `minimum` and `maximum` are inclusive; and an integer's example written with a zero fraction (`limit=100.0`), which JSON Schema counts an integer.
+- **400 with the error shape,** if the operation lists 400, for each value that breaks a parameter's schema by one rule: for a number or integer, not a number, `NaN`, not an integer (for an integer), and just past each bound (by one for an integer, by the nearest double for a number); for a string, its length limits, a `pattern` broken by a character outside it, its example with a final newline against a pattern (below), and for `format: date-time`, not a date-time, a date with no time, and a time with no offset (RFC 3339 requires one); and each parameter given twice.
 
 An optional query parameter with no example is left unchecked, and its skip says so; add an example to check it. The suite sends query parameters only in these checks, so a required one isn't sent elsewhere: no contract has one yet.
 
 Every operation that takes a body gets, with a valid token (ADR 0008):
-- **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one, or, for a `type: number`, by the nearest double past it (`math.nextafter`), so `<` written for `<=` fails; also for a body that isn't JSON, two JSON values, and an empty body.
-- **Accepted:** a valid body with a field the service doesn't know, since schemas stay open. A valid body's numbers are their minimums, when they have one, so inclusive bounds are tried.
+- **400 with the error shape** for `null`, an array, a string, each required field missing or `null`, each field of the wrong type, and each length or range limit broken by one, or, for a `type: number`, by the nearest double past it (`math.nextafter`), so `<` written for `<=` fails; `NaN` for each number or integer, which JSON doesn't have; a valid value with a final newline for each string with a pattern (below); also for a body that isn't JSON, two JSON values, and an empty body.
+- **Accepted:** a valid body with a field the service doesn't know, since schemas stay open; and each integer written with a zero fraction (`1.0`). A valid body's numbers are their minimums, when they have one, so inclusive bounds are tried. A string with a pattern is its schema's first example, which it must have.
+- **A write sent chunked,** as the gateway sends every write (`reqwest::Body::wrap_stream`, `services/gateway/src/web.rs`): a valid body with `Transfer-Encoding: chunked` and no `Content-Length`, in two chunks, answered with the same status as the same body sent whole. A first write, sent whole, makes what the path names exist, so the two compared find the same.
+
+**Four checks from the Python spike** (ADR 0008, revised 2026-12-22, #201), each of which one of its Python readers got wrong while the suite passed it: a write sent chunked (`http.server` reads no chunked body); a final newline; `5.0` for an integer; and `NaN` (`json.loads` takes it). A final newline is sent wherever a string has a pattern that refuses it: Python's `re`, its `jsonschema` package, the suite's own validator, and Oracle's `regexp_like` let `$` match before a final newline, but ECMA-262, which the contract means, doesn't. So the suite reads the pattern as ECMA-262 to build this check (`ecma_search`, `$` read as `\Z`), and sends the case only when that refuses it. Against today's contracts, whoami gets the chunked write; pages, the chunked write and a final newline on each path's slug (its query's `after` has no example); quake watch, `NaN` for each query number, `limit=100.0` and a final newline on `cursor`. No contract has an integer, a number or a pattern in a body yet, so those cases are checked in the suite's own tests (`tests/test_values.py`).
 
 Afterward, `run.sh` checks that the service's log holds none of the tokens the suite sent (item 12).
 
@@ -74,7 +77,7 @@ Against whoami, each change made the suite fail as it should:
 tools/conformance/test.sh
 ```
 
-How the suite reads an operation's responses and checks an answer against them (#218), offline in the suite's image, against `tests/fixture/`, a contract made for them that uses a status, a range and `default`; no service runs. CI runs it first in the `conformance` job.
+How the suite reads an operation's responses and checks an answer against them (#218), and builds the values of the four checks above (`tests/test_values.py`, #201), offline in the suite's image, against `tests/fixture/`, a contract made for them that uses a status, a range and `default`, and an integer, a number and patterns in a query, a path and a body; no service runs. CI runs it first in the `conformance` job.
 
 Broken on purpose, 2026-12-20: with the suite's reading of responses as it was (`int()` on every key), the tests stopped at collection with `ValueError: invalid literal for int() with base 10: '4XX'`, the crash #218 reports; with `default` dropped from the lookup, 7 of 37 failed.
 

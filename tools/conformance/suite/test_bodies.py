@@ -1,6 +1,7 @@
 """ADR 0008's body checks, on every operation that takes a body: a body that
 breaks the contract gets 400, with the contract's error shape, and a valid
-one is accepted. `null` is the case generated decoders let through (rule 2)."""
+one is accepted, an integer written `1.0` included, and sent chunked too.
+`null` is the case generated decoders let through (rule 2)."""
 
 import json
 import urllib.error
@@ -9,7 +10,7 @@ import urllib.request
 import pytest
 
 from conftest import CONTRACT, ENV, WITH_BODY, call, conforms, ids, token
-from contract import broken_bodies, valid_value
+from contract import broken_bodies, valid_value, zero_fractions
 
 CASES = [(op, name, body) for op in WITH_BODY for name, body in broken_bodies(CONTRACT, op.request).items()]
 
@@ -55,3 +56,29 @@ def test_unknown_fields_ignored(op):
     resp = call(op, token(), body=body)
     assert 200 <= resp.status < 300, f"{op.name} with an unknown field: {resp.status} {resp.raw[:200]!r}"
     conforms(op, resp)
+
+
+ZERO_FRACTIONS = [(op, name, body) for op in WITH_BODY for name, body in zero_fractions(CONTRACT, op.request).items()]
+
+
+@pytest.mark.parametrize("op,name,body", ZERO_FRACTIONS, ids=[f"{op.name}: {name}" for op, name, _ in ZERO_FRACTIONS])
+def test_integer_with_a_zero_fraction_accepted(op, name, body):
+    """JSON Schema counts `1.0` an integer, so it is one in every language
+    (ADR 0008, revised 2026-12-22)."""
+    resp = call(op, token(), body=body)
+    assert 200 <= resp.status < 300, f"{op.name} with {name}: {resp.status} {resp.raw[:200]!r}"
+    conforms(op, resp)
+
+
+@pytest.mark.parametrize("op", WITH_BODY, ids=ids(WITH_BODY))
+def test_chunked_answered_as_whole(op):
+    """A valid body sent chunked, as the gateway sends every write, is answered
+    as the same body sent whole. The first write, sent whole, makes what the
+    path names exist, so the two after it, chunked and whole, find the same."""
+    first = call(op, token())
+    assert 200 <= first.status < 300, f"{op.name}: {first.status} {first.raw[:200]!r}"
+    chunked = call(op, token(), chunked=True)
+    whole = call(op, token())
+    assert chunked.status == whole.status, \
+        f"{op.name} chunked: {chunked.status} {chunked.raw[:200]!r}; whole: {whole.status}"
+    conforms(op, chunked)

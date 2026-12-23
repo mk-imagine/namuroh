@@ -3,7 +3,8 @@
 //! serde gives it a generated type. typify's types check string lengths and
 //! patterns, but not number ranges (the quakes spike: 17 of its conformance
 //! checks failed on the types alone), so the schema is the check and the
-//! types are the shape.
+//! types are the shape. An integer is read as JSON Schema counts one, so
+//! `limit=5.0` is 5 (ADR 0008, revised 2026-12-22).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -96,10 +97,7 @@ impl Contract {
                     .and_then(serde_json::Number::from_f64)
                     .map(Value::Number)
                     .ok_or_else(|| format!("{k} must be a number"))?,
-                Some("integer") => v
-                    .parse::<i64>()
-                    .map(Value::from)
-                    .map_err(|_| format!("{k} must be an integer"))?,
+                Some("integer") => integer(&v).ok_or_else(|| format!("{k} must be an integer"))?,
                 Some("boolean") => match v.as_ref() {
                     "true" => Value::Bool(true),
                     "false" => Value::Bool(false),
@@ -113,6 +111,34 @@ impl Contract {
         self.validate(name, &value)?;
         serde_json::from_value(value).map_err(|e| format!("the query: {e}"))
     }
+}
+
+/// A query value read as a JSON Schema integer: a number by JSON's grammar
+/// (RFC 8259, section 6) whose fraction is zero, so `5`, `5.0` and `5e0` are
+/// all 5, as they are to Ajv and jsonschema-rs (ADR 0008, revised
+/// 2026-12-22). Never `5.5`, nor what JSON doesn't write: `+5`, `05`, `5.`,
+/// `NaN`, `0x10`. serde_json's parser is that grammar, but it skips the
+/// whitespace around a value, which a number has none of. An integer past
+/// i64 stays a number, for the schema's bounds to refuse.
+fn integer(v: &str) -> Option<Value> {
+    if v.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let n: serde_json::Number = serde_json::from_str(v).ok()?;
+    if n.is_i64() || n.is_u64() {
+        return Some(Value::Number(n));
+    }
+    let f = n.as_f64()?;
+    if f.fract() != 0.0 {
+        return None;
+    }
+    // 2^63: every integral double from -2^63 up to it is an i64 exactly.
+    const I64_END: f64 = 9_223_372_036_854_775_808.0;
+    Some(if (-I64_END..I64_END).contains(&f) {
+        Value::from(f as i64)
+    } else {
+        Value::Number(n)
+    })
 }
 
 #[cfg(test)]
@@ -181,6 +207,95 @@ mod tests {
                 c.query::<QuakeQuery>("QuakeQuery", Some(bad)).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    /// An integral number is an integer however JSON writes it, a zero
+    /// fraction or an exponent included (ADR 0008, revised 2026-12-22).
+    #[test]
+    fn integers_with_a_fraction_or_an_exponent() {
+        let c = Contract::load();
+        for (raw, want) in [
+            ("limit=5.0", 5),
+            ("limit=100.0", 100),
+            ("limit=5.000", 5),
+            ("limit=1.0", 1),
+            ("limit=500.0", 500),
+            ("limit=1e1", 10),
+            ("limit=1E1", 10),
+            ("limit=1.5e1", 15),
+            ("limit=1e%2B2", 100),
+            ("limit=5000e-1", 500),
+        ] {
+            let q: QuakeQuery = c
+                .query("QuakeQuery", Some(raw))
+                .unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(q.limit.map(|n| n.get()), Some(want), "{raw}");
+        }
+    }
+
+    /// Refused with the answers they had before: not an integer, or past a
+    /// bound, however it is written. What JSON doesn't write is not an
+    /// integer, `+5` and `05` included, which `parse::<i64>()` took.
+    #[test]
+    fn integers_refused_as_before() {
+        let c = Contract::load();
+        let why = |raw: &str| {
+            c.query::<QuakeQuery>("QuakeQuery", Some(raw))
+                .err()
+                .unwrap_or_else(|| panic!("{raw} was accepted"))
+        };
+        for raw in [
+            "limit=5.5",
+            "limit=abc",
+            "limit=",
+            "limit=100.000001",
+            "limit=1.5e0",
+            "limit=NaN",
+            "limit=Infinity",
+            "limit=-Infinity",
+            "limit=1e400",
+            "limit=0x10",
+            "limit=5_0",
+            "limit=%2B5",
+            "limit=05",
+            "limit=5.",
+            "limit=.5e1",
+            "limit=5e",
+            "limit=-",
+            "limit=%205",
+            "limit=5%20",
+            "limit=%0A5",
+            "limit=%225%22",
+            "limit=true",
+            "limit=%D9%A1",
+        ] {
+            assert_eq!(why(raw), "limit must be an integer", "{raw}");
+        }
+        // Past a bound: the schema's answer, the same for each spelling.
+        assert_eq!(
+            why("limit=501"),
+            "limit: 501 is greater than the maximum of 500"
+        );
+        assert_eq!(why("limit=0"), "limit: 0 is less than the minimum of 1");
+        for (raw, same) in [
+            ("limit=501.0", "limit=501"),
+            ("limit=5.01e2", "limit=501"),
+            ("limit=0.0", "limit=0"),
+            ("limit=-0", "limit=0"),
+            ("limit=-0.0", "limit=0"),
+        ] {
+            assert_eq!(why(raw), why(same), "{raw}");
+        }
+        // Past i64, still a number the schema refuses.
+        for raw in [
+            "limit=1e20",
+            "limit=99999999999999999999",
+            "limit=18446744073709551615",
+            "limit=-1e20",
+        ] {
+            let e = why(raw);
+            assert!(e.contains("maximum") || e.contains("minimum"), "{raw}: {e}");
         }
     }
 }

@@ -206,11 +206,19 @@ def validator(schema: dict) -> Draft202012Validator:
 
 def valid_value(contract: Contract, schema: dict):
     """The smallest value that satisfies the schema. A number's is its minimum
-    itself, when it has one, so an inclusive bound is tried."""
+    itself, when it has one, so an inclusive bound is tried. A string with a
+    pattern is its schema's first example, which it must have: the suite
+    can't write one for a pattern."""
     schema = contract.target(schema)
     kind = schema.get("type")
     if kind == "object":
         return {name: valid_value(contract, schema["properties"][name]) for name in schema.get("required", [])}
+    if kind == "string" and "pattern" in schema:
+        example = (schema.get("examples") or [None])[0]
+        if example is None:
+            raise ValueError(f"a string with a pattern needs an example (its schema's examples), "
+                             f"which the suite sends as its valid value: {schema}")
+        return example
     if kind == "string":
         return "a" * max(schema.get("minLength", 1), 1)
     if kind == "integer":
@@ -229,7 +237,9 @@ def valid_value(contract: Contract, schema: dict):
 def broken_bodies(contract: Contract, schema: dict) -> dict[str, object]:
     """Bodies that break the schema, one rule each, named for the rule. A
     number's bounds are broken by the nearest double past each, so `<` written
-    for `<=` (or the reverse) fails."""
+    for `<=` (or the reverse) fails. A number or an integer is also sent
+    `NaN`, which json.dumps writes and JSON doesn't have; a string with a
+    pattern, its valid value with a final newline (final_newline())."""
     root = contract.target(schema)
     good = valid_value(contract, schema)
     out: dict[str, object] = {"null": None, "an array": [good], "a string": "text"}
@@ -258,12 +268,77 @@ def broken_bodies(contract: Contract, schema: dict) -> dict[str, object]:
                 out[f"{name} just under {prop['minimum']}"] = {**good, name: past(prop["minimum"], -1)}
             if "maximum" in prop:
                 out[f"{name} just over {prop['maximum']}"] = {**good, name: past(prop["maximum"], 1)}
+        if kind in ("number", "integer"):
+            out[f"{name} NaN"] = {**good, name: math.nan}
+        if kind == "string" and "pattern" in prop:
+            value = final_newline(contract, prop, good[name] if name in good else valid_value(contract, prop))
+            if value is not None:
+                out[f"{name} with a final newline"] = {**good, name: value}
+    return out
+
+
+def zero_fractions(contract: Contract, schema: dict) -> dict[str, object]:
+    """Valid bodies with each integer written with a zero fraction (`1.0`),
+    named for it. JSON Schema counts that an integer, so every service must
+    accept it (ADR 0008, revised 2026-12-22)."""
+    root = contract.target(schema)
+    good = valid_value(contract, schema)
+    out: dict[str, object] = {}
+    for name, prop in root.get("properties", {}).items():
+        if contract.target(prop).get("type") == "integer":
+            value = float(good[name] if name in good else valid_value(contract, prop))
+            out[f"{name} written {value!r}"] = {**good, name: value}
     return out
 
 
 def past(bound, direction: int) -> float:
     """The nearest double past a number's bound: under it for -1, over it for 1."""
     return math.nextafter(bound, math.inf * direction)
+
+
+def ecma_search(pattern: str, value: str) -> bool:
+    """Whether a contract's pattern matches a value as ECMA-262 reads it,
+    which is what the contract means (ADR 0008): searched, not anchored, with
+    `$` matching only at the very end. Python's `re`, and so the suite's own
+    validator, lets `$` match before a final newline too; `\\Z` doesn't, so
+    each `$` outside a character class is read as `\\Z`."""
+    out, in_class, i = [], False, 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = c != "]"
+        elif c == "[":
+            in_class = True
+        elif c == "$":
+            c = r"\Z"
+        out.append(c)
+        i += 1
+    return re.search("".join(out), value) is not None
+
+
+def final_newline(contract: Contract, schema: dict, value) -> str | None:
+    """A valid string with a final newline added, which its pattern refuses
+    in ECMA-262; None for a schema with no pattern, or one that allows it.
+    Python's `re`, its `jsonschema` package and Oracle's `regexp_like` let `$`
+    match before a final newline, so each accepts `"game-a\\n"` against
+    `^[a-z0-9-]{1,32}$` (ADR 0008, revised 2026-12-22). The value must keep the
+    rest of its schema, so only the pattern breaks."""
+    rules = contract.target(schema)
+    if rules.get("type") != "string" or "pattern" not in rules:
+        return None
+    value = str(value)
+    if not ecma_search(rules["pattern"], value):
+        raise ValueError(f"{value!r}, a valid value, doesn't match its pattern {rules['pattern']!r}")
+    broken = value + "\n"
+    if ecma_search(rules["pattern"], broken):
+        return None
+    if not validator(_without(contract, schema, "pattern")).is_valid(broken):
+        raise ValueError(f"{broken!r} breaks more than its pattern {rules['pattern']!r}")
+    return broken
 
 
 def _without(contract: Contract, schema: dict, rule: str) -> dict:
@@ -325,17 +400,29 @@ def query_bounds(contract: Contract, param: Param) -> dict[str, str]:
     return {f"at its {bound}": wire(rules[bound]) for bound in ("minimum", "maximum") if bound in rules}
 
 
+def query_zero_fraction(contract: Contract, param: Param) -> dict[str, str]:
+    """An integer query parameter's example written with a zero fraction
+    (`100.0`), a valid value: JSON Schema counts it an integer, so every
+    service must accept it (ADR 0008, revised 2026-12-22)."""
+    if contract.target(param.schema).get("type") != "integer":
+        return {}
+    return {"written with a zero fraction": wire(float(param.example))}
+
+
 def broken_query(contract: Contract, param: Param) -> dict[str, str]:
     """Values that break a query parameter's schema, one rule each, named for
     the rule, as the query string carries them. A query value is text, so the
     rule each breaks is checked on the value the service reads it as: a number
-    for a number, an integer for an integer."""
+    for a number, an integer for an integer. A number or an integer is also
+    sent `NaN`, which Rust's and Python's float parsers read; a string with a
+    pattern, its example with a final newline (final_newline())."""
     rules = contract.target(param.schema)
     kind = rules.get("type")
     ex = param.example
     out: dict[str, tuple[object, str]] = {}   # name -> (the value read, the rule it breaks)
     if kind in ("number", "integer"):
         out["not a number"] = ("text", "type")
+        out["written NaN"] = ("NaN", "type")
         if kind == "integer":
             out["not an integer"] = (f"{ex}.5", "type")
         for bound, direction in (("minimum", -1), ("maximum", 1)):
@@ -374,7 +461,12 @@ def broken_query(contract: Contract, param: Param) -> dict[str, str]:
         assert not validator(param.schema).is_valid(value), f"{param.name} {name}: {value!r} keeps the schema"
         assert validator(_without(contract, param.schema, rule)).is_valid(value), \
             f"{param.name} {name}: {value!r} breaks more than {rule}"
-    return {name: wire(value) for name, (value, _) in out.items()}
+    broken = {name: wire(value) for name, (value, _) in out.items()}
+    # Not checked above: the suite's validator, Python's jsonschema, accepts it.
+    newline = final_newline(contract, param.schema, ex) if kind == "string" else None
+    if newline is not None:
+        broken["with a final newline"] = newline
+    return broken
 
 
 def absent_param(contract: Contract, param: Param) -> str:
