@@ -1,5 +1,7 @@
 # Spike: one Dependabot PR for Playwright's image and pip package (#243, #264)
 
+> **Archived.** This spike's code is under the tag `archive/spike-playwright-pairing` (`git checkout archive/spike-playwright-pairing`), and isn't reused in v2. The Run steps below need that checkout.
+
 **Status:** Run 2026-12-22 on namurim (arm64, rootless Docker 29.10.1, BuildKit 0.35.1), from `main` at `f79ff9d`. `main` moved to `ae5e676` during the run, which only archives other spikes; the check was run again there. Recommends candidate 2, adopted: ADR 0016, revised 2026-12-22, and `tools/browser/Dockerfile` on `python:3.15-slim-trixie` (see "Adopted" below).
 **Issue:** follows #243 (closed) and #264 (merged).
 
