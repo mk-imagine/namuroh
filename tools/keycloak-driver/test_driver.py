@@ -94,9 +94,25 @@ class Untrusted(unittest.TestCase):
         def get(url):
             raise AssertionError(f"fetched {url}")
 
-        for tag in ["latest", "26.8.2-4", "26.8.2/../../x", "26.8", "1.2.3;rm"]:
+        for tag in ["latest", "26.8.2/../../x", "26.8", "1.2.3;rm", "26.8.2-", "26.8.2-x",
+                    "26.8.2-1-2", "26.8.2-1234", "26.8.2-4/../x", "-4"]:
             with self.subTest(tag=tag), self.assertRaises(driver.DriverError):
                 driver.check(dockerfile(tag=tag), get)
+
+    def test_rebuild_tag_reads_its_release(self):
+        """quay.io's rebuild 26.8.2-4 is 26.8.2 on a newer base: its pom is 26.8.2's,
+        and nothing else is fetched from the tag."""
+        fetched = []
+        files = pom("26.8.2", "23.26.2.0.0")
+
+        def get(url):
+            fetched.append(url)
+            return files[url]
+
+        self.assertEqual(driver.check(dockerfile(tag="26.8.2-4", version="23.26.2.0.0"), get), [])
+        self.assertEqual(fetched, [driver.POM.format(tag="26.8.2")])
+        problems = driver.check(dockerfile(tag="26.8.2-4", version="23.26.0.0.0"), fake(files))
+        self.assertEqual(len(problems), 2)
 
     def test_odd_driver_versions_refused(self):
         text = dockerfile().replace("ojdbc17-23.26.0.0.0.jar", "ojdbc17-23.26.0.0.1.jar")

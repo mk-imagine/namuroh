@@ -23,6 +23,9 @@ ENV_FILE="$WORK/env"
 LOG="$WORK/log"
 from_line() { grep -m1 '^FROM quay.io/keycloak/keycloak:' "$1"; }
 tag_of() { from_line "$1" | cut -d@ -f1 | cut -d: -f2; }
+# The release a tag names: 26.8.4 of quay.io's rebuild 26.8.4-1, which runs
+# and logs as Keycloak 26.8.4 (tools/keycloak-driver).
+release_of() { printf '%s\n' "${1%-*}"; }
 # The version a Keycloak container says it runs, from its startup line.
 ran() { compose logs --no-color "$1" | grep -o 'Keycloak [0-9][0-9.]* on JVM' | tail -1 | cut -d' ' -f2; }
 
@@ -74,7 +77,7 @@ compose up -d --no-build --wait keycloak
   compose --profile deploy run --rm -T keycloak-config) >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 echo "old Keycloak: schema created and realm applied in $(( $(date +%s) - start )) s"
 # The test means nothing unless the old phase really ran the old Keycloak.
-[ "$(ran keycloak)" = "$old_tag" ] || { echo "FAIL: the old phase ran Keycloak $(ran keycloak), not $old_tag" >&2; exit 1; }
+[ "$(ran keycloak)" = "$(release_of "$old_tag")" ] || { echo "FAIL: the old phase ran Keycloak $(ran keycloak), not $old_tag" >&2; exit 1; }
 compose stop keycloak >/dev/null 2>&1
 
 # 2. The new Keycloak's owner run, on the old schema.
@@ -87,7 +90,7 @@ echo "new owner run: schema upgraded in $(( $(date +%s) - start )) s"
 compose up -d --no-build --wait --force-recreate keycloak
 compose --profile deploy run --rm -T keycloak-config >> "$LOG" 2>&1 || { tail -40 "$LOG"; exit 1; }
 compose up -d whoami
-[ "$(ran keycloak)" = "$new_tag" ] || { echo "FAIL: the new phase ran Keycloak $(ran keycloak), not $new_tag" >&2; exit 1; }
+[ "$(ran keycloak)" = "$(release_of "$new_tag")" ] || { echo "FAIL: the new phase ran Keycloak $(ran keycloak), not $new_tag" >&2; exit 1; }
 echo "ran: Keycloak $old_tag, then $new_tag"
 status=0
 compose run --rm -T --entrypoint python -v "$PWD/check.py:/check.py:ro" \

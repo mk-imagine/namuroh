@@ -59,7 +59,7 @@ jobs:
           # The PR's Dockerfile, as data, at the PR's head commit.
           gh api "repos/$REPO/contents/$FILE?ref=$HEAD_SHA" --jq .content | base64 -d > "$work"
           blob="$(gh api "repos/$REPO/contents/$FILE?ref=$HEAD_SHA" --jq .sha)"
-          # Guard 2 is in driver.py: the tag must be a plain version.
+          # Guard 2 is in driver.py: the tag must be a release or its rebuild (26.8.2, 26.8.2-4).
           status=0
           python3 tools/keycloak-driver/driver.py update "$work" || status=$?
           case "$status" in
