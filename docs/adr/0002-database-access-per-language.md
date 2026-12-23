@@ -1,6 +1,6 @@
 # ADR 0002: Database access per language
 
-**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): the `oracledb` crate run as a service, and its pool (#12). **Revised 2026-12-19 by ADR 0022:** the Rust crate's pin moves to `=26.0.0-beta.7`. **Revised 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): python-oracledb run as a service, through its asyncio API (#201).
+**Status:** Accepted (2026-12-11). Proposed 2026-12-10. Separate runtime users were decided beforehand, then tested on both targets. **Revised 2026-12-13** (proposed and accepted the same day): password limits for service users (#88). **Revised 2026-12-17** (proposed and accepted the same day): node-oracledb run as a service (#44). **Revised 2026-12-19** (proposed 2026-12-18, accepted 2026-12-19): the `oracledb` crate run as a service, and its pool (#12). **Revised 2026-12-19 by ADR 0022:** the Rust crate's pin moves to `=26.0.0-beta.7`. **Revised 2026-12-22** (proposed 2026-12-20, accepted 2026-12-22): python-oracledb run as a service, through its asyncio API (#201). **Revised 2026-12-23** (proposed 2026-12-22, accepted 2026-12-23): a service's runtime user gets object grants on the tables it uses, never a schema privilege, which also reaches the schema's migration history (#224). Keycloak is the exception (ADR 0004).
 **Spike:** S1. Results in `spikes/s1/README.md`.
 
 ## Context
@@ -12,7 +12,9 @@ Services in several languages each own one schema on the same database. Each nee
 **One schema per service, with two database users per service:**
 
 - **The owner** (`svc_x`) holds the tables. It gets only `CREATE SESSION`, `CREATE TABLE`, `CREATE SEQUENCE`, `CREATE VIEW` and a quota on the data tablespace: no `ANY` privileges, no roles, and no grants on other schemas. Only the migration runner signs in as the owner (ADR 0003).
-- **The runtime user** (`svc_x_app`) is what the service signs in as. It owns nothing and has only `CREATE SESSION`. In its first migration, the owner grants it `SELECT`, `INSERT`, `UPDATE` and `DELETE` on every table in the schema, present and future, with a 23ai schema privilege (`... ANY TABLE ON SCHEMA svc_x`). It cannot create, change or drop any table.
+- **The runtime user** (`svc_x_app`) is what the service signs in as. It owns nothing and has only `CREATE SESSION`. The owner grants it what the service uses, table by table, as object grants (`grant select, insert on notes to svc_x_app`), in the schema's own folder: in the migration that creates a table, or the one after. It cannot create, change or drop any table, and it can't reach a table it has no grant on, the schema's migration history (`SCHEMA_MIGRATIONS`) included (revision 2026-12-23, #224).
+  - **Not a schema privilege** (`... ANY TABLE ON SCHEMA svc_x`), as first decided: the migration history is a table in the same schema, so the running service could rewrite which migrations ran, such as recording a migration it hasn't run, whose text is public, so that the runner skips it; and every table added later would be reachable with no decision. ADR 0020's revision of 2026-12-18 made the first object grant (pages' writes); quake watch was the first service with object grants alone (ADR 0022); whoami and pages moved over with `svc_whoami/004`–`008` and `svc_pages/005`–`006` (#224).
+  - **Keycloak keeps its schema privileges** (ADR 0004, revision 2026-12-23): it creates and changes its own tables at each upgrade, so its runtime user's grants can't be written as migrations.
 - Services name their tables through the owner's schema (`svc_x.items`), which they take from configuration.
 
 **Password limits** (revision 2026-12-13). Every service user's profile (ADR 0010's `svc_owner` and `svc_app_N`) sets, besides its session cap:
@@ -60,6 +62,19 @@ Measured on both targets: the local container (arm64) and Always Free over TLS f
 
 Not yet tested on Autonomous Database. Its docs give the `DEFAULT` limits above and say rollover is supported for application schemas; the post-merge TLS check on namuroh-dev should confirm both.
 
+**Object grants** (#224, Oracle Free 23.26.4, 2026-12-22; revision 2026-12-23):
+
+| Check | Result |
+|---|---|
+| The owner revokes the schema privilege it granted | Pass, with no extra privilege |
+| A revoke of a privilege no longer held | `ORA-25709`; a revoke naming several fails whole if any is gone, revoking none |
+| The runtime user on its schema's migration history, with no grant on it | Read, insert, update and delete all refused, `ORA-00942` |
+| On its table, a privilege it wasn't granted | Refused, `ORA-41900` |
+| An insert into an identity column, with `RETURNING`, through `INSERT` alone | Pass: no sequence grant |
+| The schema owner reading the schema privileges granted on its schema | Not possible: `USER_SCHEMA_PRIVS` lists those granted to it, `DBA_SCHEMA_PRIVS` needs a DBA |
+
+The S1 table above stays as measured; its "A table created after the grant" row describes the schema privilege this revision replaces.
+
 Sizes and memory:
 
 | | Image (uncompressed) | Memory |
@@ -76,7 +91,7 @@ The low Rust figure was checked against RSS, as S1 asked. It is real, not an art
 - **26.0.0-beta.7** (2026-12-17) is the first update for #72. It removes `Config::set_user()`, `set_password()` and `set_new_password()` for `set_credentials()`, replaces chrono with jiff, and makes timestamp constructors return `Result`; its pool's settings are the same as beta.6's. The quakes spike's code uses none of the removed calls.
 - Isolation is enforced by the database, not by convention: a service's credentials cannot read another service's tables.
 - A bug or a leaked credential in a running service can damage rows, but not drop or reshape tables.
-- New tables need no grant: the schema privilege covers them.
+- **A new table needs its grant,** in its schema's folder, with what the service does to it (revision 2026-12-23, #224). A service using a table it has no grant on fails its own database tests, and whoami's, pages' and quake watch's also check their runtime user's grants as a list, so a grant beyond it fails them too.
 - Identity columns need no sequence grant.
 - Runtime users add no sessions; owners connect only while migrations run.
 - A Python service uses the asyncio API alone (ADR 0008, "Python as a server"), so no handler blocks the event loop on a round trip (revision 2026-12-22, #201).
