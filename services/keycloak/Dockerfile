@@ -3,7 +3,7 @@
 # version is the one Keycloak names in its own pom.xml (oracle-jdbc.version);
 # the jars are pinned by SHA-256, checked against Maven Central's published
 # .sha256.
-FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+FROM quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
 
 ADD --chown=keycloak:keycloak --chmod=644 \
     --checksum=sha256:17ad1c2d5242432cc4db9e2a7f67762bc8a4086cbcb3cd81f6ffaa2a510c41d8 \
