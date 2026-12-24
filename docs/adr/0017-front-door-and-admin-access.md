@@ -1,6 +1,6 @@
 # ADR 0017: Production's front door and admin access
 
-**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126). **Revised 2026-12-15** (proposed and accepted the same day): Keycloak's admin console is an admin-only tool (#141). **Revised 2026-12-18** (proposed and accepted the same day): the namuroh realm locks an account for a while after repeated failed sign-ins, never for good.
+**Status:** Accepted (2026-12-14). Proposed the same day. **Revised 2026-12-14** (proposed and accepted the same day): the proxy built and tested (#35, #36). **Revised 2026-12-14** (proposed and accepted the same day): WireGuard built on the VM, and public SSH closed again (#126). **Revised 2026-12-15** (proposed and accepted the same day): Keycloak's admin console is an admin-only tool (#141). **Revised 2026-12-18** (proposed and accepted the same day): the namuroh realm locks an account for a while after repeated failed sign-ins, never for good. **Revised 2026-12-23 by ADR 0018:** the proxy compresses nothing, hands each upstream the browser's own `Accept-Encoding`, and adds the `Vary: Accept-Encoding` Keycloak leaves off its gzipped theme files (#259).
 **Spike:** none yet. The reverse proxy is built and tested with #35 and #36; the network is in `infra/` (#89); WireGuard is set up on the VM (#126).
 
 ## Context
@@ -17,6 +17,7 @@ Production's VM (ADR 0001, #89) needs two ways in: one for everyone, over the we
 **The reverse proxy is Caddy** (decided 2026-12-14), built into an image of our own with its rate-limit plugin.
 - It gets and renews its certificates itself, from Let's Encrypt alone, matching the CAA record (ADR 0014).
 - It serves `namuroh.com` (the gateway) and `auth.namuroh.com` (Keycloak), redirects `www` and plain HTTP, and sends HSTS.
+- **It compresses nothing** (revision 2026-12-23, ADR 0018, #259). The app's server and the gateway compress what is the same for every visitor, and Keycloak gzips its own theme files. Caddy passes each upstream the browser's own `Accept-Encoding` (`compression off`), so it never unzips an answer on the way through, and adds `Vary: Accept-Encoding` to Keycloak's `/resources/*`, which Keycloak leaves out.
 - Its config is a file in the repository, not labels read from Docker, so the internet-facing container never holds the Docker socket, which amounts to root on the VM (ADR 0013's reasoning).
 - **Why not the others:**
   - **Traefik** builds its routes from Docker labels, which pays off when public hostnames come and go. Here only two hostnames face the internet, and new services go behind the gateway, not the proxy. Its Docker provider needs the socket.

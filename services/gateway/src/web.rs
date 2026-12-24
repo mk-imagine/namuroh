@@ -20,8 +20,12 @@
 //! The exception is a service's public reads (`PUBLIC_READS`): a GET or HEAD
 //! whose path, once normalized, matches one is forwarded with no token and no
 //! session, signed in or not, so its answer never depends on who asks.
+//!
+//! Those answers alone are compressed, as the browser accepts (#259). An
+//! answer that depends on the session never is: its compressed size could
+//! leak what it holds (BREACH).
 
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -35,7 +39,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::TryStreamExt;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use tower_http::limit::RequestBodyLimitLayer;
+use tower::{Layer, ServiceExt, service_fn};
+use tower_http::{compression::CompressionLayer, limit::RequestBodyLimitLayer};
 
 use crate::{
     config::{Config, Service},
@@ -589,7 +594,7 @@ pub fn allowed(from: &HeaderMap, names: &[header::HeaderName]) -> HeaderMap {
 /// Forwards a request to a service, with a token for that service alone and
 /// nothing else from the browser but `TO_SERVICE`. Bodies stream both ways.
 /// A public read goes with no token and only `Accept`, and never touches the
-/// session.
+/// session; its answer alone comes back compressed (`compressed`).
 async fn forward(State(app): State<Arc<App>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let (svc, service, target) = match target(&app.cfg.services, &parts.uri) {
@@ -610,7 +615,7 @@ async fn forward(State(app): State<Arc<App>>, req: Request) -> Response {
         if let Some(v) = parts.headers.get(header::ACCEPT) {
             upstream = upstream.header(header::ACCEPT, v.clone());
         }
-        return relay(svc, upstream).await;
+        return compressed(&parts.headers, relay(svc, upstream).await).await;
     }
     let Some(id) = session_id(&parts.headers, cookie_name(&app)) else {
         return not_signed_in();
@@ -636,6 +641,29 @@ async fn forward(State(app): State<Arc<App>>, req: Request) -> Response {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
     relay(svc, upstream).await
+}
+
+/// A public read's answer, compressed as the request's `Accept-Encoding`
+/// asks (#259): Brotli (quality 4) or gzip, streamed, and `Vary:
+/// Accept-Encoding` whether compressed or not, so a cache keeps each
+/// encoding apart. Only for an answer that is the same for every caller,
+/// which no attacker can learn a secret from by its size (BREACH): never for
+/// one that depends on the session.
+pub async fn compressed(request: &HeaderMap, answer: Response) -> Response {
+    let mut req = Request::new(Body::empty());
+    for v in request.get_all(header::ACCEPT_ENCODING) {
+        req.headers_mut().append(header::ACCEPT_ENCODING, v.clone());
+    }
+    // The service the layer wraps answers its one call with `answer`.
+    let mut answer = Some(answer);
+    let answer = service_fn(move |_: Request| {
+        let r = answer.take().expect("oneshot calls the service once");
+        async move { Ok::<_, Infallible>(r) }
+    });
+    match CompressionLayer::new().layer(answer).oneshot(req).await {
+        Ok(r) => r.map(Body::new),
+        Err(never) => match never {},
+    }
 }
 
 /// Sends a request to a service, and returns its status, `FROM_SERVICE`'s
@@ -1222,6 +1250,75 @@ mod tests {
         names.sort_unstable();
         assert_eq!(names, ["cache-control", "content-type", "etag"]);
         assert_eq!(back[header::ETAG], "\"20261217000000000001\"");
+    }
+
+    /// A public read's answer, as a service sends it: JSON, a few kB.
+    fn public_answer() -> (String, Response) {
+        let quake = serde_json::json!({ "id": "us7000abcd", "magnitude": 4.6, "place": "south of the Fiji Islands" });
+        let json = serde_json::json!({ "quakes": vec![quake; 40] }).to_string();
+        let answer = (
+            [(header::CONTENT_TYPE, "application/json")],
+            Body::from_stream(futures_util::stream::iter([Ok::<_, std::io::Error>(
+                json.clone(),
+            )])),
+        )
+            .into_response();
+        (json, answer)
+    }
+
+    #[tokio::test]
+    async fn public_reads_are_compressed_as_asked() {
+        use std::io::Read;
+        for (accept, want) in [
+            (None, None),
+            (Some("identity"), None),
+            (Some("zstd"), None),
+            (Some("gzip"), Some("gzip")),
+            (Some("br"), Some("br")),
+            // A browser's: Brotli, the smaller.
+            (Some("gzip, deflate, br, zstd"), Some("br")),
+            (Some("br;q=0.5, gzip"), Some("gzip")),
+        ] {
+            let mut h = HeaderMap::new();
+            if let Some(a) = accept {
+                h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(a));
+            }
+            let (json, answer) = public_answer();
+            let r = compressed(&h, answer).await;
+            let encoding = r.headers().get(header::CONTENT_ENCODING).cloned();
+            assert_eq!(
+                encoding.as_ref().map(|v| v.to_str().unwrap()),
+                want,
+                "{accept:?}"
+            );
+            // Every answer that can be compressed says so, compressed or not.
+            assert_eq!(r.headers()[header::VARY], "accept-encoding", "{accept:?}");
+            assert_eq!(r.headers()[header::CONTENT_TYPE], "application/json");
+            let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+            let mut plain = String::new();
+            match want {
+                None => plain = String::from_utf8(bytes.to_vec()).unwrap(),
+                Some("gzip") => {
+                    flate2::read::GzDecoder::new(&bytes[..])
+                        .read_to_string(&mut plain)
+                        .unwrap();
+                }
+                Some(_) => {
+                    brotli_decompressor::Decompressor::new(&bytes[..], 4096)
+                        .read_to_string(&mut plain)
+                        .unwrap();
+                }
+            }
+            assert_eq!(plain, json, "{accept:?}");
+            if want.is_some() {
+                assert!(
+                    bytes.len() * 4 < json.len(),
+                    "{accept:?}: {} of {} bytes",
+                    bytes.len(),
+                    json.len()
+                );
+            }
+        }
     }
 
     #[test]
