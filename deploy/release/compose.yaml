@@ -14,6 +14,19 @@
 #
 # The local stack (the root compose.yaml) is the same platform with a local
 # database and Caddy's own CA; the two change together.
+#
+# Every service is locked down (#251, ADR 0011): a read-only root
+# filesystem, so code that gets into a container can't change its programs
+# or leave tools on its disk; no Linux capabilities; and no new privileges
+# from a setuid program or a file capability. What a service writes goes to
+# its named volume, or to a tmpfs, emptied at each start, that its own
+# tmpfs lists. deploy/deployer/hardening.py (CI) fails a service without
+# these, unless its exception list names the service with its reason, and
+# fails a service whose settings differ from the local stack's.
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 x-keycloak-db: &keycloak-db
   KC_DB_URL: "jdbc:oracle:thin:@${DB_DSN:?the database's descriptor, from the settings file}"
@@ -24,6 +37,7 @@ services:
   # Runs once per deploy, before anything else (ADR 0003): the admin folder,
   # then each schema as its owner. The migrations are in the image.
   migrate:
+    <<: *locked
     image: ${IMAGE_MIGRATE:?}
     profiles: [deploy]
     command: ["apply", "/migrations"]
@@ -55,6 +69,9 @@ services:
   # Keycloak's owner run (ADR 0004): while Keycloak is stopped, as the
   # schema's owner, when Keycloak's image changes (the deployer decides).
   keycloak-owner:
+    <<: *locked
+    # As Keycloak's, below, and kcadm.sh's sign-in in /tmp.
+    tmpfs: [/tmp, /opt/keycloak/data]
     image: ${IMAGE_KEYCLOAK:?}
     profiles: [deploy]
     entrypoint: ["/opt/keycloak/bin/file-env.sh", "/opt/keycloak/bin/owner-run.sh"]
@@ -77,6 +94,10 @@ services:
   # master realm's frontendUrl (realm/production/master.json) is the same
   # address, so the console signs in there too.
   keycloak:
+    <<: *locked
+    # The JVM's and Vert.x's files and uploads, and the transaction log's
+    # folders in data/, which hold no file in use.
+    tmpfs: [/tmp, /opt/keycloak/data]
     image: ${IMAGE_KEYCLOAK:?}
     command: ["start", "--optimized",
               "--spi-connections-jpa--quarkus--migration-strategy=validate"]
@@ -106,6 +127,9 @@ services:
 
   # The realm (#20, ADR 0004): production's realm file is in the image.
   keycloak-config:
+    <<: *locked
+    # The JVM's files.
+    tmpfs: [/tmp]
     image: ${IMAGE_KEYCLOAK_CONFIG:?}
     profiles: [deploy]
     environment:
@@ -126,6 +150,7 @@ services:
     secrets: [keycloak-bootstrap-admin, keycloak-client-gateway]
 
   whoami:
+    <<: *locked
     image: ${IMAGE_WHOAMI:?}
     restart: unless-stopped
     environment:
@@ -149,6 +174,7 @@ services:
   # schema. Published pages are public through the gateway (PUBLIC_READS);
   # the rest needs the admin group.
   pages:
+    <<: *locked
     image: ${IMAGE_PAGES:?}
     restart: unless-stopped
     environment:
@@ -175,6 +201,7 @@ services:
   # is public through the gateway (PUBLIC_READS). Production alone names
   # USGS's address; the local stack's is a stand-in.
   quakes:
+    <<: *locked
     image: ${IMAGE_QUAKES:?}
     restart: unless-stopped
     environment:
@@ -196,6 +223,7 @@ services:
   # no token, no port: on the internal render network with the pages service
   # alone. It rebuilds every published page at start and every 10 minutes.
   app-render:
+    <<: *locked
     image: ${IMAGE_APP_RENDER:?}
     restart: unless-stopped
     depends_on:
@@ -214,6 +242,9 @@ services:
 
   # The gateway's sessions (ADR 0006, #30). No port is published.
   redis:
+    <<: *locked
+    # start.sh's ACL file, which holds the password; the data is in its volume.
+    tmpfs: [/tmp]
     image: ${IMAGE_REDIS:?}
     restart: unless-stopped
     volumes: ["redis-data:/data"]
@@ -231,6 +262,10 @@ services:
   # renderer's volume, read-only (ADR 0019), on the project's network only.
   # The front door sends it every path but the gateway's.
   app:
+    <<: *locked
+    # Caddy's own state: its instance ID and storage locks. It keeps no
+    # certificates: the front door has TLS.
+    tmpfs: [/data]
     image: ${IMAGE_APP:?}
     restart: unless-stopped
     volumes: ["published:/srv/_published:ro"]
@@ -246,6 +281,9 @@ services:
   # reaches Keycloak's issuer as a browser does. The site's name is split by
   # path between the gateway and the app (ADR 0018).
   proxy:
+    <<: *locked
+    # Caddy's autosaved config; its certificates are in its volume.
+    tmpfs: [/config]
     image: ${IMAGE_PROXY:?}
     restart: unless-stopped
     ports: ["80:80", "443:443"]
@@ -269,6 +307,7 @@ services:
   # The gateway (ADR 0006): sign-in, sessions in Redis, one exchanged token
   # per service. Browsers reach it at https://SITE_HOST, through Caddy.
   gateway:
+    <<: *locked
     image: ${IMAGE_GATEWAY:?}
     restart: unless-stopped
     depends_on:

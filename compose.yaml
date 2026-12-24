@@ -11,6 +11,16 @@
 # mounted read-only at /run/secrets/<name>, and its program reads
 # <NAME>_FILE. Only the local database, Oracle's own image, takes its
 # password as a variable; production's is Autonomous Database.
+#
+# Every service is locked down as in production (#251, ADR 0011): a
+# read-only root filesystem, no Linux capabilities and no new privileges,
+# with what it writes in its named volume or the tmpfs it lists. A service
+# production runs too has its settings exactly, so the tests here run them;
+# deploy/deployer/hardening.py (CI) checks both files.
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 x-keycloak-db: &keycloak-db
   KC_DB_URL: jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
@@ -21,7 +31,10 @@ x-keycloak-db: &keycloak-db
 
 services:
   db:
-    # The release production runs (ADR 0001), pinned by digest.
+    # The release production runs (ADR 0001), pinned by digest. Not locked
+    # down (#251): Oracle's image writes its database, its logs and its
+    # sockets throughout its own folders, and the stack starts from empty
+    # anyway. Production runs no database container.
     image: gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268
     environment:
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?run tools/stack.sh up, which writes .env}
@@ -39,6 +52,7 @@ services:
   # (ADR 0003), counting each file's DDL as CI does. A schema's owner
   # password is wired here as MIG_<SCHEMA>_PASSWORD_FILE when its folder arrives.
   migrate:
+    <<: *locked
     build:
       context: tools/migrate
       additional_contexts:
@@ -89,6 +103,9 @@ services:
   # before Keycloak starts, as the schema's owner. It creates Keycloak's
   # tables, or changes them after an upgrade, then stops.
   keycloak-owner:
+    <<: *locked
+    # As Keycloak's, below, and kcadm.sh's sign-in in /tmp.
+    tmpfs: [/tmp, /opt/keycloak/data]
     build: services/keycloak
     profiles: [deploy]
     entrypoint: ["/opt/keycloak/bin/file-env.sh", "/opt/keycloak/bin/owner-run.sh"]
@@ -117,6 +134,10 @@ services:
   # (realm/local/master.json); no port is published, so stacks in parallel
   # don't collide, and services/keycloak/README.md shows how to forward one.
   keycloak:
+    <<: *locked
+    # The JVM's and Vert.x's files and uploads, and the transaction log's
+    # folders in data/, which hold no file in use.
+    tmpfs: [/tmp, /opt/keycloak/data]
     build: services/keycloak
     command: ["start", "--optimized",
               "--spi-connections-jpa--quarkus--migration-strategy=validate"]
@@ -149,6 +170,9 @@ services:
   # Keycloak is ready, creates the realm from its file or changes it to match.
   # It deletes only what it created itself, and never users.
   keycloak-config:
+    <<: *locked
+    # The JVM's files.
+    tmpfs: [/tmp]
     build:
       context: services/keycloak-config
       additional_contexts:
@@ -184,6 +208,7 @@ services:
 
   # whoami (#88), trusting Keycloak's tokens for its audience and group.
   whoami:
+    <<: *locked
     build:
       context: services/whoami
       additional_contexts:
@@ -213,6 +238,7 @@ services:
   # the gateway); the rest needs the admin group. After each save it calls
   # the renderer, on their own network.
   pages:
+    <<: *locked
     build:
       context: services/pages
       additional_contexts:
@@ -244,6 +270,7 @@ services:
   # the job fetches the stand-in below, never USGS: only production's
   # compose file names USGS's address.
   quakes:
+    <<: *locked
     build:
       context: services/quakes
       additional_contexts:
@@ -269,6 +296,7 @@ services:
   # sample with its times moved to now, and answers If-Modified-Since. The
   # release has no such service, and no image is built from it.
   quakes-feed:
+    <<: *locked
     build:
       context: tools/migrate
       additional_contexts:
@@ -291,6 +319,7 @@ services:
   # can call it, and it reaches nothing else. It rebuilds every published
   # page at start and every 10 minutes.
   app-render:
+    <<: *locked
     build:
       context: services/app
       target: render
@@ -315,6 +344,9 @@ services:
   # The gateway's sessions (ADR 0006, #30). No port is published: it holds
   # refresh tokens.
   redis:
+    <<: *locked
+    # start.sh's ACL file, which holds the password; the data is in its volume.
+    tmpfs: [/tmp]
     build: services/redis
     volumes: ["redis-data:/data"]
     environment:
@@ -331,6 +363,10 @@ services:
   # renderer's volume, read-only (ADR 0019). The front door sends it every
   # path but the gateway's. Built with each contract it calls.
   app:
+    <<: *locked
+    # Caddy's own state: its instance ID and storage locks. It keeps no
+    # certificates: the front door has TLS.
+    tmpfs: [/data]
     build:
       context: services/app
       additional_contexts:
@@ -350,6 +386,12 @@ services:
   # network the public names point at it, so the gateway and the browser
   # test reach Keycloak and the gateway as a browser would.
   proxy:
+    <<: *locked
+    # Caddy's autosaved config; its certificates are in its volume. Its log
+    # says it "failed to install root certificate": the container's own
+    # trust store is read-only, and nothing needs its CA there, as the
+    # gateway trusts proxy-ca's copy.
+    tmpfs: [/config]
     build: services/proxy
     volumes: ["proxy-data:/data"]
     environment:
@@ -372,6 +414,7 @@ services:
   # the gateway reads. Caddy's data volume also holds the CA's private key,
   # so it is never shared. Production needs none: Let's Encrypt is trusted.
   proxy-ca:
+    <<: *locked
     build: services/proxy
     profiles: [deploy]
     depends_on:
@@ -382,6 +425,7 @@ services:
   # The gateway (ADR 0006): sign-in, sessions in Redis, one exchanged token
   # per service. Browsers reach it at https://namuroh.test, through Caddy.
   gateway:
+    <<: *locked
     build: services/gateway
     depends_on:
       redis: { condition: service_healthy }

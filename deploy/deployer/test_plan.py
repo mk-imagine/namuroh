@@ -25,6 +25,7 @@ GOOD = {
                    "depends_on": {"redis": {"condition": "service_healthy", "required": True}},
                    "ports": [{"mode": "ingress", "target": 8080, "published": "8080", "protocol": "tcp"}],
                    "tmpfs": ["/tmp"], "read_only": True, "cap_drop": ["ALL"], "logging": {"driver": "local"},
+                   "security_opt": ["no-new-privileges:true"],
                    "networks": {"default": None}},
     },
 }
@@ -97,6 +98,14 @@ class Check(unittest.TestCase):
             "ipc": lambda c: w(c).update(ipc="host"),
             "userns_mode": lambda c: w(c).update(userns_mode="host"),
             "security_opt": lambda c: w(c).update(security_opt=["seccomp=unconfined"]),
+            # Only no-new-privileges:true (#251), beside the others or not.
+            "a seccomp profile beside no-new-privileges": lambda c: w(c)["security_opt"].append("seccomp=unconfined"),
+            "apparmor unconfined": lambda c: w(c).update(security_opt=["apparmor=unconfined"]),
+            "labels off": lambda c: w(c).update(security_opt=["label=disable"]),
+            "label:disable, the older form": lambda c: w(c).update(security_opt=["label:disable"]),
+            "systempaths unconfined": lambda c: w(c).update(security_opt=["systempaths=unconfined"]),
+            "no-new-privileges off": lambda c: w(c).update(security_opt=["no-new-privileges:false"]),
+            "no-new-privileges in another form": lambda c: w(c).update(security_opt=["no-new-privileges=false"]),
             "sysctls": lambda c: w(c).update(sysctls={"net.ipv4.ip_forward": "1"}),
             "volumes_from": lambda c: w(c).update(volumes_from=["redis"]),
             "a bind mount": lambda c: w(c).update(volumes=[{"type": "bind", "source": "/", "target": "/host"}]),
