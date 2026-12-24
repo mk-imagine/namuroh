@@ -3,8 +3,10 @@
 //! serde gives it a generated type. typify's types check string lengths and
 //! patterns, but not number ranges (the quakes spike: 17 of its conformance
 //! checks failed on the types alone), so the schema is the check and the
-//! types are the shape. An integer is read as JSON Schema counts one, so
-//! `limit=5.0` is 5 (ADR 0008, revised 2026-12-22).
+//! types are the shape. A query's numbers and integers are read by JSON's
+//! grammar, as TypeScript and Python read them, and an integer as JSON
+//! Schema counts one, so `limit=5.0` is 5 and `min_magnitude=+5` is refused
+//! (ADR 0008, rule 4, revised 2026-12-23).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -91,12 +93,7 @@ impl Contract {
                 return Err(format!("{k} is given twice"));
             }
             let value = match self.property(prop)["type"].as_str() {
-                Some("number") => v
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .ok_or_else(|| format!("{k} must be a number"))?,
+                Some("number") => number(&v).ok_or_else(|| format!("{k} must be a number"))?,
                 Some("integer") => integer(&v).ok_or_else(|| format!("{k} must be an integer"))?,
                 Some("boolean") => match v.as_ref() {
                     "true" => Value::Bool(true),
@@ -113,18 +110,35 @@ impl Contract {
     }
 }
 
-/// A query value read as a JSON Schema integer: a number by JSON's grammar
-/// (RFC 8259, section 6) whose fraction is zero, so `5`, `5.0` and `5e0` are
-/// all 5, as they are to Ajv and jsonschema-rs (ADR 0008, revised
-/// 2026-12-22). Never `5.5`, nor what JSON doesn't write: `+5`, `05`, `5.`,
-/// `NaN`, `0x10`. serde_json's parser is that grammar, but it skips the
-/// whitespace around a value, which a number has none of. An integer past
-/// i64 stays a number, for the schema's bounds to refuse.
-fn integer(v: &str) -> Option<Value> {
+/// A query value read by JSON's number grammar (RFC 8259, section 6), as
+/// TypeScript and Python read one (ADR 0008, rule 4, revised 2026-12-23).
+/// Never what JSON doesn't write, though `parse::<f64>()` takes some of it:
+/// `+5`, `05`, `5.`, `.5`, `NaN`, `inf`, `0x10`; nor a number past a double
+/// (`1e400`). serde_json's parser is that grammar, but it skips the
+/// whitespace around a value, which a number has none of.
+fn json_number(v: &str) -> Option<serde_json::Number> {
     if v.bytes().any(|b| b.is_ascii_whitespace()) {
         return None;
     }
-    let n: serde_json::Number = serde_json::from_str(v).ok()?;
+    serde_json::from_str(v).ok()
+}
+
+/// A query value read as a JSON Schema number: a JSON number, as a double,
+/// so `5`, `5.0` and `5e0` are all 5.0. With `float_roundtrip` (rule 5),
+/// serde_json's double is the nearest, the one `parse::<f64>()` gave before.
+fn number(v: &str) -> Option<Value> {
+    json_number(v)?
+        .as_f64()
+        .and_then(serde_json::Number::from_f64)
+        .map(Value::Number)
+}
+
+/// A query value read as a JSON Schema integer: a JSON number whose fraction
+/// is zero, so `5`, `5.0` and `5e0` are all 5, as they are to Ajv and
+/// jsonschema-rs (ADR 0008, revised 2026-12-22). Never `5.5`. An integer
+/// past i64 stays a number, for the schema's bounds to refuse.
+fn integer(v: &str) -> Option<Value> {
+    let n = json_number(v)?;
     if n.is_i64() || n.is_u64() {
         return Some(Value::Number(n));
     }
@@ -297,5 +311,170 @@ mod tests {
             let e = why(raw);
             assert!(e.contains("maximum") || e.contains("minimum"), "{raw}: {e}");
         }
+    }
+
+    /// A number's answers as they were when Rust's `parse::<f64>()` read it:
+    /// the same since it is read by the JSON grammar (ADR 0008, rule 4,
+    /// revised 2026-12-23). Not a number; past a bound, the schema's answer
+    /// for the value as a double; or accepted as the same double.
+    #[test]
+    fn numbers_answered_as_before() {
+        let c = Contract::load();
+        let why = |raw: &str| {
+            c.query::<QuakeQuery>("QuakeQuery", Some(raw))
+                .err()
+                .unwrap_or_else(|| panic!("{raw} was accepted"))
+        };
+        for raw in [
+            "min_magnitude=big",
+            "min_magnitude=",
+            "min_magnitude=NaN",
+            "min_magnitude=nan",
+            "min_magnitude=inf",
+            "min_magnitude=-inf",
+            "min_magnitude=Infinity",
+            "min_magnitude=-Infinity",
+            "min_magnitude=1e400",
+            "min_magnitude=-1e400",
+            "min_magnitude=0x10",
+            "min_magnitude=5_0",
+            "min_magnitude=4%2C5",
+            "min_magnitude=.",
+            "min_magnitude=-",
+            "min_magnitude=5e",
+            "min_magnitude=4.5E%2B",
+            // A plus unquoted is a space in a query.
+            "min_magnitude=+5",
+            "min_magnitude=%205",
+            "min_magnitude=5%20",
+            "min_magnitude=%0A5",
+            "min_magnitude=%225%22",
+            "min_magnitude=true",
+            "min_magnitude=%D9%A1",
+            "min_latitude=north",
+        ] {
+            let field = raw.split('=').next().unwrap();
+            assert_eq!(why(raw), format!("{field} must be a number"), "{raw}");
+        }
+        for (raw, want) in [
+            (
+                "min_magnitude=11",
+                "min_magnitude: 11.0 is greater than the maximum of 10",
+            ),
+            (
+                "min_magnitude=-3",
+                "min_magnitude: -3.0 is less than the minimum of -2",
+            ),
+            (
+                "min_magnitude=1e3",
+                "min_magnitude: 1000.0 is greater than the maximum of 10",
+            ),
+            (
+                "min_magnitude=10.000000000000002",
+                "min_magnitude: 10.000000000000002 is greater than the maximum of 10",
+            ),
+            (
+                "min_magnitude=-2.0000000000000004",
+                "min_magnitude: -2.0000000000000004 is less than the minimum of -2",
+            ),
+            (
+                "min_latitude=-90.5",
+                "min_latitude: -90.5 is less than the minimum of -90",
+            ),
+            (
+                "max_latitude=90.5",
+                "max_latitude: 90.5 is greater than the maximum of 90",
+            ),
+            (
+                "min_longitude=-180.00000000000003",
+                "min_longitude: -180.00000000000003 is less than the minimum of -180",
+            ),
+            (
+                "max_longitude=180.00000000000003",
+                "max_longitude: 180.00000000000003 is greater than the maximum of 180",
+            ),
+        ] {
+            assert_eq!(why(raw), want, "{raw}");
+        }
+        for (raw, want) in [
+            ("min_magnitude=4.5", 4.5),
+            ("min_magnitude=5", 5.0),
+            ("min_magnitude=5.0", 5.0),
+            ("min_magnitude=5e0", 5.0),
+            ("min_magnitude=5E%2B0", 5.0),
+            ("min_magnitude=0.5e1", 5.0),
+            ("min_magnitude=50e-1", 5.0),
+            ("min_magnitude=-2", -2.0),
+            ("min_magnitude=10", 10.0),
+            ("min_magnitude=0", 0.0),
+            ("min_magnitude=-0", -0.0),
+            ("min_magnitude=-0.0", -0.0),
+            ("min_magnitude=0.1", 0.1),
+            ("min_magnitude=9.999999999999998", 9.999999999999998),
+            ("min_magnitude=4.50000000000000000000000000001", 4.5),
+            ("min_magnitude=1e-400", 0.0),
+            ("min_magnitude=5e-324", 5e-324),
+        ] {
+            let q: QuakeQuery = c
+                .query("QuakeQuery", Some(raw))
+                .unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(
+                q.min_magnitude.map(f64::to_bits),
+                Some(f64::to_bits(want)),
+                "{raw}"
+            );
+        }
+    }
+
+    /// What JSON doesn't write is not a number, though `parse::<f64>()` read
+    /// it: refused since a number is read by the JSON grammar (ADR 0008, rule
+    /// 4, revised 2026-12-23), as TypeScript and Python refuse it.
+    #[test]
+    fn numbers_by_the_json_grammar() {
+        let c = Contract::load();
+        // Each read leniently is a valid value, so only the grammar refuses it.
+        let mut wrong = Vec::new();
+        for raw in [
+            "min_magnitude=%2B5",
+            "min_magnitude=.5",
+            "min_magnitude=5.",
+            "min_magnitude=05",
+            "min_magnitude=-.5",
+            "min_magnitude=-1.",
+            "min_magnitude=-01",
+            "min_magnitude=%2B.5",
+            "min_magnitude=%2B0",
+            "min_magnitude=00",
+            "min_magnitude=5.e0",
+            "min_magnitude=.5e1",
+            "min_magnitude=%2B5e0",
+            "max_latitude=%2B45",
+            "min_longitude=-0122.3",
+        ] {
+            let field = raw.split('=').next().unwrap();
+            let want = format!("{field} must be a number");
+            match c.query::<QuakeQuery>("QuakeQuery", Some(raw)) {
+                Err(e) if e == want => {}
+                Err(e) => wrong.push(format!("{raw}: {e}")),
+                Ok(_) => wrong.push(format!("{raw}: accepted")),
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "not refused as JSON doesn't write them: {wrong:#?}"
+        );
+        for (raw, want) in [
+            ("min_magnitude=2.5", 2.5),
+            ("min_magnitude=5", 5.0),
+            ("min_magnitude=5e0", 5.0),
+            ("min_magnitude=0.5", 0.5),
+        ] {
+            let q: QuakeQuery = c
+                .query("QuakeQuery", Some(raw))
+                .unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(q.min_magnitude, Some(want), "{raw}");
+        }
+        let q: QuakeQuery = c.query("QuakeQuery", Some("min_longitude=-122.3")).unwrap();
+        assert_eq!(q.min_longitude, Some(-122.3));
     }
 }
