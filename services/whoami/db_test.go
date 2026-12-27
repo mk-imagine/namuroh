@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -158,6 +159,84 @@ func TestRuntimeUserCannotChangeTables(t *testing.T) {
 		_, err := db.Exec(ddl)
 		if err == nil || !strings.Contains(err.Error(), "ORA-01031") {
 			t.Errorf("%s: %v, want ORA-01031", ddl, err)
+		}
+	}
+}
+
+// The runtime user reads and adds notes through object grants on notes alone
+// (svc_whoami/004), and holds no schema privilege (#224): one would reach the
+// schema's migration history (SCHEMA_MIGRATIONS) and every later table. So it
+// does whoami's work, and can't read or write the migration history, or
+// change or remove a note.
+func TestRuntimeUserReachesNotesAlone(t *testing.T) {
+	cfg := testConfig(t)
+	st, db := testStore(t, cfg)
+	admin := adminDB(t)
+	user := strings.ToUpper(cfg.User)
+	list := func(query string) []string {
+		t.Helper()
+		rows, err := admin.Query(query, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := list(`select owner || '.' || table_name || ' ' || privilege from dba_tab_privs
+		where grantee = :1 order by 1`); !slices.Equal(got, []string{"SVC_WHOAMI.NOTES INSERT", "SVC_WHOAMI.NOTES SELECT"}) {
+		t.Errorf("object grants %q, want insert and select on notes alone", got)
+	}
+	if got := list(`select privilege || ' on ' || schema from dba_schema_privs where grantee = :1 order by 1`); len(got) != 0 {
+		t.Errorf("schema privileges %q, want none: they reach the migration history and every later table (#224)", got)
+	}
+	if got := list(`select privilege from dba_sys_privs where grantee = :1 order by 1`); !slices.Equal(got, []string{"CREATE SESSION"}) {
+		t.Errorf("system privileges %q, want CREATE SESSION alone", got)
+	}
+
+	// whoami's work: a note added, then listed.
+	ctx := context.Background()
+	me := uid(t)
+	n, err := st.CreateNote(ctx, me, "through the object grant")
+	if err != nil {
+		t.Fatalf("adding a note: %v", err)
+	}
+	if notes, err := st.ListNotes(ctx, me); err != nil || len(notes) != 1 || notes[0].ID != n.ID {
+		t.Fatalf("listing the note: %+v, %v", notes, err)
+	}
+
+	// Nothing else, in a transaction rolled back, so a grant that lets one
+	// through changes nothing.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	history := cfg.Schema + ".schema_migrations"
+	var count int
+	if err := tx.QueryRowContext(ctx, "select count(*) from "+history).Scan(&count); err == nil || !strings.Contains(err.Error(), "ORA-00942") {
+		t.Errorf("reading the migration history: %v, want ORA-00942", err)
+	}
+	for _, write := range []string{
+		"insert into " + history + " (filename, sha256) values ('999_ahead.sql', 'x')",
+		"update " + history + " set sha256 = 'x'",
+		"delete from " + history,
+		"update " + cfg.Schema + ".notes set text = 'changed'",
+		"delete from " + cfg.Schema + ".notes",
+	} {
+		_, err := tx.ExecContext(ctx, write)
+		if err == nil || (!strings.Contains(err.Error(), "ORA-00942") && !strings.Contains(err.Error(), "ORA-41900")) {
+			t.Errorf("%s: %v, want ORA-00942 or ORA-41900", write, err)
 		}
 	}
 }

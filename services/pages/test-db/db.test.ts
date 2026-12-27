@@ -136,18 +136,26 @@ describe("the pages", () => {
     });
   });
 
-  it("lets the runtime user write pages, and nothing else: not the migration history, not another schema, no DDL", async () => {
+  it("lets the runtime user read and write pages, and nothing else: not the migration history, not another schema, no DDL", async () => {
     const c = await oracledb.getConnection({ user: ENV.DB_USER, password: dbConfigFromEnv(ENV).password, connectString: ENV.DB_DSN });
     try {
-      // Its own table: insert, update, delete (svc_pages/004).
+      // Its own table: select (005); insert, update, delete (004).
+      assert.ok((await c.execute<[number]>("select count(*) from svc_pages.pages")).rows![0]![0] >= 1);
       await c.execute("insert into svc_pages.pages (slug, title, description, markdown) values ('grant-check', 't', 'd', 'm')");
       assert.equal((await c.execute("update svc_pages.pages set title = 'u' where slug = 'grant-check'")).rowsAffected, 1);
       assert.equal((await c.execute("delete from svc_pages.pages where slug = 'grant-check'")).rowsAffected, 1);
       await c.rollback();
-      // Its schema's migration history, readable through 003's schema
-      // privilege, but never writable.
-      await assert.rejects(c.execute("delete from svc_pages.schema_migrations"), /ORA-01031|ORA-41900/);
-      await assert.rejects(c.execute("update svc_pages.schema_migrations set sha256 = 'x'"), /ORA-01031|ORA-41900/);
+      // Its schema's migration history: no grant on it, so neither readable
+      // nor writable; Oracle says it doesn't exist. Rolled back, so a grant
+      // that lets a write through changes nothing.
+      await assert.rejects(c.execute("select count(*) from svc_pages.schema_migrations"), /ORA-00942/);
+      await assert.rejects(
+        c.execute("insert into svc_pages.schema_migrations (filename, sha256) values ('999_ahead.sql', 'x')"),
+        /ORA-00942/,
+      );
+      await assert.rejects(c.execute("update svc_pages.schema_migrations set sha256 = 'x'"), /ORA-00942/);
+      await assert.rejects(c.execute("delete from svc_pages.schema_migrations"), /ORA-00942/);
+      await c.rollback();
       await assert.rejects(c.execute("create table svc_pages.x (a number)"), /ORA-01031|ORA-41900/);
       await assert.rejects(c.execute("alter table svc_pages.pages add (x number)"), /ORA-01031|ORA-41900/);
       await assert.rejects(c.execute("drop table svc_pages.pages"), /ORA-01031|ORA-41900/);
@@ -155,6 +163,23 @@ describe("the pages", () => {
     } finally {
       await c.close();
     }
+    // And its grants, as a list: object grants on pages alone (svc_pages/004,
+    // 005), and no schema privilege (#224), which would reach the migration
+    // history and every later table.
+    const granted = await admin(async (c) => {
+      const rows = async (sql: string) =>
+        ((await c.execute<[string]>(sql, { u: ENV.DB_USER!.toUpperCase() })).rows ?? []).map((r) => r[0]);
+      return {
+        object: await rows("select owner || '.' || table_name || ' ' || privilege from dba_tab_privs where grantee = :u order by 1"),
+        schema: await rows("select privilege || ' on ' || schema from dba_schema_privs where grantee = :u order by 1"),
+        system: await rows("select privilege from dba_sys_privs where grantee = :u order by 1"),
+      };
+    });
+    assert.deepEqual(granted, {
+      object: ["DELETE", "INSERT", "SELECT", "UPDATE"].map((p) => `SVC_PAGES.PAGES ${p}`),
+      schema: [],
+      system: ["CREATE SESSION"],
+    });
   });
 });
 

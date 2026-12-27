@@ -13,7 +13,7 @@ Every path, unknown ones included, is behind the token check (ADR 0007), so a ca
 - `main.go`, `handlers.go`, `store.go`, `db.go`: the service.
 - `contract/`: the Go types generated from the contract, committed for editors and review. `tools/contracts/check.sh --write` regenerates them; builds generate their own.
 - `internal/platform/`: the helper every Go service shares (#38). It moves to `libs/go/` once a second Go service needs it (ADR 0012).
-- Its tables are in `migrations/svc_whoami/`, its users in `migrations/_admin/` (ADR 0003).
+- Its tables are in `migrations/svc_whoami/`, its users in `migrations/_admin/` (ADR 0003). The runtime user, `svc_whoami_app`, has object grants alone: `notes` to read and add to (`004`), so not the migration history and no later table (#224); `005` to `008` revoke the schema privileges `003` granted.
 
 ## Configuration
 
@@ -47,7 +47,7 @@ services/whoami/test-db.sh                                                      
 ```
 
 - **The unit tests** run the handlers behind the real token check, with tokens signed by a test key, and an in-memory store.
-- **The database tests** (`db_test.go`, build tag `oracle`) run against a throwaway Oracle Free with the repository's migrations applied, signed in as `svc_whoami_app`. They cover the round trip, the 100-note limit, the runtime user's lack of DDL rights, the pool against its cap, idle sessions closing, the retry after `ORA-02391`, the retry when the database is full (the PDB's `sessions` parameter set 8 above the sessions open, the rest filled by the admin user), no retry after a wrong password, no lockout after failed sign-ins, and the old password working after a change. `test-db.sh` passes extra arguments to the test binary, such as `-test.run Pool`.
+- **The database tests** (`db_test.go`, build tag `oracle`) run against a throwaway Oracle Free with the repository's migrations applied, signed in as `svc_whoami_app`. They cover the round trip, the 100-note limit, the runtime user's lack of DDL rights, its grants (object grants on `notes` alone, no schema privilege, the migration history neither readable nor writable, no note changed or removed), the pool against its cap, idle sessions closing, the retry after `ORA-02391`, the retry when the database is full (the PDB's `sessions` parameter set 8 above the sessions open, the rest filled by the admin user), no retry after a wrong password, no lockout after failed sign-ins, and the old password working after a change. `test-db.sh` passes extra arguments to the test binary, such as `-test.run Pool`.
 - **exhaustruct** checks only the contract's types. Its command in 4.0.0 ignores `-i` and `-e` (it compiles them before parsing the flags), so the Dockerfile builds a small `main` that passes the pattern through the analyzer's `Config`.
 
 CI's `whoami` job runs all four on every PR that touches whoami, its contract, the migrations or the local stack.

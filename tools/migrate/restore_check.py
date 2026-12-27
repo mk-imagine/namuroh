@@ -9,9 +9,10 @@ apply-check.sh after the real migrations, in the runner's image:
 4. the import brings back the schemas, each with its own record; its only
    errors are ORA-31684, one per service user the admin folder made;
 5. the copy matches the backup's fingerprint, and whoami's, the pages
-   service's and quake watch's runtime users sign in: pages' reads and
-   writes a page, quake watch's reads and writes quakes and feed_state
-   (each rolled back) and can't touch its schema's migration history;
+   service's and quake watch's runtime users sign in: whoami's adds and
+   reads a note, pages' reads and writes a page, quake watch's reads and
+   writes quakes and feed_state (each rolled back), and none can touch its
+   schema's migration history (#224);
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
 drill.py). Destructive: only for apply-check.sh's throwaway database.
@@ -75,6 +76,26 @@ def created(kind: str) -> list[str]:
         if m:
             out.append(m.group(1).upper())
     return out
+
+
+def history_refused(c: oracledb.Connection, who: str, schema: str) -> None:
+    """A runtime user can neither read nor write its schema's migration
+    history: it has no grant on it at all, so Oracle says it doesn't exist
+    (#224). Rolled back, so a grant that lets a write through changes
+    nothing."""
+    with c.cursor() as cur:
+        for what, sql in (("read", f"select count(*) from {schema}.schema_migrations"),
+                          ("insert into", f"insert into {schema}.schema_migrations (filename, sha256)"
+                                          " values ('999_ahead.sql', 'x')"),
+                          ("update", f"update {schema}.schema_migrations set sha256 = 'x'"),
+                          ("delete from", f"delete from {schema}.schema_migrations")):
+            try:
+                cur.execute(sql)
+                check(False, f"{who} runtime user can't {what} its schema's migration history: it could")
+            except oracledb.DatabaseError as e:
+                first = str(e).splitlines()[0]
+                check(first.startswith("ORA-00942"), f"{who} runtime user can't {what} its schema's migration history: {first}")
+        c.rollback()
 
 
 def profiles() -> list[str]:
@@ -153,23 +174,33 @@ with admin() as conn:
     differ = sorted(k for k in set(stored) | set(restored) if k != "scn" and stored.get(k) != restored.get(k))
     check(not differ, f"the copy matches the backup's fingerprint (differing: {differ or 'none'})")
 
+# whoami's runtime user: its object grant came back with the schema
+# (svc_whoami/004), so it adds and reads a note, rolled back.
 try:
-    with oracledb.connect(user="svc_whoami_app", password=ENV["MIG_SVC_WHOAMI_APP_PASSWORD"], dsn=ENV["DB_DSN"]):
-        check(True, "whoami's runtime user signs in to the copy")
+    with oracledb.connect(user="svc_whoami_app", password=ENV["MIG_SVC_WHOAMI_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
+        with c.cursor() as cur:
+            note = cur.var(int)
+            cur.execute("insert into svc_whoami.notes (owner_uid, text) values ('restore-check', 'n')"
+                        " returning id into :n", n=note)
+            cur.execute("select count(*) from svc_whoami.notes where id = :n", n=note.getvalue()[0])
+            check(cur.fetchone() == (1,), "whoami's runtime user signs in to the copy, adds a note and reads it")
+            c.rollback()
+        history_refused(c, "whoami's", "svc_whoami")
 except oracledb.DatabaseError as e:
-    check(False, f"whoami's runtime user signs in to the copy: {str(e).splitlines()[0]}")
+    check(False, f"whoami's runtime user signs in to the copy, adds and reads a note: {str(e).splitlines()[0]}")
 
 try:
     with oracledb.connect(user="svc_pages_app", password=ENV["MIG_SVC_PAGES_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
         with c.cursor() as cur:
+            # Its object grants came back with the schema (svc_pages/004, 005).
             cur.execute("select title from svc_pages.pages where slug = 'about'")
             check(cur.fetchone() == ("About",), "the pages service's runtime user signs in to the copy and reads its page")
-            # Its object grant came back with the schema (svc_pages/004).
             cur.execute("insert into svc_pages.pages (slug, title, description, markdown) values ('restore-check', 't', 'd', 'm')")
             cur.execute("update svc_pages.pages set title = 'u' where slug = 'restore-check'")
             cur.execute("delete from svc_pages.pages where slug = 'restore-check'")
             check(cur.rowcount == 1, "the pages service's runtime user writes a page in the copy")
             c.rollback()
+        history_refused(c, "the pages service's", "svc_pages")
 except oracledb.DatabaseError as e:
     check(False, f"the pages service's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
@@ -190,17 +221,7 @@ try:
             cur.execute("delete from svc_quakes.quakes where id = 'restorecheck'")
             check(cur.rowcount == 1, "quake watch's runtime user writes a quake in the copy")
             c.rollback()
-            for what, sql in (("read", "select count(*) from svc_quakes.schema_migrations"),
-                              ("write", "delete from svc_quakes.schema_migrations")):
-                try:
-                    cur.execute(sql)
-                    check(False, f"quake watch's runtime user can't {what} its schema's migration history: it could")
-                    c.rollback()
-                except oracledb.DatabaseError as e:
-                    # No grant on it at all: Oracle says it doesn't exist.
-                    first = str(e).splitlines()[0]
-                    check(first.startswith("ORA-00942"),
-                          f"quake watch's runtime user can't {what} its schema's migration history: {first}")
+        history_refused(c, "quake watch's", "svc_quakes")
 except oracledb.DatabaseError as e:
     check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 

@@ -152,11 +152,23 @@ with admin() as conn:
               and {"SVC_PAGES", "SVC_PAGES_APP"} <= {u.split("|")[0] for u in stored["users"]},
               f"its fingerprint holds the pages schema, with its rows, and both its users:"
               f" {stored['tables'].get('SVC_PAGES.PAGES')}")
-        # Its object grants too (_admin/038): the runtime user writes pages
-        # through one grant on the table (svc_pages/004), and nothing else.
+        # Its object grants too (_admin/038): the runtime user reads and
+        # writes pages through grants on the table (svc_pages/004, 005), and
+        # nothing else.
         writes = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_PAGES_APP|"))
-        check(writes == [f"SVC_PAGES_APP|SVC_PAGES.PAGES|{p}" for p in ("DELETE", "INSERT", "UPDATE")],
+        check(writes == [f"SVC_PAGES_APP|SVC_PAGES.PAGES|{p}" for p in ("DELETE", "INSERT", "SELECT", "UPDATE")],
               f"its fingerprint holds the pages runtime user's object grants: {writes}")
+        # whoami's runtime user reads and adds notes through grants on the
+        # table (svc_whoami/004), and nothing else.
+        notes = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_WHOAMI_APP|"))
+        check(notes == [f"SVC_WHOAMI_APP|SVC_WHOAMI.NOTES|{p}" for p in ("INSERT", "SELECT")],
+              f"its fingerprint holds whoami's runtime user's object grants: {notes}")
+        # Only Keycloak's runtime user holds schema privileges (ADR 0004): one
+        # reaches the schema's migration history and every later table, so
+        # every service's runtime user has object grants alone (#224).
+        schema_wide = sorted(g for g in stored.get("schema grants", []) if not g.startswith("SVC_KEYCLOAK_APP|"))
+        check(not schema_wide and any(g.startswith("SVC_KEYCLOAK_APP|") for g in stored.get("schema grants", [])),
+              f"its fingerprint holds schema privileges for Keycloak's runtime user alone: others {schema_wide or 'none'}")
         # Quake watch's schema (Stage 3, ADR 0021): its quakes (none until the
         # job's first fetch) and its one seeded feed_state row, its binary
         # doubles and NUMBER(15) times hashed with the rest, and both users.
@@ -217,8 +229,11 @@ with admin() as conn:
                   if stored["tables"].get(t) != restored["tables"].get(t)]
         check(state.getvalue() == "COMPLETED" and not differ,
               f"restored in place, every table matches the fingerprint: {state.getvalue()}, differing {differ}")
-        check(all(restored[k] == stored[k] for k in ("users", "system grants", "schema grants", "quotas", "objects")),
-              "and so do the users, grants, quotas and objects")
+        # Object grants come back with their tables: REPLACE drops each
+        # table and creates it again with the dump's grants (#224).
+        check(all(restored[k] == stored[k]
+                  for k in ("users", "system grants", "schema grants", "object grants", "quotas", "objects")),
+              "and so do the users, grants (object grants too), quotas and objects")
         cur.execute(f"revoke inherit privileges on user {ENV['ADMIN_USER']} from db_backup")
 
     # A migration holds the run lock: try again in 15 minutes.
