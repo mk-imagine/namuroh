@@ -5,10 +5,11 @@ number's bounds are accepted, since they're inclusive, and an integer's
 example written with a zero fraction, since JSON Schema counts it an
 integer; a parameter the operation doesn't declare is ignored, as unknown
 fields are. When the operation lists 400, each value that breaks a
-parameter's schema by one rule (`NaN` for a number, a final newline for a
-pattern among them), and a parameter given twice, gets 400 with the error
-shape. A query parameter takes its example as a path parameter does; an
-optional one with none is left unchecked, and its skip says so."""
+parameter's schema by one rule (`NaN` for a number, a number spelled as JSON
+doesn't write one, such as `+5` or `.5`, and a final newline for a pattern
+among them), and a parameter given twice, gets 400 with the error shape. A
+query parameter takes its example as a path parameter does; an optional one
+with none is left unchecked, and its skip says so."""
 
 from urllib.parse import urlencode
 
