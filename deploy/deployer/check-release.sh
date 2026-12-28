@@ -4,9 +4,10 @@
 # with a made-up digest for each image in tools/release/images.json and
 # made-up settings, then checked by plan.py; and every secret it names is one
 # the VM's policy allows (infra/vault.tf, vm_secret_names), NAME.version
-# being NAME's version number (#169). Prints the
-# plan: the secrets Vault must hold, by name, and the order services start
-# in. Needs Docker.
+# being NAME's version number (#169). Then each service, in it and in the
+# local stack's compose file, rendered the same way, is locked down, the
+# two files alike (hardening.py, #251). Prints the plan: the secrets Vault
+# must hold, by name, and the order services start in. Needs Docker.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -32,6 +33,11 @@ PY
 docker run --rm --network none -v "$ROOT/deploy/release:/r:ro" -w /r --env-file "$WORK/env" "$DOCKER_CLI_IMAGE" \
   docker compose -p namuroh -f compose.yaml --profile '*' config --format json > "$WORK/resolved.json"
 python3 -I "$HERE/plan.py" check "$WORK/resolved.json" "$WORK/release.json" /run/namuroh/secrets > "$WORK/plan.json"
+# The local stack's file alone, with made-up values for what it requires.
+docker run --rm --network none -v "$ROOT/compose.yaml:/r/compose.yaml:ro" -w /r \
+  -e SECRETS_DIR=/run/secrets -e ORACLE_PASSWORD=made-up "$DOCKER_CLI_IMAGE" \
+  docker compose -p namuroh -f compose.yaml --profile '*' config --format json > "$WORK/local.json"
+python3 -I "$HERE/hardening.py" "$WORK/resolved.json" "$WORK/local.json"
 python3 -I -c 'import json, re, sys
 p = json.load(open(sys.argv[1]))
 tf = open(sys.argv[2]).read()
@@ -40,7 +46,7 @@ allowed = set(re.findall(r"^\s*\"([^\"]+)\",", block, re.M))
 missing = sorted({s.removesuffix(".version") for s in p["secrets"]} - allowed)
 if missing:
     sys.exit("check-release.sh: Vault'"'"'s policy (infra/vault.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
-print("check-release.sh: production'"'"'s compose file passes the allowlist, and Vault'"'"'s policy names its secrets")
+print("check-release.sh: production'"'"'s compose file passes the allowlist, every service is locked down, and Vault'"'"'s policy names its secrets")
 print("  secrets Vault must hold:", " ".join(s for s in p["secrets"] if not s.endswith(".version")))
 print("  with their version numbers:", " ".join(s for s in p["secrets"] if s.endswith(".version")) or "none")
 print("  deploy steps:", " ".join(p["steps"]))

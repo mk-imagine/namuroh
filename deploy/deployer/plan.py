@@ -12,9 +12,10 @@
 in order, the one-off steps (profile `deploy`), and the project's networks.
 Exit 1 prints each refusal on stderr. Refused, among others: privileged
 mode, added capabilities, devices, host folders, the host's network or
-process namespaces, an image the record doesn't list, a secret outside
-SECRETS_DIR or named for the deployer itself (deployer-...), and any setting not on the
-lists below. A secret NAME.version is NAME's Vault version number, which
+process namespaces, any security option but no-new-privileges (#251), an
+image the record doesn't list, a secret outside SECRETS_DIR or named for
+the deployer itself (deployer-...), and any setting not on the lists
+below. A secret NAME.version is NAME's Vault version number, which
 the deployer writes from the same read as NAME's value (#169): NAME must be
 handed over too. Standard library only.
 """
@@ -33,8 +34,12 @@ SERVICE = {
     "memswap_limit", "cpus", "cpu_shares", "pids_limit", "user", "read_only", "init",
     "stop_grace_period", "stop_signal", "labels", "profiles", "hostname", "working_dir",
     "extra_hosts", "shm_size", "ulimits", "logging", "deploy", "pull_policy", "platform",
-    "cap_drop", "attach",
+    "cap_drop", "attach", "security_opt",
 }
+# security_opt's one value (#251): it only takes privileges away. The rest,
+# such as seccomp=unconfined, apparmor=unconfined or label=disable, would
+# lift the VM's own confinement of a container.
+SECURITY_OPTS = {"no-new-privileges:true"}
 NETWORK = {"name", "ipam", "driver", "internal", "labels", "attachable", "enable_ipv6"}
 VOLUME = {"name", "labels"}
 SECRET = {"name", "file"}
@@ -113,6 +118,9 @@ def check(resolved: dict, release: dict, secrets_dir: str) -> tuple[list[str], d
                 bad(f"{where}: secret {src} isn't declared")
             if s.get("target", f"/run/secrets/{src}") != f"/run/secrets/{src}" or set(s) - {"source", "target"}:
                 bad(f"{where}: secret {src} must be mounted plainly at /run/secrets/{src}")
+        for opt in svc.get("security_opt") or []:
+            if opt not in SECURITY_OPTS:
+                bad(f"{where}: security option {opt} isn't allowed")
         driver = (svc.get("logging") or {}).get("driver")
         if driver is not None and driver not in LOGGING_DRIVERS:
             bad(f"{where}: logging driver {driver} isn't allowed")
