@@ -307,9 +307,13 @@ def recent_params(url: str) -> dict:
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
 
 
+def instant(text: str) -> float:
+    """One of the contract's date-times, in seconds since the epoch."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
 def since_hours_ago(params: dict) -> float:
-    since = datetime.fromisoformat(params["since"].replace("Z", "+00:00")).timestamp()
-    return (time.time() - since) / 3600
+    return (time.time() - instant(params["since"])) / 3600
 
 
 def listed(page: Page, request) -> tuple[list[str], dict]:
@@ -345,9 +349,10 @@ def test_quakes_lists_and_filters(browser: Browser):
     """With scripts on, /quakes lists the stand-in feed's quakes from GET
     /api/quakes/recent, a dot each on the map: 4.5 and up, worldwide, in the
     past day, by default. Each filter changes the request and the address;
-    an empty region offers all magnitudes, and a region's box crosses the
-    antimeridian as the contract allows. A direct visit applies the
-    address's filters."""
+    an empty region offers all magnitudes, a region's box crosses the
+    antimeridian as the contract allows, and a longer period keeps the
+    shorter one's list and adds only older quakes. A direct visit applies
+    the address's filters."""
     ctx = browser.new_context(ignore_https_errors=True)
     page = ctx.new_page()
     errors = watch_errors(page)
@@ -378,7 +383,8 @@ def test_quakes_lists_and_filters(browser: Browser):
     # Its link widens the magnitude, and keeps the region.
     with page.expect_request(recent) as req:
         page.click("#quakes-empty >> text=all magnitudes")
-    assert recent_params(req.value.url)["min_magnitude"] == "2.5"
+    day = recent_params(req.value.url)
+    assert day["min_magnitude"] == "2.5", day
     assert page.url == f"{SITE}/quakes?region=alaska&min_magnitude=2.5"
     ids, body = listed(page, req.value)
     assert ids and all(q["longitude"] >= 165 or q["longitude"] <= -129 for q in body["quakes"]), body
@@ -388,7 +394,18 @@ def test_quakes_lists_and_filters(browser: Browser):
     week = recent_params(req.value.url)
     assert 167.9 < since_hours_ago(week) < 168.1 and week["min_magnitude"] == "2.5", week
     assert page.url == f"{SITE}/quakes?region=alaska&min_magnitude=2.5&period=week"
-    assert listed(page, req.value)[0] == ids
+    week_ids, week_body = listed(page, req.value)
+    assert week_ids == [q["id"] for q in week_body["quakes"]], (week_ids, week_body)
+    # The week keeps the day's list, in order, and adds only quakes from
+    # before the day's since, as the contract has it (#280). Whether it
+    # adds any depends on when the job last fetched: the sample's 3.8 at
+    # the Rat Islands is 23.94 hours older than the feed's generated time,
+    # so it's in the day only for about 3 minutes after each fetch. Times
+    # compare within one copy of the feed: a fetch between the two answers
+    # would move every time on.
+    assert week_body["source_generated"] == body["source_generated"], (body, week_body)
+    assert week_ids[:len(ids)] == ids, (ids, week_ids)
+    assert all(instant(q["time"]) < instant(day["since"]) for q in week_body["quakes"][len(ids):]), (day, week_body)
 
     # A direct visit: the address's filters, applied once the app runs.
     with page.expect_request(recent) as req:
