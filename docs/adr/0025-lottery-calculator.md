@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts.
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; a group of migration files per rule version; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201).
 **Spike:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -48,8 +48,8 @@ Undecided were:
 
 | What | From | How | Slice |
 |---|---|---|---|
-| Each game's rules: price, matrix, draw days, tiers and their national fixed prizes, multiplier options and their odds, annuity terms | The official group rules, as state lotteries publish them (below) | A migration per rule version, with the source and the date read | 1 |
-| Federal income tax: 2026's brackets and standard deductions, single and joint | Rev. Proc. 2025-32 §§4.01 and 4.14 | A migration per tax year | 1 |
+| Each game's rules: price, matrix, draw days, tiers and their national fixed prizes, multiplier options and their odds, annuity terms | The official group rules, as state lotteries publish them (below) | A group of migration files per rule version, landed in one PR, each with the source and the date read: a version fills four tables, and the runner takes one statement a file (`tools/migrate/README.md`) (revision 2026-12-28, #201) | 1 |
+| Federal income tax: 2026's brackets and standard deductions, single and joint | Rev. Proc. 2025-32 §§4.01 and 4.14 | A group of migration files per tax year, likewise: a year fills two tables | 1 |
 | California's tax on its own prizes: none | Gov. Code §8880.68 | The math has no state step; the notice says so | 1 |
 | Winning numbers, each draw's payouts per tier in California, the current jackpots, and California-only games | California's stopgap: the JSON calottery.com's own pages load (`/api/DrawGameApi/...`) | The service's daily job, behind its switch, off by default (5). The JSON's shape is read first, by a spike | 3 |
 | Today's jackpot | California's current jackpot, with the switch on | Shown as "today" beside the curve. With the switch off there is none: the user gives a jackpot, and the curve covers the range (3) | 3 |
@@ -96,7 +96,7 @@ Draws are stored only for dates an entered version covers: Powerball from 2015-1
 - Power Play's odds and its $150 million rule held from 2015-10-07. The research read them in the 2022 rules, and found the prize chart unchanged by the amendments of 2016 to 2019.
 - Mega Millions' 2017 annuity terms are in the 2020 rules' Rule 30.
 
-**Entering the next rule change:** a game's change of rules is a migration with the new version, before its first draw. Until then, the stopgap refuses that draw as invalid (5), which stops it and raises the alarm.
+**Entering the next rule change:** a game's change of rules is a group of migration files with the new version, in one PR, before its first draw. Until then, the stopgap refuses that draw as invalid (5), which stops it and raises the alarm.
 
 ### 2. The schema: `svc_lottery`, with the rules' bounds checked by the database
 
@@ -129,7 +129,7 @@ The upper bound, that a draw falls before the next version's first draw, isn't a
 
 **Users** (`migrations/_admin/044` to `047`, after quake watch's 039 to 043):
 - `SVC_LOTTERY` owns the schema, on profile `svc_owner`;
-- `SVC_LOTTERY_APP` is the runtime user, on profile `svc_app_3`: 2 sessions for requests and 1 for the job, in two pools (ADR 0010 as revised).
+- `SVC_LOTTERY_APP` is the runtime user, on profile `svc_app_3`: 2 sessions for requests and 1 for background work, in two pools (ADR 0010 as revised), each with a minimum of 0. The background pool reads the rules from slice 1 (below), and also runs the job from slice 3 (revision 2026-12-28, #201).
 
 Passwords come as `MIG_SVC_LOTTERY_PASSWORD_FILE` and `MIG_SVC_LOTTERY_APP_PASSWORD_FILE`.
 
@@ -144,7 +144,9 @@ Passwords come as `MIG_SVC_LOTTERY_PASSWORD_FILE` and `MIG_SVC_LOTTERY_APP_PASSW
 | `ticket_counts` | `select, insert, update` |
 | `ticket_results` | `select, insert, update, delete` |
 
-**The rules are cached in the service:** read at start, then every 10 minutes, keeping the last good copy if a read fails. A request then needs no session for the rules. A new version lands by migration within 10 minutes, ahead of its first draw. *Considered:* reading them per request, a session for every public read.
+**The rules and the tax tables are cached in the service, together:** read at start, then every 10 minutes, through the background pool, keeping the last good copy if a read fails. A request then needs no session for the rules, so in slice 1 no request takes a session. A new version lands by migration within 10 minutes, ahead of its first draw. *Considered:* reading them per request, a session for every public read.
+
+**At start, they're read before the service listens,** retried for up to 60 s. If they still can't be read, the service exits 1, for its restart policy to start it again. A service that listens has its rules (revision 2026-12-28, #201).
 
 ### 3. The math
 
@@ -162,7 +164,7 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 - N = 0 is no one else winning: the upper bound, and the default. The answer says which N it used. The screen offers a few round values, 10, 50 and 200 million, labeled as illustrations (slice 2).
 
 **The jackpot as a curve:** the expected value per dollar over the advertised jackpot, between a given minimum and maximum, at up to 100 points.
-- The set prizes' term doesn't depend on the jackpot, so each point computes only the jackpot's.
+- The set prizes' term takes one of two values: with Power Play's 10X in play, at an advertised jackpot up to `ten_x_max_cents`, and without it. Each is computed once, and each point uses the one for its jackpot, then computes the jackpot's term (revision 2026-12-28, #201). Without Power Play the two are the same.
 - **The break-even jackpot,** where a play returns its price, is found by bisection to $100,000, before and after tax, if it falls within the range.
 
 **Cash against annuity:** the advertised jackpot A is the annuity.
@@ -209,13 +211,23 @@ The query parameters, each a declared integer, number, boolean, date or enum, wi
 | `option` | `power-play` or `megaplier` | none |
 | `filing` | `single` or `joint` | `single` |
 | `income` | integer dollars, 0 to 10,000,000: optional, exact | 0 |
-| `min_jackpot`, `max_jackpot` | integer dollars, as `jackpot` | 20,000,000 and 2,000,000,000. A starting jackpot isn't stored: the groups change it without a rule change |
+| `min_jackpot`, `max_jackpot` | integer dollars, as `jackpot`, and `min_jackpot` at most `max_jackpot` (checked by the service, as `cash`) | 20,000,000 and 2,000,000,000. A starting jackpot isn't stored: the groups change it without a rule change |
 | `points` | integer, 2 to 100 | 50 |
+
+**Each route's parameters** (revision 2026-12-28, #201):
+- `/games`: none;
+- `/games/{game}`: `on`;
+- `/value`: `on`, `jackpot`, `cash`, `rate`, `tickets`, `option`, `filing`, `income`;
+- `/curve`: `/value`'s without `jackpot` and `cash`, and with `min_jackpot`, `max_jackpot` and `points`;
+- `/payout`: `on`, `jackpot`, `cash`, `rate`, `winners`, `filing`, `income`.
+
+The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most`, `{cash: jackpot}` on `/value` and `/payout` and `{min_jackpot: max_jackpot}` on `/curve`, so the conformance suite checks them.
 
 - **Money is in dollars,** as JSON numbers. Expected values are fractions of a cent; prices and prizes are whole dollars.
 - **Other income travels in the query,** so the screen sends it to the API but never writes it into its own address. The gateway logs no request paths. Slice 2's ADR states the rule.
-- **The contract has no nullable fields and no unions** (`oneOf`), both untried (ADR 0008, Open). The jackpot tier has no `prize` field. A break-even outside the range has no `break_even` field.
-- **An unknown game answers 404** with the error shape. **An option the version doesn't have answers 400.** **Every other path answers 401,** as ADR 0020's services do.
+- **The service never logs a query's values:** a refusal logs the parameter and the rule it broke (revision 2026-12-28, #201).
+- **The contract has no nullable fields and no unions** (`oneOf`), both untried (ADR 0008, Open). The jackpot tier has no `prize` field. A break-even outside the range has no `break_even` field. A payout whose equal rate falls outside 0–30% leaves that rate's field out in the same way (revision 2026-12-28, #201).
+- **An unknown game answers 404** with the error shape, **and so does an `on` before the game's first entered version** (revision 2026-12-28, #201). **An option the version doesn't have answers 400,** as do `cash` above `jackpot` and `min_jackpot` above `max_jackpot`. The order holds for the values in effect, defaults included: a `max_jackpot` alone below the default `min_jackpot` is refused too. **Every other path answers 401,** as ADR 0020's services do.
 - **`Cache-Control: public, max-age=300`.** The answers change only with the rules.
 - **`PUBLIC_READS`** gains `lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout`, five exact patterns. Not `lottery=/games/*/*`, which would make public any later route under a game. Slice 3 adds `lottery=/games/*/draws`.
 - **No token check in slice 1,** as quake watch's first slice: nothing served needs one.
@@ -321,12 +333,18 @@ In the shell, with scripts off, in every embed, and above the numbers:
 | `migrations/svc_lottery/` | games, rule versions, tiers, options, tax tables, their grants, and the rows | draws, `feed_state` and California's tables (3); tickets, counts, results (4) |
 | `.github/dependabot.yml` | docker `/services/lottery`; pip `/services/lottery` and `/services/lottery/gen` | |
 | `tools/release/images.json` | `lottery`, `build_contexts: contract=contracts/lottery`, with its paths | `app` and `app-render` gain `contract-lottery` (2) |
+| `tools/release/test_changed.py` | a case for the lottery's image and its paths, as quake watch's | |
 | `compose.yaml`, `deploy/release/compose.yaml` | `lottery`: read-only, `cap_drop: [ALL]`, user 10001, the health check; migrate's two password files; `SERVICES` and `PUBLIC_READS` | the stopgap's switch, off, and its address; local `lottery-feed` (3) |
 | `infra/vault.tf` | `db-svc-lottery-owner`, `db-svc-lottery-runtime` in `vm_secret_names`; Vault generates them (ADR 0013) | |
 | `.github/workflows/ci.yaml` | a `lottery` job (test stage, database test, image, conformance), its path filter, and `ci`'s `needs` | `app`'s filter gains `contracts/lottery/` (2) |
 | `tools/conformance/services/lottery.yaml` | the service under the suite | |
+| `tools/conformance/suite/` | required query parameters sent on every call, and the pairs of `x-namuroh-at-most` (ADR 0008) | |
+| `tools/browser/test_app.py` | the five public reads through the gateway, as quake watch's | |
 | `tools/stack.sh` | starts the lottery | |
-| `tools/migrate/restore_check.py` | the drill signs in as `SVC_LOTTERY_APP` | |
+| `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `select` on the seven tables | |
+| `tools/migrate/restore_check.py` | the restore test signs in as `SVC_LOTTERY_APP` | |
+| `deploy/deployer/drill.py`, `drill.sh`, `test_drill.py` | the drill reads the lottery's two database secrets, signs in as the copy's `SVC_LOTTERY_APP`, and checks its object grants against the backup's | |
+| `deploy/README.md` | the two database secrets in its table, the drill's checks, and a check after a deploy | |
 | `deploy/deployer/backup-age.sh`, `infra/alerts.tf` | | `feed-status` and the alarms (3, 4) |
 | The VM's egress allow list (ADR 0021) | | before the switch is first on in production (3) |
 | `services/app/` | | `/lottery`, in `APP_ROUTES` and pre-rendered (2); already reserved in the pages contract |
@@ -338,7 +356,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
    - The four rule versions and 2026's tax tables, entered by hand;
    - `GET /games`, `/games/{game}`, `/value`, `/curve`, `/payout`, through the gateway with no token;
    - the helper package and Python's platform, as the revised ADR 0008 says;
-   - the database test of the constraints and grants; the conformance suite, with its four new checks (the `5.0` check lands with quake watch's fix, a follow-up PR: ADR 0008);
+   - the database test of the constraints and grants; the conformance suite, with its four new checks (all four built, the `5.0` check with quake watch's fix in #279: ADR 0008), and its required and paired query parameters (ADR 0008, revision 2026-12-28);
    - the drill's check; both compose files; CI.
 
    Done when production answers `/api/lottery/games/powerball/value?jackpot=…` and the restore drill passes with the new schema.
