@@ -23,7 +23,7 @@ from urllib.parse import urlencode
 import pytest
 
 import issuer
-from contract import Contract, valid_value, validator
+from contract import Contract, valid_value, validator, wire
 
 ENV = os.environ
 CONTRACT = Contract(Path(ENV["CONTRACT_DIR"]))
@@ -77,14 +77,30 @@ def ensure(op) -> None:
     assert 200 <= r.status < 300, f"making {writer.path} for {op.name}: {r.status} {r.raw[:200]!r}"
 
 
+def url(op, params: dict | None = None, query: list[tuple[str, str]] | None = None,
+        without: str | None = None) -> str:
+    """Where a request for an operation goes. Every request the suite sends
+    gets its address here, so a required query parameter is on all of them,
+    with its example, and each check breaks one rule alone (ADR 0008, revised
+    2026-12-28): unless query gives it a value, or without names it.
+    Path parameters are the contract's examples, unless params gives others.
+    query is (name, value) pairs, so one can be given twice."""
+    given = {name for name, _ in query or []}
+    pairs = [(p.name, wire(p.example)) for p in op.query.values()
+             if p.required and p.name != without and p.name not in given]
+    pairs += query or []
+    return ENV["TARGET_URL"] + op.concrete(**(params or {})) + ("?" + urlencode(pairs) if pairs else "")
+
+
 def call(op, token: str | None = None, body=..., header: str | None = None,
          params: dict | None = None, conditional: dict | None = None,
-         query: list[tuple[str, str]] | None = None, chunked: bool = False) -> Response:
+         query: list[tuple[str, str]] | None = None, without: str | None = None,
+         chunked: bool = False) -> Response:
     """Sends one request for an operation. body=... sends a valid body when the
     operation takes one; a token is sent as a bearer token unless header says how.
-    Path parameters are the contract's examples, unless params gives others;
-    query parameters are sent only when query gives them, as (name, value)
-    pairs, so one can be given twice.
+    params, query and without say what the address holds beside the contract's
+    examples (url()): an optional query parameter is sent only when query
+    gives it, a required one always, unless without names it.
     A conditional write sends what lets it go ahead (conditions()), and a
     DELETE on its example path first makes that exist (ensure()), so each
     call has something to delete; unless `conditional` gives the headers to
@@ -106,8 +122,7 @@ def call(op, token: str | None = None, body=..., header: str | None = None,
         # chunk for each item.
         half = len(data) // 2
         data = [data[:half], data[half:]]
-    url = ENV["TARGET_URL"] + op.concrete(**(params or {})) + ("?" + urlencode(query) if query else "")
-    req = urllib.request.Request(url, data=data, method=op.method.upper())
+    req = urllib.request.Request(url(op, params, query, without), data=data, method=op.method.upper())
     if data is not None:
         req.add_header("Content-Type", "application/json")
     for name, value in headers.items():

@@ -19,6 +19,7 @@ import os
 import sys
 import time
 import uuid
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,7 +42,10 @@ def new_key(kid: str, folder: Path = KEYS_DIR) -> rsa.RSAPrivateKey:
     return key
 
 
+@lru_cache
 def load_key(kid: str, folder: Path = KEYS_DIR) -> rsa.RSAPrivateKey:
+    """A key by its ID, read once: it never changes, and reading it checks it,
+    which takes far longer than signing a token."""
     return serialization.load_pem_private_key((folder / f"{kid}.pem").read_bytes(), password=None)
 
 

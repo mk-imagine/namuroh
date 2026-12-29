@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from conftest import CONTRACT, ENV, WITH_BODY, call, conforms, ids, token
+from conftest import CONTRACT, WITH_BODY, call, conforms, ids, token, url
 from contract import broken_bodies, valid_value, zero_fractions
 
 CASES = [(op, name, body) for op in WITH_BODY for name, body in broken_bodies(CONTRACT, op.request).items()]
@@ -23,7 +23,7 @@ def test_broken_body_400(op, name, body):
 
 
 def raw(op, data: bytes):
-    req = urllib.request.Request(ENV["TARGET_URL"] + op.path, data=data, method=op.method.upper())
+    req = urllib.request.Request(url(op), data=data, method=op.method.upper())
     req.add_header("Authorization", f"Bearer {token()}")
     req.add_header("Content-Type", "application/json")
     try:

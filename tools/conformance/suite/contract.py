@@ -1,7 +1,8 @@
 """Reads a service's contract (ADR 0008): its operations from openapi.yaml, and
 its shapes from contract.json. Builds a valid body for each request schema,
 and bodies that break it, one rule at a time; likewise for path and query
-parameters, whose valid values are the contract's examples."""
+parameters, whose valid values are the contract's examples, and for the order
+of two query parameters, which the operation's x-namuroh-at-most gives."""
 
 from __future__ import annotations
 
@@ -26,6 +27,9 @@ class Param:
     schema: dict              # resolved: validates on its own, $refs into contract.json included
     example: object           # as the contract gives it: a query parameter's may be a number,
                               # or None, when the contract gives a query parameter none
+    required: bool = False
+    default: object = None    # its schema's, which the service uses when the request leaves
+                              # it out; None for none, and for a required one, never left out
 
 
 @dataclass
@@ -40,6 +44,8 @@ class Operation:
     params: dict = field(default_factory=dict)   # path parameter name -> Param
     query: dict = field(default_factory=dict)    # query parameter name -> Param
     headers: set = field(default_factory=set)    # header parameters' names, in lower case
+    at_most: dict = field(default_factory=dict)  # x-namuroh-at-most: a query parameter's name ->
+                                                 # the name of the one it may not exceed
 
     @property
     def statuses(self) -> set[int]:
@@ -58,6 +64,15 @@ class Operation:
     def conditional(self) -> bool:
         """Whether it takes If-Match or If-None-Match: a write made on a version."""
         return bool(self.headers & {"if-match", "if-none-match"})
+
+    def above(self, name: str) -> list[str]:
+        """The query parameters the named one may not exceed, one pair after another."""
+        high = self.at_most.get(name)
+        return [] if high is None else [high, *self.above(high)]
+
+    def below(self, name: str) -> list[str]:
+        """The query parameters that may not exceed the named one."""
+        return [low for low in self.at_most if name in self.above(low)]
 
     @property
     def name(self) -> str:
@@ -132,11 +147,13 @@ class Contract:
                         self.resolve(content["schema"]) if content else None
                 # An empty requirement ({}) lets a caller in with no token.
                 security = op.get("security", default_security)
+                query = self.query_params(path, item, op)
                 out.append(Operation(method, path, request, responses,
                                      secured=bool(security) and all(security),
                                      params=params,
                                      headers=self.header_params(item, op),
-                                     query=self.query_params(path, item, op)))
+                                     query=query,
+                                     at_most=self.at_most(f"{method.upper()} {path}", op, query, responses)))
         return out
 
     def declared(self, item: dict, op: dict, where: str) -> dict[str, dict]:
@@ -152,27 +169,74 @@ class Contract:
     def param(self, path: str, p: dict, need_example: bool = True) -> Param:
         """A parameter with its schema and the example the suite calls it with:
         its example, or else its schema's first; which must keep the schema.
-        A path parameter must have one; an optional query parameter may not,
-        and is then left unchecked, a skip that says so."""
+        A path parameter must have one, and so must a required query
+        parameter, which every call sends; an optional one may not, and is
+        then left unchecked, a skip that says so."""
         name = p["name"]
         schema = self.resolve(p.get("schema", {}))
+        required = p.get("required", False)
+        default = None if required else self.target(schema).get("default")
         example = p.get("example")
         if example is None:
             example = (self.target(schema).get("examples") or [None])[0]
         if example is None and not need_example:
-            return Param(name, schema, None)
+            return Param(name, schema, None, required, default)
         if example is None:
             raise ValueError(f"{path}: {p['in']} parameter {name!r} needs an example (its example, "
                              "or its schema's examples), which the suite calls the operation with")
         errors = [e.message for e in validator(schema).iter_errors(example)]
         if errors:
             raise ValueError(f"{path}: {name!r}'s example {example!r} breaks its schema: {errors}")
-        return Param(name, schema, example)
+        return Param(name, schema, example, required, default)
 
     def query_params(self, path: str, item: dict, op: dict) -> dict[str, Param]:
         """The operation's query parameters, each with its schema and example."""
         return {name: self.param(path, p, need_example=p.get("required", False))
                 for name, p in self.declared(item, op, "query").items()}
+
+    def at_most(self, name: str, op: dict, query: dict[str, Param], responses: dict) -> dict[str, str]:
+        """The operation's x-namuroh-at-most (ADR 0008, revised 2026-12-28): a
+        map from a query parameter to the one it may not exceed. A map the
+        suite can't check is an error in the contract, raised here by name:
+        one on an operation that doesn't list 400, the answer to a broken
+        order; one that names anything but the operation's number and integer
+        query parameters, each with an example; one that goes in a circle; and
+        one the contract's own values break. Its examples are sent together,
+        and each alone, beside the other's default; and a bound no value of
+        the other keeps the order with could never be accepted."""
+        def wrong(why: str) -> ValueError:
+            return ValueError(f"{name}: x-namuroh-at-most {why}")
+
+        pairs = op.get("x-namuroh-at-most", {})
+        if not isinstance(pairs, dict):
+            raise wrong(f"must map a query parameter to the one it may not exceed, not be {pairs!r}")
+        if pairs and 400 not in responses:
+            raise wrong("needs the operation to list 400, the answer to a broken order")
+        for p in [p for pair in pairs.items() for p in pair]:
+            if not isinstance(p, str) or p not in query:
+                raise wrong(f"names {p!r}, which isn't one of the operation's query parameters")
+            kind = self.target(query[p].schema).get("type")
+            if kind not in ("number", "integer"):
+                raise wrong(f"names {p!r}, whose type is {kind}, not number or integer")
+            if query[p].example is None:
+                raise wrong(f"names {p!r}, which needs an example (its example, or its schema's examples)")
+        for low, high in pairs.items():
+            chain = [low]
+            while high is not None:
+                chain.append(high)
+                if high in chain[:-1]:
+                    raise wrong(f"goes in a circle: {' at most '.join(chain)}")
+                high = pairs.get(high)
+        for low, high in pairs.items():
+            lo, hi = query[low], query[high]
+            lo_rules, hi_rules = self.target(lo.schema), self.target(hi.schema)
+            values = [((why, a), (other, b)) for why, a in (("example", lo.example), ("default", lo.default))
+                      for other, b in (("example", hi.example), ("default", hi.default))]
+            values += [((bound, lo_rules.get(bound)), (bound, hi_rules.get(bound))) for bound in ("minimum", "maximum")]
+            for (why, a), (other, b) in values:
+                if a is not None and b is not None and a > b:
+                    raise wrong(f"says {low} is at most {high}, but {low}'s {why}, {a}, is over {high}'s {other}, {b}")
+        return pairs
 
     def header_params(self, item: dict, op: dict) -> set[str]:
         """The names of the operation's header parameters, or else the path item's."""
@@ -431,6 +495,93 @@ def lenient_spellings(contract: Contract, param: Param) -> dict[str, str]:
     return {name: value for name, value in spellings.items() if good.is_valid(float(value))}
 
 
+def nearest(contract: Contract, param: Param, value, direction: int):
+    """The parameter's example when that is at least the value (direction 1)
+    or at most it (-1), else the nearest value that is: the value itself, for
+    an integer rounded that way, and within the parameter's own range."""
+    if (param.example - value) * direction >= 0:
+        return param.example
+    rules = contract.target(param.schema)
+    if rules["type"] == "integer":
+        value = math.ceil(value) if direction > 0 else math.floor(value)
+    bound = rules.get("maximum" if direction > 0 else "minimum")
+    if bound is not None and (value - bound) * direction > 0:
+        value = bound
+    if not validator(param.schema).is_valid(value):
+        raise ValueError(f"the suite can't build a {param.name} that keeps the order: {value!r} breaks its schema")
+    return value
+
+
+def beside(contract: Contract, op: Operation, name: str, value: str) -> list[tuple[str, str]]:
+    """A query parameter's value, as the query string carries it, with one for
+    each parameter x-namuroh-at-most puts it in order with, so the order holds
+    and the value is all the request may break. Each of the others is its
+    example, or, where that breaks the order, the nearest value that keeps it
+    (nearest()): the same number, when its range has it, since "at most" takes
+    an equal. Text that isn't a number leaves them their examples. A value
+    past a bound the two share has no such other, and goes with that bound: no
+    value could be accepted there, so the two rules can't be told apart."""
+    try:
+        read = float(value)
+    except ValueError:
+        read = math.nan
+    if math.isnan(read):
+        read = op.query[name].example
+    elif read.is_integer():
+        read = int(read)   # so an equal is spelled the same: 100, not 100.0
+    return [(name, value),
+            *((p, wire(nearest(contract, op.query[p], read, 1))) for p in op.above(name)),
+            *((p, wire(nearest(contract, op.query[p], read, -1))) for p in op.below(name))]
+
+
+def out_of_order(contract: Contract, op: Operation) -> dict[str, list[tuple[str, str]]]:
+    """For each pair of x-namuroh-at-most, the two in the wrong order, as the
+    query string carries them, named for what is wrong. Each is valid by
+    itself, and just past the other's example where its range allows, so only
+    the order refuses them. The order holds for the values in effect, so when
+    the contract gives one of the two a default, the other is also sent alone,
+    just past that."""
+    def past_by_one(param: Param, value, direction: int):
+        if contract.target(param.schema)["type"] == "integer":
+            return math.floor(value) + 1 if direction > 0 else math.ceil(value) - 1
+        return past(value, direction)
+
+    def valid(param: Param, value) -> bool:
+        return validator(param.schema).is_valid(value)
+
+    out = {}
+    for low, high in op.at_most.items():
+        lo, hi = op.query[low], op.query[high]
+        ends = contract.target(lo.schema).get("maximum"), contract.target(hi.schema).get("minimum")
+        for a, b in ((past_by_one(lo, hi.example, 1), hi.example), (lo.example, past_by_one(hi, lo.example, -1)), ends):
+            if valid(lo, a) and valid(hi, b) and a > b:
+                out[f"{low} over {high}"] = [(low, wire(a)), (high, wire(b))]
+                break
+        else:
+            raise ValueError(f"{op.name}: x-namuroh-at-most says {low} is at most {high}, but no valid {low} "
+                             f"is over a valid {high}, so the suite can't break the order")
+        if hi.default is not None and valid(lo, value := past_by_one(lo, hi.default, 1)):
+            out[f"{low} over {high}'s default"] = [(low, wire(value))]
+        if lo.default is not None and valid(hi, value := past_by_one(hi, lo.default, -1)):
+            out[f"{high} under {low}'s default"] = [(high, wire(value))]
+    return out
+
+
+def outside_enum(contract: Contract, param: Param) -> dict[str, str]:
+    """A value a query parameter's enum doesn't have, which breaks only that:
+    a string's example in the other case first, since a service that ignores
+    case takes it too. It is all the suite sends to break such a parameter: a
+    value that breaks another of its rules is outside its enum as well."""
+    values, ex = contract.target(param.schema)["enum"], param.example
+    tries = (ex.swapcase(), ex + "x", "x" + ex, ex[:-1]) if isinstance(ex, str) else \
+        () if isinstance(ex, bool) else (max(values) + 1, min(values) - 1)
+    loose = validator(_without(contract, param.schema, "enum"))
+    for value in tries:
+        if value not in values and loose.is_valid(value):
+            return {"outside its enum": wire(value)}
+    raise ValueError(f"the suite can't break {param.name}'s enum {values}")
+
+
 def broken_query(contract: Contract, param: Param) -> dict[str, str]:
     """Values that break a query parameter's schema, one rule each, named for
     the rule, as the query string carries them. A query value is text, so the
@@ -438,8 +589,11 @@ def broken_query(contract: Contract, param: Param) -> dict[str, str]:
     for a number, an integer for an integer. A number or an integer is also
     sent `NaN`, which Rust's and Python's float parsers read, and spellings
     JSON doesn't write (lenient_spellings()); a string with a pattern, its
-    example with a final newline (final_newline())."""
+    example with a final newline (final_newline()). A parameter with an enum
+    is sent a value outside it, and no other (outside_enum())."""
     rules = contract.target(param.schema)
+    if "enum" in rules:
+        return outside_enum(contract, param)
     kind = rules.get("type")
     ex = param.example
     out: dict[str, tuple[object, str]] = {}   # name -> (the value read, the rule it breaks)
@@ -470,6 +624,10 @@ def broken_query(contract: Contract, param: Param) -> dict[str, str]:
                 stamp = re.sub(r"(Z|[+-]\d\d:\d\d)$", "", ex, flags=re.IGNORECASE)
                 if stamp != ex:
                     out["a time with no offset"] = (stamp, "format")
+        if rules.get("format") == "date":
+            out["an impossible date"] = (ex[:4] + "-02-30", "format")
+            out["a date with a time"] = (ex + "T00:00:00Z", "format")
+            out["a date with another separator"] = (ex.replace("-", "/"), "format")
         if "pattern" in rules:
             loose = validator(_without(contract, param.schema, "pattern"))
             strict = validator(param.schema)
