@@ -9,9 +9,10 @@ apply-check.sh after the real migrations, in the runner's image:
 4. the import brings back the schemas, each with its own record; its only
    errors are ORA-31684, one per service user the admin folder made;
 5. the copy matches the backup's fingerprint, and whoami's, the pages
-   service's and quake watch's runtime users sign in: whoami's adds and
-   reads a note, pages' reads and writes a page, quake watch's reads and
-   writes quakes and feed_state (each rolled back), and none can touch its
+   service's, quake watch's and the lottery's runtime users sign in:
+   whoami's adds and reads a note, pages' reads and writes a page, quake
+   watch's reads and writes quakes and feed_state (each rolled back), the
+   lottery's reads its rules and can't write them, and none can touch its
    schema's migration history (#224);
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
@@ -224,6 +225,31 @@ try:
         history_refused(c, "quake watch's", "svc_quakes")
 except oracledb.DatabaseError as e:
     check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
+
+# The lottery's runtime user: its object grants came back with the schema
+# (svc_lottery/008 to 014). They only read, so a write lacks the privilege.
+# A count, which needs no rows: the rules come with later migrations.
+try:
+    with oracledb.connect(user="svc_lottery_app", password=ENV["MIG_SVC_LOTTERY_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
+        with c.cursor() as cur:
+            cur.execute("select count(*) from svc_lottery.rule_versions")
+            check(True, "the lottery's runtime user signs in to the copy and reads rule_versions"
+                        f" ({cur.fetchone()[0]} rows)")
+            for what, sql in (("insert into", "insert into svc_lottery.tiers (version_id, white, special, rank)"
+                                              " values (0, 5, 1, 1)"),
+                              ("update", "update svc_lottery.tiers set rank = 1"),
+                              ("delete from", "delete from svc_lottery.tiers")):
+                try:
+                    cur.execute(sql)
+                    check(False, f"the lottery's runtime user can't {what} tiers in the copy: it could")
+                except oracledb.DatabaseError as e:
+                    first = str(e).splitlines()[0]
+                    check(first.startswith("ORA-41900"),
+                          f"the lottery's runtime user can't {what} tiers in the copy: {first}")
+            c.rollback()
+        history_refused(c, "the lottery's", "svc_lottery")
+except oracledb.DatabaseError as e:
+    check(False, f"the lottery's runtime user signs in to the copy and reads: {str(e).splitlines()[0]}")
 
 again = migrate("apply")
 check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",

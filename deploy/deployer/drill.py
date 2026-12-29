@@ -13,9 +13,11 @@ python-oracledb and the migrations:
       fingerprint the copy with the nightly job's own function, sign in as
       whoami's runtime user and write a row, as the pages service's and read
       its pages and write one, uncommitted, as quake watch's and read its
-      quakes and feed state and update the latter, uncommitted, with its
-      object grants named against the backup's; and last, a full migration
-      run must find nothing to apply (#52).
+      quakes and feed state and update the latter, uncommitted, and as the
+      lottery's and read its rules, which it must be refused to change, with
+      quake watch's and the lottery's object grants named against the
+      backup's; and last, a full migration run must find nothing to apply
+      (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
       with a random password, add a temporary password-login client, sign
@@ -138,6 +140,8 @@ RUNNER_SECRETS = {
     "MIG_SVC_PAGES_APP_PASSWORD_FILE": "db-svc-pages-runtime",
     "MIG_SVC_QUAKES_PASSWORD_FILE": "db-svc-quakes-owner",
     "MIG_SVC_QUAKES_APP_PASSWORD_FILE": "db-svc-quakes-runtime",
+    "MIG_SVC_LOTTERY_PASSWORD_FILE": "db-svc-lottery-owner",
+    "MIG_SVC_LOTTERY_APP_PASSWORD_FILE": "db-svc-lottery-runtime",
     "MIG_BACKUP_DUMP_PASSWORD_FILE": "db-backup-dump",
     "MIG_BACKUP_DUMP_VERSION_FILE": "db-backup-dump.version",
     "MIG_KEEPALIVE_PASSWORD_FILE": "db-keepalive",
@@ -211,6 +215,17 @@ def compare(source: dict, copy: dict) -> None:
 def object_grants(fingerprint: dict, grantee: str) -> list[str]:
     """A fingerprint's object grants to one user (_admin/038), in order."""
     return sorted(g for g in fingerprint.get("object grants") or [] if g.split("|")[0] == grantee)
+
+
+def refused(cur, sql: str, *codes: str) -> tuple[bool, str]:
+    """Whether the database refuses SQL with one of CODES, and what it said.
+    Any other error isn't that refusal, so it doesn't count as one."""
+    try:
+        cur.execute(sql)
+    except Exception as e:
+        first = (str(e).splitlines() or [""])[0]
+        return first.startswith(codes), first
+    return False, "it wasn't refused"
 
 
 def newest_dump(objects: dict) -> str | None:
@@ -357,11 +372,13 @@ def restore(work: Path) -> None:
         copy = json.loads(cur.callfunc("db_backup.fingerprint", oracledb.DB_TYPE_CLOB, []).read())
         cur.execute("revoke inherit privileges on user admin from db_backup")
         compare(source, copy)
-        # compare() covers every object grant; quake watch's runtime user's,
-        # by name, as they're all it has (svc_quakes/005, 006; #224).
-        want, got = object_grants(source, "SVC_QUAKES_APP"), object_grants(copy, "SVC_QUAKES_APP")
-        check(bool(want) and got == want,
-              f"the copy's object grants to SVC_QUAKES_APP match the backup's ({len(got)}; backup {len(want)})")
+        # compare() covers every object grant; quake watch's and the lottery's
+        # runtime users', by name, as they're all each has (svc_quakes/005,
+        # 006; svc_lottery/008 to 014; #224).
+        for user in ("SVC_QUAKES_APP", "SVC_LOTTERY_APP"):
+            want, got = object_grants(source, user), object_grants(copy, user)
+            check(bool(want) and got == want,
+                  f"the copy's object grants to {user} match the backup's ({len(got)}; backup {len(want)})")
 
     try:
         with connect("SVC_WHOAMI_APP", secret(work, "db-svc-whoami-runtime"), dsn, tries=1) as conn:
@@ -404,6 +421,31 @@ def restore(work: Path) -> None:
             conn.rollback()
     except Exception as e:
         check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
+    try:
+        with connect("SVC_LOTTERY_APP", secret(work, "db-svc-lottery-runtime"), dsn, tries=1) as conn:
+            cur = conn.cursor()
+            # Its rules, however many are entered: none is a schema with no
+            # rows yet, not a failure.
+            cur.execute("select count(*) from svc_lottery.rule_versions")
+            check(True, "the lottery's runtime user signs in to the copy and reads rule_versions"
+                        f" ({cur.fetchone()[0]} rows)")
+            # And nothing more. A write to a table it only reads lacks the
+            # privilege, ORA-41900, or ORA-01031 as older versions say it.
+            # The migration history, where it has no grant at all, doesn't
+            # exist to it (#224). Rolled back, so a write that gets through
+            # changes nothing.
+            for what, sql, codes in (
+                    ("write to tiers", "insert into svc_lottery.tiers (version_id, white, special, rank)"
+                                       " values (0, 5, 1, 1)", ("ORA-41900", "ORA-01031")),
+                    ("read its migration history", "select count(*) from svc_lottery.schema_migrations",
+                     ("ORA-00942",)),
+                    ("write to its migration history", "insert into svc_lottery.schema_migrations (filename, sha256)"
+                                                       " values ('999_drill.sql', 'x')", ("ORA-00942",))):
+                ok, said = refused(cur, sql, *codes)
+                check(ok, f"the lottery's runtime user can't {what} in the copy: {said}")
+            conn.rollback()
+    except Exception as e:
+        check(False, f"the lottery's runtime user signs in to the copy and reads: {str(e).splitlines()[0]}")
 
     # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
     again = migrate(work, dsn, "apply")

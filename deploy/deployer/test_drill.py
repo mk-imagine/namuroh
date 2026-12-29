@@ -1,5 +1,6 @@
 """The restore drill's offline parts (ADR 0009, #51, #52): the fingerprint
-comparison and one user's object grants, the import's expected errors,
+comparison and one user's object grants, what counts as a statement the
+database refused, the import's expected errors,
 the runner's settings and the secrets drill.sh reads for them, the token
 and signing-key readers, the dump's password version and Vault's secret
 bundle (#169), what each step's container gets, the files root reads and
@@ -71,6 +72,31 @@ class ObjectGrants(unittest.TestCase):
         # A backup taken before _admin/038 has no "object grants" at all.
         self.assertEqual(drill.object_grants({}, "SVC_QUAKES_APP"), [])
         self.assertEqual(drill.object_grants({"object grants": self.GRANTS}, "SVC_NOBODY"), [])
+
+
+class Refused(unittest.TestCase):
+    """What a runtime user must not do counts as refused by the error named
+    alone: any other, such as a table that isn't there, proves nothing."""
+
+    class Cursor:
+        def __init__(self, error: str | None):
+            self.error = error
+
+        def execute(self, sql):
+            if self.error is not None:
+                raise RuntimeError(self.error)
+
+    def test_the_error_named_is_a_refusal(self):
+        said = 'ORA-41900: missing INSERT privilege on "S"."T"'
+        cur = self.Cursor(said + "\nHelp: https://docs.oracle.com/error-help/db/ora-41900/")
+        self.assertEqual(drill.refused(cur, "insert", "ORA-41900", "ORA-01031"), (True, said))
+
+    def test_any_other_error_is_not(self):
+        for error in ("ORA-00942: table or view does not exist", "DPY-4011: the database closed the connection", ""):
+            self.assertEqual(drill.refused(self.Cursor(error), "insert", "ORA-41900", "ORA-01031"), (False, error))
+
+    def test_nor_is_a_statement_that_runs(self):
+        self.assertEqual(drill.refused(self.Cursor(None), "insert", "ORA-41900"), (False, "it wasn't refused"))
 
 
 class Restore(unittest.TestCase):
