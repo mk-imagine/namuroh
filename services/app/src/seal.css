@@ -1,0 +1,13 @@
+/* The site's mark (seal.tsx): a small square seal beside the name, in the
+   place a painter's seal sits beside the signature. 나무로인 carved in a red
+   field, the cuts showing as paper; the tokens color both, so the night's
+   values apply, with no style attribute. */
+@layer components {
+  .seal {
+    flex: none;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+  }
+  .seal-field { fill: var(--color-seal); }
+  .seal-cut { fill: var(--color-on-seal); }
+}

@@ -1,5 +1,6 @@
 import { useLocation } from "preact-iso";
 import { signInHref, signOut } from "./api";
+import { Seal } from "./seal";
 import { isAdmin, useSession } from "./session";
 import "./nav.css";
 
@@ -13,11 +14,7 @@ export function Nav() {
     <header class="site-header">
       <div class="frame">
         <a class="brand" href="/">
-          {/* 나무, "tree": the seal is decoration; the name follows it. */}
-          <span class="seal" aria-hidden="true">
-            <span>나</span>
-            <span>무</span>
-          </span>
+          <Seal />
           namuroh
         </a>
         <nav class="site-nav" aria-label="Site">
