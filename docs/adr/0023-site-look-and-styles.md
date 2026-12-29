@@ -1,6 +1,6 @@
 # ADR 0023: The site's look, and how its styles ship
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-20 by ADR 0024:** `select` in `field.css`, the scripts-off switch in `utilities.css`, a disclaimer and a warning in `notice.css`, the prose styles scoped to stop at a demonstration's slot, and quake watch's wide frame.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-20 by ADR 0024:** `select` in `field.css`, the scripts-off switch in `utilities.css`, a disclaimer and a warning in `notice.css`, the prose styles scoped to stop at a demonstration's slot, and quake watch's wide frame. **Revised 2026-12-29** (proposed and accepted the same day): the seal becomes a carved drawing of 나무로인, inline in the top bar, and the favicon comes from the same drawing.
 **Spike:** site-look. Its tools, stylesheets, the four candidates' tokens and the contrast report (`contrast.json`) are in `spikes/site-look/`; its results are under Evidence below.
 **Revises:** ADR 0018 (the CSP: no inline style either) and ADR 0019 (no `style` attribute in a pre-rendered file).
 **Issue:** #226.
@@ -22,11 +22,28 @@ The spike built four candidates on one architecture: A "Hanji and ink" (seal red
 
 ### The look: candidate D
 
-- **Structure from C:** one interactive color family for links and buttons alike; a thin strip of wongoji (manuscript-paper) squares under the top bar, drawn with CSS gradients; nearly square corners (2px and 4px); a square-cornered seal mark beside the site name, 나무 ("tree") set in cinnabar, as text.
+- **Structure from C:** one interactive color family for links and buttons alike; a thin strip of wongoji (manuscript-paper) squares under the top bar, drawn with CSS gradients; nearly square corners (2px and 4px); a square-cornered seal mark beside the site name. It was 나무 ("tree") set in cinnabar as text; it is now a carved drawing of 나무로인 (revision 2026-12-29, below).
 - **Ground from B:** warm silk paper, and ink-brown text.
 - **Headings from A:** serif, through the `--font-heading` token.
 - **The seal red is the only warm accent:** the seal mark and the focus ring. Links and error notices differ in hue by about 165° (OKLCH), so a link never reads as an error.
 - **No imagery and no clip art:** personality through color, rules, spacing and the seal.
+
+### The seal (revision 2026-12-29)
+
+- **Four characters, 나무로인:** the site's name, 나무로, and 인 (印, "seal"), which completes a seal's four characters as an institution's seal does. Two rows read left to right: 나무 over 로인. The first seal was 나무 alone, set as text.
+- **The letterforms:** strokes of one width with square ends, a round ㅇ, and each syllable stretched to fill its quarter. They follow the plain, modern lettering of the national seal rather than folded seal script. They were drawn on a grid for this site: no font or existing design is copied.
+- **Paper on red:** the letters and a border ring are cut from a red field, so they show as paper.
+- **Carved by hand, once:** each stroke is slightly uneven, with nicked corners. The border has three breaks, stroke edges have nine small bites, and sixteen flecks of paper show in the red. A personal seal is carved, not cast. A generator draws it from a fixed seed, so every build has the same seal.
+- **An inline SVG, colored by the tokens:**
+  - `seal.tsx` renders it in the brand link, before the name, with `aria-hidden="true"`, as the text seal was;
+  - `seal.css` fills the field with `--color-seal` and the cuts with `--color-on-seal`, so the night's values apply, with no `style` attribute;
+  - it replaces the text seal and its outline, at the same size, 2.25rem.
+
+  Inline, it arrives with the page, with scripts off too, and the pre-rendered files carry it.
+- **The favicon is the same drawing:**
+  - `favicon.svg` is a hashed asset linked from `index.html`, so every page and pre-rendered file names it. Its colors are the tokens' values, the night's under `prefers-color-scheme: dark`;
+  - `favicon.ico`, at 16, 32 and 48 px, sits at the root for clients that look there without a link. Today they get the not-found page.
+- **The generator stays in the repository:** `tools/seal/`, with no dependencies, writes the drawing for `seal.tsx`, `favicon.svg` and `favicon.ico`. Its outputs are committed. Redrawing the seal means running it and reviewing what it writes. CI doesn't run it.
 
 ### The palette
 
@@ -142,7 +159,7 @@ Two alternatives were compared, side by side, on the same warm paper, and passed
 ### Markup changes the app needs
 
 - **`Nav`:**
-  - wrapped in `<header class="site-header"><div class="frame">`, with a brand link (`<a class="brand" href="/">`, holding `<span class="seal" aria-hidden="true">` and the name);
+  - wrapped in `<header class="site-header"><div class="frame">`, with a brand link (`<a class="brand" href="/">`, holding the seal and the name). The seal was `<span class="seal" aria-hidden="true">`; it is now `<svg class="seal" aria-hidden="true">` (revision 2026-12-29);
   - the links in `<nav class="site-nav" aria-label="Site"><ul>`, replacing the `·` text separators;
   - the current link marked `aria-current="page"`.
 
@@ -170,6 +187,12 @@ Not shown by the spike:
 - **The heading serif on macOS, Windows, iOS or Android:** the browser image has none of Iowan, Charter, Sitka, Cambria, Georgia or Noto Serif, so the screenshots fall back to Liberation Serif.
 - **The CSP check ran without Caddy.** The browser intercepted requests and served the files with the header. The browser test in #226 runs against the real server.
 
+The seal, 2026-12-29, in Chromium in Docker:
+- **Read at its size:** 나무로인 reads at 36 px in the top bar, light and dark. At 32 and 16 px, as a favicon, it is still a seal, with the letters blurred into their pattern.
+- **Three finishes, side by side:** crisp throughout, crisp letters with an uneven edge and border, and fully carved. At the top bar's size they look nearly alike. Fully carved was decided.
+- **The drawing's size:** 4.0 KB, 1.8 KB gzipped, as whole numbers on a 1000-unit grid, with points within 0.1 unit of a straight line dropped. The drawing as first reviewed was 25 KB. Composited on both headers' colors, the two differ by a mean of 1 to 2.3 levels of 255 at sizes from 36 to 540 px, and no difference shows at 300 px.
+- **Contrast,** with the text seal's colors: the cuts on the field are 5.86 in light and 4.81 in dark; the field is 5.78 against the light header and 3.19 against the dark one.
+
 ## Consequences
 
 - One stylesheet of about a dozen small files, bundled into one hashed file: 11.7 kB, 3.2 kB gzipped.
@@ -181,9 +204,11 @@ Not shown by the spike:
 - **New components** bring their own stylesheet in the `components` layer, statically imported, using tokens only.
 - **Changing the palette, the night or the serif** is a change to `tokens.css` alone.
 - **The demonstrations' shells** (quake watch, the lottery) use the same layout and tokens. Their own styling follows these rules.
+- **The seal (revision 2026-12-29)** adds about 4 KB to each page's HTML, 1.8 KB gzipped, and the same once to the script bundle. A request for `/favicon.ico` finds a file.
 
 ## Open
 
 - Where the brand mark sits on very narrow screens, if the links ever outgrow one wrapped line.
 - A print stylesheet.
+- A home-screen icon (`apple-touch-icon`) and a web manifest, from the same drawing.
 - Forced-colors mode (Windows high contrast): the focus ring and borders use `outline` and `border`, which survive it, but this is untested.

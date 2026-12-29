@@ -28,6 +28,6 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted, revised 2026-12-23 (and by ADR 0019, 2026-12-18; and by ADR 0022, 2026-12-19; and by ADR 0025, 2026-12-22; and by ADR 0018, 2026-12-23) |
 | [0021](0021-outbound-fetches.md) | Fetching outside data from production | quakes | Accepted, revised by ADR 0025, 2026-12-22 |
 | [0022](0022-quake-watch-service.md) | The quake watch service, its fetch and its staleness alarm | quakes | Accepted, revised by ADR 0025, 2026-12-22 |
-| [0023](0023-site-look-and-styles.md) | The site's look, and how its styles ship | site-look | Accepted, revised by ADR 0024, 2026-12-20 |
+| [0023](0023-site-look-and-styles.md) | The site's look, and how its styles ship | site-look | Accepted, revised 2026-12-29 (and by ADR 0024, 2026-12-20) |
 | [0024](0024-quake-watch-screen.md) | Quake watch's screen, its map and its states | quakes-screen | Accepted |
 | [0025](0025-lottery-calculator.md) | The lottery calculator: its data, schema, math and slices | py-service | Accepted, revised 2026-12-29 |
