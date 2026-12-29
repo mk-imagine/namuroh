@@ -3,7 +3,8 @@
 #   test-deps   the crates compiled for clippy and the tests
 #   build-deps  the crates compiled for the release
 #   src         the gateway's code
-#   test        rustfmt, clippy with warnings as errors, and the unit tests
+#   checks      rustfmt, clippy with warnings as errors, and the unit tests
+#   test        the checks' one empty file: CI's and the README's target
 #   build, then the last (default) stage: the service, distroless, non-root
 # Cargo's target folder is never a cache mount (#281). Cargo tells a fresh
 # build by file times, and a cache mount is one folder shared by every build
@@ -34,12 +35,19 @@ FROM scratch AS src
 COPY src/ /src/src/
 COPY testdata/ /src/testdata/
 
-FROM test-deps AS test
+FROM test-deps AS checks
 COPY --from=src /src/ ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fmt --check \
  && cargo clippy --locked --all-targets -- -D warnings \
- && cargo test --locked
+ && cargo test --locked \
+ && touch /checked
+
+# What `docker build --target test` builds: the checks above, and an image of
+# their one empty file. The compiled crates stay in the build cache, so the
+# image store never takes a copy of them.
+FROM scratch AS test
+COPY --from=checks /checked /
 
 FROM build-deps AS build
 COPY --from=src /src/ ./

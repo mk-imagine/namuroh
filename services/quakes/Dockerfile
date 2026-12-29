@@ -10,7 +10,8 @@
 #   build-deps the crates compiled for the release
 #   src        the service's code with freshly generated types, never the
 #              committed copy
-#   test       rustfmt, clippy with warnings as errors, and the unit tests
+#   checks     rustfmt, clippy with warnings as errors, and the unit tests
+#   test       the checks' one empty file: CI's and the README's target
 #   test-db    the database tests (tests/db.rs), run by test-db.sh
 #   build, then the last (default) stage: the service, distroless, non-root
 # Only the src stage's files go into the service: tests/ and testdata/ are
@@ -62,19 +63,26 @@ COPY feed.schema.json /src/
 COPY --from=contract contract.json /src/contract/contract.json
 COPY --from=gen /gen/src/contract.rs /src/src/contract.rs
 
-FROM test-deps AS test
+FROM test-deps AS checks
 COPY --from=src /src/ ./
 COPY tests/ tests/
 COPY testdata/ testdata/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fmt --check \
  && cargo clippy --locked --all-targets -- -D warnings \
- && cargo test --locked
+ && cargo test --locked \
+ && touch /checked
+
+# What `docker build --target test` builds: the checks above, and an image of
+# their one empty file. The compiled crates stay in the build cache, so the
+# image store never takes a copy of them.
+FROM scratch AS test
+COPY --from=checks /checked /
 
 # The database tests, built once here and run by test-db.sh against Oracle
-# Free with the migrations applied. They're #[ignore]d in the test stage,
+# Free with the migrations applied. They're #[ignore]d in the checks stage,
 # which has no database.
-FROM test AS test-db-build
+FROM checks AS test-db-build
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     bin="$(cargo test --locked --no-run --test db 2>&1 | sed -n 's/.*Executable tests\/db\.rs (\(.*\))$/\1/p')" \
  && [ -n "$bin" ] && cp "$bin" /test-db
