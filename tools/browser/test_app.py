@@ -1,9 +1,10 @@
 """The app's checks, signed out (ADR 0018, ADR 0019): pre-rendered files,
 published pages' files, hydration, headers, real 404s, the trailing-slash
 redirect, the admin shell, the split between the app and the gateway at
-Caddy, quake watch's screen (ADR 0024), and what is compressed and what
-isn't (#259). Run by test.sh with test_browser.py's first part; its
-sign-ins are there. Environment: as test_browser.py's.
+Caddy, quake watch's screen (ADR 0024), the stylesheet, the seal and the
+favicons (ADR 0023), and what is compressed and what isn't (#259). Run by
+test.sh with test_browser.py's first part; its sign-ins are there.
+Environment: as test_browser.py's.
 """
 
 import gzip
@@ -611,6 +612,81 @@ def test_stylesheet_with_scripts_off(browser: Browser):
     ctx.close()
 
 
+# The seal's colors as computed, and the tokens they should be, as rgb().
+SEAL_COLORS = """() => {
+    const css = getComputedStyle(document.documentElement);
+    const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+    const fill = (sel) => [...document.querySelectorAll(sel)].map((e) => getComputedStyle(e).fill);
+    return {
+        field: fill(".brand > svg.seal > .seal-field"),
+        cut: fill(".brand > svg.seal > .seal-cut, .brand > svg.seal > .seal-cut > *"),
+        want: { seal: rgb(css.getPropertyValue("--color-seal").trim()), onSeal: rgb(css.getPropertyValue("--color-on-seal").trim()) },
+    };
+}"""
+
+
+def test_seal_in_the_top_bar(browser: Browser):
+    """ADR 0023, revision 2026-12-29: the top bar's seal is an inline SVG,
+    first in the brand link, hidden from assistive technology, so the link
+    reads as the name alone. It arrives with the page, scripts off, in the
+    renderer's files too, at 2.25rem; the tokens color it, light and dark:
+    the field --color-seal, the cuts --color-on-seal."""
+    tokens = {}
+    for scheme in ("light", "dark"):
+        ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False, color_scheme=scheme)
+        page = ctx.new_page()
+        for path in ("/", "/about", "/no-such-page"):
+            page.goto(f"{SITE}{path}")
+            seal = page.locator("header.site-header a.brand > svg.seal")
+            assert seal.count() == 1, (scheme, path)
+            assert seal.get_attribute("aria-hidden") == "true", (scheme, path)
+            assert page.evaluate("document.querySelector('a.brand').firstElementChild.matches('svg.seal')"), path
+            assert page.inner_text("a.brand").strip() == "namuroh", path
+            box, rem = page.evaluate("""() => { const b = document.querySelector('svg.seal').getBoundingClientRect();
+                return [[b.width, b.height], parseFloat(getComputedStyle(document.documentElement).fontSize)]; }""")
+            assert box == [2.25 * rem] * 2, (scheme, path, box, rem)
+            colors = page.evaluate(SEAL_COLORS)
+            tokens[scheme] = want = colors["want"]
+            assert colors["field"] == [want["seal"]] * 2, (scheme, path, colors)
+            assert colors["cut"] and set(colors["cut"]) == {want["onSeal"]}, (scheme, path, colors)
+        ctx.close()
+    # The night's tokens differ from the day's, or the dark pass proved nothing.
+    assert tokens["light"]["seal"] != tokens["dark"]["seal"], tokens
+    assert tokens["light"]["onSeal"] != tokens["dark"]["onSeal"], tokens
+
+
+def test_favicon(browser: Browser):
+    """ADR 0023, revision 2026-12-29: every page and file the app serves,
+    pre-rendered, the renderer's, the not-found file and the admin shell,
+    links the seal as a hashed SVG favicon, which answers as SVG, cached a
+    year like every asset. /favicon.ico, for clients that look there without
+    a link, is the same seal at 16, 32 and 48 px, checked each visit."""
+    ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
+    page = ctx.new_page()
+    hrefs = set()
+    for path in ("/", "/me", "/quakes", "/about", "/no-such-page", "/admin/pages"):
+        page.goto(f"{SITE}{path}")
+        icons = page.eval_on_selector_all('link[rel="icon"]', "els => els.map(e => [e.getAttribute('href'), e.type])")
+        assert len(icons) == 1, (path, icons)
+        href, kind = icons[0]
+        assert re.fullmatch(r"/assets/favicon-[\w-]+\.svg", href or "") and kind == "image/svg+xml", (path, icons)
+        hrefs.add(href)
+    assert len(hrefs) == 1, hrefs
+    r = ctx.request.get(f"{SITE}{hrefs.pop()}")
+    assert r.status == 200 and r.headers["content-type"].split(";")[0] == "image/svg+xml", (r.status, r.headers)
+    assert r.headers["cache-control"] == "public, max-age=31536000, immutable", r.headers
+    assert r.text().startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">'), r.text()[:200]
+
+    r = ctx.request.get(f"{SITE}/favicon.ico")
+    assert r.status == 200, r.status
+    assert r.headers["content-type"] in ("image/vnd.microsoft.icon", "image/x-icon"), r.headers
+    assert r.headers["cache-control"] == "no-cache", r.headers
+    body = r.body()
+    assert body[:6] == b"\0\0\1\0\3\0", body[:6]  # an icon file, three images
+    assert [body[6 + 16 * k] for k in range(3)] == [16, 32, 48], body[:54]
+    ctx.close()
+
+
 # --- Compression (#259) ---------------------------------------------------------
 
 KEYCLOAK = os.environ["KEYCLOAK"]
@@ -689,8 +765,9 @@ def test_app_files_are_compressed():
     script = re.search(r"/assets/index-[\w-]+\.js", home.decode()).group(0)
     sheet = re.search(r"/assets/index-[\w-]+\.css", home.decode()).group(0)
     land = re.search(r"/assets/land-[\w-]+\.svg", quakes.decode()).group(0)
+    icon = re.search(r"/assets/favicon-[\w-]+\.svg", home.decode()).group(0)
     built = {None: None, "identity": None, "gzip": "gzip", "br": "br", BROWSER_ENCODINGS: "br"}
-    for path in (script, sheet, land, "/", "/quakes", "/me", "/admin/pages"):
+    for path in (script, sheet, land, icon, "/", "/quakes", "/me", "/admin/pages"):
         assert_encodings(f"{SITE}{path}", 200, built)
     assert_encodings(f"{SITE}/no-such-page", 404, built)
     published = {None: None, "identity": None, "gzip": "gzip", "zstd": None, BROWSER_ENCODINGS: "gzip"}
