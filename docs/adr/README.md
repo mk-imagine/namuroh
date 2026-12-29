@@ -23,7 +23,7 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
 | [0016](0016-dependency-updates.md) | Dependency updates | playwright-pairing (revision 2026-12-22) | Accepted, revised 2026-12-22 |
 | [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-18 (and by ADR 0018, 2026-12-23) |
-| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-23 (and by ADR 0020, and ADR 0023, 2026-12-19) |
+| [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-23 (and by ADR 0020; and by ADR 0023, 2026-12-19 and 2026-12-29) |
 | [0019](0019-pre-rendering-published-pages.md) | Pre-rendering published pages | prerender | Accepted, revised 2026-12-18 (and by ADR 0020, 2026-12-17, and ADR 0023, 2026-12-19; and by ADR 0024, 2026-12-20) |
 | [0020](0020-pages-service-and-public-reads.md) | The pages service, and public reads through the gateway | none | Accepted, revised 2026-12-23 (and by ADR 0019, 2026-12-18; and by ADR 0022, 2026-12-19; and by ADR 0025, 2026-12-22; and by ADR 0018, 2026-12-23) |
 | [0021](0021-outbound-fetches.md) | Fetching outside data from production | quakes | Accepted, revised by ADR 0025, 2026-12-22 |
