@@ -1,7 +1,7 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201).
-**Spike:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201).
+**Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
 - ADR 0009: the drill checks the lottery's runtime user.
@@ -54,7 +54,8 @@ Undecided were:
 | Winning numbers, each draw's payouts per tier in California, the current jackpots, and California-only games | California's stopgap: the JSON calottery.com's own pages load (`/api/DrawGameApi/...`) | The service's daily job, behind its switch, off by default (5). The JSON's shape is read first, by a spike | 3 |
 | Today's jackpot | California's current jackpot, with the switch on | Shown as "today" beside the curve. With the switch off there is none: the user gives a jackpot, and the curve covers the range (3) | 3 |
 | The cash value | The user, or computed | The given `cash`, or the annuity's present value at a rate: 5% a year by default, labeled as an assumption (3) | 1 |
-| Ticket sales per draw, and winners per tier | No official source | The user gives the number of other tickets; none by default (3) | 1 |
+| Ticket sales per draw | No official source. Estimated from the jackpot, by a formula fitted by hand once a year to LottoReport's published sales (below) | The user's number of other tickets, or else the estimate, labeled as one (3). Only the fitted numbers are entered, by migration; the service never fetches that site (revision 2026-12-29, #201) | 1 |
+| Winners per tier | No official source this service may use | Not used | – |
 | California's pool shares, and how it applies Mega Millions' multiplier | calottery.com alone | Whatever the JSON holds of them is known after the spike; nothing is assumed | 3 |
 
 **With the switch off,** the page shows the base alone: Powerball's and Mega Millions' hand-entered rules, and the curve over the jackpot's size. Nothing from California is fetched or shown.
@@ -86,6 +87,19 @@ A test recomputes each version against the rules' own figures, so a typing slip 
 - its odds from its matrix, against the rules' printed odds;
 - its set prizes' return against the rules' own share of sales: Powerball 15.99%, Mega Millions 22.37% in 2025.
 
+**Sources for ticket sales, as researched 2026-12-29** (revision 2026-12-29, #201). No official source gives national sales per draw. What exists:
+
+| Source | What it holds | How far to trust it | Its terms | Use here |
+|---|---|---|---|---|
+| [LottoReport](https://www.lottoreport.com/salescomparison.htm), a hobby site | US sales and the jackpot for every draw of both games, for over 20 years, up to the last draw | It names no source and has typing slips in dates and figures. A published paper and a preprint rest on it, and estimates from winner counts agree with it (Evidence) | None found, and no robots.txt | **The yearly fit,** read by hand |
+| [The replication package](https://zenodo.org/records/10850867) of Lockwood, Allcott, Taubinsky and Sial (*Review of Economic Studies*, 2024) | LottoReport's sales, by state and in total, February 2010 to March 2020, cleaned | As LottoReport's | CC BY 4.0 | The long trend, and test data that can be kept in the repository, with credit |
+| [Texas Lottery's draw reports](https://www.texaslottery.com/export/sites/lottery/Games/Powerball/draw_sales.html) | Texas sales per draw, both games, about the last six months | Official, unaudited; one state, with no jackpot | No reproduction without written permission | None; a check by eye |
+| Winner counts per tier, on powerball.com's draw pages | National winners of each prize. Divided by the tier's odds, they give the tickets sold | Official; within about 7% for one draw | No reproduction without consent | None; a check by eye |
+| [Lotto Simulation](https://lottosimulation.com/us/how-many-powerball-tickets-are-sold) | Powerball tickets by jackpot band, estimated from winner counts since 2019 | Independent of LottoReport's figures | Not read | A check of LottoReport |
+| La Fleur's | Sales by state, game and week | The industry's standard | Paid, and restricted | None |
+
+Papers on sales against the jackpot: the one above, with sales' logarithm close to linear in the jackpot; [Kim and Skiena (2021)](https://arxiv.org/abs/2101.04242), a quadratic fitted to LottoReport's Powerball sales; [Abrams and Garibaldi (2010)](https://arxiv.org/abs/2507.01993), who warn that no model holds for arbitrarily large jackpots; and [Grote and Matheson's survey](https://hcapps.holycross.edu/hcs/RePEc/hcx/HC1109-Grote-Matheson_LiteratureReview.pdf). A working paper on Mega Millions' $5 price (Hansen, Misra and Singh) is known only from articles about it.
+
 *Not entered yet,* until their figures are checked against a primary source:
 - **Powerball before 2015-10-07** (5 of 59 + 1 of 35). Its earliest verified date is a rules amendment of January 22, 2014. Its prizes were read from a draw page and assigned to tiers by row order.
 - **Mega Millions from 2013-10-22** (5 of 75 + 1 of 15, $1). The Megaplier odds recorded for it look wrong (5X the likeliest).
@@ -108,6 +122,7 @@ Draws are stored only for dates an entered version covers: Powerball from 2015-1
 | `options` | `(version_id, option_id)`: `power-play`, `megaplier` or `multiplier`; `price_cents` (0 when included); `drawn` (Y when drawn per draw, N when assigned per play); `match5_cents` (set when Match 5 pays a fixed amount); `ten_x_max_cents` (the advertised annuity at or below which the 10X is in play) |
 | `option_values` | `(version_id, option_id, multiplier)`: `weight`; `conditional` (Y for Power Play's 10X) |
 | `tax_brackets` | `(tax_year, filing, lower_cents)`: `rate_pct`; and `tax_years` `(tax_year, filing)`: `standard_cents`, `source`, `read_on` |
+| `sales_models` | `(version_id, fitted_to)`: `fitted_from`, `draws` (how many it was fitted to), `base_tickets`, `growth` (per $1 billion of advertised jackpot), `low_factor`, `high_factor`, `largest_jackpot_cents`, `source`, `read_on` (revision 2026-12-29, #201) |
 | `draws` (slice 3) | `(game_id, draw_date)`: `version_id`, `w1`–`w5`, `special`, `fetched_ms`. What else it holds, and the tables for California's payouts per tier, its jackpots and its own games, are designed after the spike reads the JSON (5) |
 | `feed_state` (slice 3) | ADR 0021's fields for the stopgap, and whether it has stopped, and why (5). Its rows are set after the spike |
 | `tickets` (slice 4) | `ticket_id` (identity), `namuroh_uid`, `game_id`, `draw_date`, `version_id`, `w1`–`w5`, `special`, `option_id` and `multiplier` (Mega Millions': from the ticket), `price_cents` (from the version, not typed), `created_ms` |
@@ -137,7 +152,7 @@ Passwords come as `MIG_SVC_LOTTERY_PASSWORD_FILE` and `MIG_SVC_LOTTERY_APP_PASSW
 
 | Table | The runtime user |
 |---|---|
-| `games`, `rule_versions`, `tiers`, `options`, `option_values`, `tax_years`, `tax_brackets` | `select`. Rules change by migration alone |
+| `games`, `rule_versions`, `tiers`, `options`, `option_values`, `tax_years`, `tax_brackets`, `sales_models` | `select`. Rules, and the fitted sales, change by migration alone |
 | `draws` | `select, insert, update`: a draw may be corrected; none is deleted. Slice 3's other tables get their grants with them |
 | `feed_state` | `select, update` |
 | `tickets` | `select, insert, delete` |
@@ -161,11 +176,33 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 **The jackpot, shared:** p_J × E[ share ], where K, the number of other winning tickets, is Poisson with λ = N × p_J, for N other tickets in the draw (Abrams and Garibaldi, 2010).
 - E[ C / (K + 1) ] = C (1 − e^(−λ)) / λ before tax.
 - After tax, the service sums Poisson(k; λ) × net(C / (k + 1)) over k, since tax isn't linear. The sum stops when the remaining tail is under 10^(−12). With N at most 2,000,000,000, that's under 64 terms for every entered version.
-- N = 0 is no one else winning: the upper bound, and the default. The answer says which N it used. The screen offers a few round values, 10, 50 and 200 million, labeled as illustrations (slice 2).
+- **N is the user's number, or else the estimate below.** N = 0 is no one else winning: the upper bound, for a user who asks for it. The answer says which N it used, and whether it was given or estimated (revision 2026-12-29, #201).
+- **The other winners to expect** are λ. **The chance of sharing,** if the play wins, is 1 − e^(−λ). Both are in the answer (revision 2026-12-29, #201).
+
+**The estimated sales** (revision 2026-12-29, #201): tickets = `base_tickets` × e^(`growth` × A), for A the advertised jackpot in billions of dollars.
+- **One model per rule version,** the newest `fitted_to` in use. Entered first, from LottoReport's draws to December 26, 2026:
+
+  | | Fitted to | `base_tickets` | `growth` | 8 draws in 10 fell within | Largest jackpot fitted |
+  |---|---|---|---|---|---|
+  | Powerball, 2021 rules | 310 draws, 2025 and 2026 | 7,700,000 | 1.766 | ×0.76 to ×1.39 | $1.8 billion |
+  | Mega Millions, 2025 rules | 180 draws, since the $5 price | 4,190,000 | 1.325 | ×0.88 to ×1.17 | $980 million |
+
+- **The other two versions have none:** with no `tickets` given, their N is 0, and the answer says so.
+- **It's an estimate, and shown as one:** to three significant figures, with its low and high numbers beside it, from the two factors.
+- **Past the largest jackpot fitted,** the formula goes on, up to 2,000,000,000 tickets, the parameter's own limit, and the answer names the jackpot its data ends at.
+- **It's refitted once a year,** with the tax tables' migration, to the last two years' draws. Players respond less to the same jackpot every year (Evidence), so an old fit overstates sales.
+
+*Considered:*
+- *N = 0 as the default,* as first accepted. It overstates the return most where players look: at $1.5 billion, 87 cents a dollar after tax against an estimated 75.
+- *A quadratic in the jackpot,* as Kim and Skiena fitted. It does as well on recent draws, but it needs a third number, and Powerball's dips at small jackpots.
+- *Kim and Skiena's own coefficients.* They don't say whether their jackpot is the cash or the advertised one. Read as advertised, the formula gives 2 to 7 times the tickets sold at $1 billion and up.
+- *Sales from the jackpot's growth between draws.* It needs each draw's cash value, which slice 3 may bring, and it can't answer for a jackpot the user types.
+- *Fetching LottoReport on a schedule.* It publishes no terms, and a yearly fit doesn't need it.
 
 **The jackpot as a curve:** the expected value per dollar over the advertised jackpot, between a given minimum and maximum, at up to 100 points.
 - The set prizes' term takes one of two values: with Power Play's 10X in play, at an advertised jackpot up to `ten_x_max_cents`, and without it. Each is computed once, and each point uses the one for its jackpot, then computes the jackpot's term (revision 2026-12-28, #201). Without Power Play the two are the same.
-- **The break-even jackpot,** where a play returns its price, is found by bisection to $100,000, before and after tax, if it falls within the range.
+- **N at each point** is the given `tickets`, the same at every point, or else that point's own estimate (revision 2026-12-29, #201).
+- **The break-even jackpot** is the smallest at which a play returns its price, before and after tax, if one falls within the range. With estimated sales the return rises, then falls as sharing outgrows the jackpot, so bisection alone could miss it: the range is scanned in 100 even steps, and the first step that crosses is bisected to $100,000 (revision 2026-12-29, #201).
 
 **Cash against annuity:** the advertised jackpot A is the annuity.
 - Payment k, for k from 0 to 29, is A × (1 + g)^k / Σ_{j=0}^{29} (1 + g)^j. With g = 5%, the sum is 66.4388 and the first payment 1.505% of A. Each payment is rounded down to `annuity_round`.
@@ -180,13 +217,13 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 
 **Limits of the data,** stated with the answers and on the screen:
 - **Picks aren't uniform:** players choose some numbers more than others, so a real jackpot is shared more often than the model says. Abrams and Garibaldi note it: 70–80% of tickets are quick picks.
-- **N is a guess:** no official source gives sales per draw.
+- **N is a guess:** no official source gives sales per draw. The estimate comes from an unofficial site's figures, and at $1 billion and up it was typically off by a factor of 1.6, either way (revision 2026-12-29, #201).
 - **An advertised jackpot is an estimate,** and the final one differs. The cash value, when computed, depends on the assumed rate.
 - **Reserves** take part of the jackpot's share above some sizes. They don't change the expected value of a given jackpot, only how a jackpot grows; the model takes the jackpot as given.
-- **UK plays** share Powerball's jackpot from July 22, 2026. They belong in N, unseen.
+- **UK plays** share Powerball's jackpot from July 22, 2026. They belong in N, unseen, and the estimate leaves them out: LottoReport counts US sales.
 - **California's tiers 2–9,** as above.
 
-**Its cost on the event loop:** bounded by the contract's limits. Without pools: 100 points × at most 64 terms × 7 brackets, under 50,000 operations. Measured in slice 1; over 20 ms, it moves to a thread (ADR 0008, "Python as a server").
+**Its cost on the event loop:** bounded by the contract's limits. Without pools: 100 points × at most 64 terms × 7 brackets, under 50,000 operations. The break-even's scan at most doubles it (revision 2026-12-29, #201). Measured in slice 1; over 20 ms, it moves to a thread (ADR 0008, "Python as a server").
 
 ### 4. The contract: slice 1's routes, all public
 
@@ -194,8 +231,8 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 |---|---|---|
 | `GET /games` | `/api/lottery/games` | Each game, with the version in force today: name, price, matrix, draw days, source, `read_on` |
 | `GET /games/{game}` | `/api/lottery/games/powerball` | The version in force `on` a date (today by default): its tiers with odds and prizes, its options with their values and odds, its annuity terms, source and `read_on`, and its `first_draw` |
-| `GET /games/{game}/value` | `…/value?jackpot=…` | A play's expected value, tier by tier and the jackpot, before and after tax, per dollar; with the assumptions it used |
-| `GET /games/{game}/curve` | `…/curve?max_jackpot=…` | The expected value per dollar over the jackpot, and the break-even jackpots |
+| `GET /games/{game}/value` | `…/value?jackpot=…` | A play's expected value, tier by tier and the jackpot, before and after tax, per dollar; the other winners to expect and the chance of sharing; with the assumptions it used (revision 2026-12-29, #201) |
+| `GET /games/{game}/curve` | `…/curve?max_jackpot=…` | The expected value per dollar over the jackpot, each point with its tickets and chance of sharing, and the break-even jackpots (revision 2026-12-29, #201) |
 | `GET /games/{game}/payout` | `…/payout?jackpot=…` | Cash against annuity: each payment's gross, tax and net, their present value, the cash's net, and the rate at which they're equal |
 
 The query parameters, each a declared integer, number, boolean, date or enum, within ADR 0008's rule 6:
@@ -206,7 +243,7 @@ The query parameters, each a declared integer, number, boolean, date or enum, wi
 | `jackpot` | integer dollars, 1,000,000 to 10,000,000,000: the advertised (annuity) jackpot | required where used |
 | `cash` | integer dollars, 1 to 10,000,000,000, and at most `jackpot` (checked by the service: a schema can't compare two parameters) | the annuity's present value at `rate` |
 | `rate` | number, 0 to 15, percent a year | 5, labeled as an assumption |
-| `tickets` | integer, 0 to 2,000,000,000: the other tickets in the draw | 0 |
+| `tickets` | integer, 0 to 2,000,000,000: the other tickets in the draw | the estimate at the jackpot (3); 0 for a version without one (revision 2026-12-29, #201) |
 | `winners` | integer, 1 to 100 (`payout`) | 1 |
 | `option` | `power-play` or `megaplier` | none |
 | `filing` | `single` or `joint` | `single` |
@@ -227,6 +264,7 @@ The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most
 - **Other income travels in the query,** so the screen sends it to the API but never writes it into its own address. The gateway logs no request paths. Slice 2's ADR states the rule.
 - **The service never logs a query's values:** a refusal logs the parameter and the rule it broke (revision 2026-12-28, #201).
 - **The contract has no nullable fields and no unions** (`oneOf`), both untried (ADR 0008, Open). The jackpot tier has no `prize` field. A break-even outside the range has no `break_even` field. A payout whose equal rate falls outside 0–30% leaves that rate's field out in the same way (revision 2026-12-28, #201).
+- **The answer's sales fields** (revision 2026-12-29, #201): `tickets`; `tickets_from`, one of `given`, `estimated` or `none`; `other_winners`; and `shared_chance`. An estimate adds `tickets_low`, `tickets_high` and `fitted_jackpot_max`, left out otherwise.
 - **An unknown game answers 404** with the error shape, **and so does an `on` before the game's first entered version** (revision 2026-12-28, #201). **An option the version doesn't have answers 400,** as do `cash` above `jackpot` and `min_jackpot` above `max_jackpot`. The order holds for the values in effect, defaults included: a `max_jackpot` alone below the default `min_jackpot` is refused too. **Every other path answers 401,** as ADR 0020's services do.
 - **`Cache-Control: public, max-age=300`.** The answers change only with the rules.
 - **`PUBLIC_READS`** gains `lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout`, five exact patterns. Not `lottery=/games/*/*`, which would make public any later route under a game. Slice 3 adds `lottery=/games/*/draws`.
@@ -353,7 +391,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 ### 10. The slices
 
 1. **The service with hand-entered rules and the math, as public reads.**
-   - The four rule versions and 2026's tax tables, entered by hand;
+   - The four rule versions, 2026's tax tables and the two sales models, entered by hand (revision 2026-12-29, #201);
    - `GET /games`, `/games/{game}`, `/value`, `/curve`, `/payout`, through the gateway with no token;
    - the helper package and Python's platform, as the revised ADR 0008 says;
    - the database test of the constraints and grants; the conformance suite, with its four new checks (all four built, the `5.0` check with quake watch's fix in #279: ADR 0008), and its required and paired query parameters (ADR 0008, revision 2026-12-28);
@@ -364,7 +402,8 @@ In the shell, with scripts off, in every embed, and above the numbers:
    - The notice, with the helpline line;
    - a game picker, a jackpot input with the curve, and the tiers' table;
    - the payout comparison;
-   - other tickets' illustrative values, and other income kept out of the screen's own address (4).
+   - the estimated tickets, which the user can change, with the chance of sharing beside the return; the curve drawn twice, with estimated sales and with no one sharing (revision 2026-12-29, #201);
+   - other income kept out of the screen's own address (4).
 
    It gets its own ADR, as ADR 0024 was quake watch's, for the layout, the chart and what the screen asks for.
 3. **California's stopgap behind its switch, with its alarms, starting with the spike of its JSON.**
@@ -431,6 +470,28 @@ In the shell, with scripts off, in every embed, and above the numbers:
   - **The annuity:** 30 payments rising 5% sum to 66.4388 times the first, which is 1.505% of the jackpot. For a jackpot above about $43 million, even the first payment reaches the 37% bracket.
   - **One draw, shared:** for Powerball of December 19, 2026, an unofficial site counted 8.11 million tickets. A cash value of $26.8 million then gives λ = 0.028, a share of 0.986, and a return of about $0.21 a dollar before tax.
 - **Entering a version** (2026-12-29, Oracle Free 23.26.4, through the runner with `--count-ddl`): multi-row `VALUES`, `insert … select … union all`, `INSERT ALL` and an anonymous PL/SQL block each apply as one statement, a re-run is a no-op, and every checksum holds; two statements in one file are refused. A foreign key holds within one statement. Split over a file per table, a failed later file leaves the version's `rule_versions` row without its tiers, where the cache could read it; a failed block leaves nothing. `INSERT ALL` holds its foreign key only with the parent's `INTO` first, an order Oracle doesn't document, so it isn't used.
+- **Ticket sales against the jackpot** (2026-12-29, from LottoReport's tables for 2021 to 2026, and the replication package for 2010 to 2020) (revision 2026-12-29, #201):
+  - **LottoReport against winner counts:** Lotto Simulation's averages, in millions of tickets a Powerball draw, against LottoReport's. The first starts in 2019, the second in August 2021.
+
+    | Jackpot | From winner counts | LottoReport |
+    |---|---|---|
+    | under $100 million | 10.0 | 9.4 |
+    | $100 to 200 million | 11.9 | 11.0 |
+    | $200 to 500 million | 16.3 | 14.8 |
+    | $500 million to $1 billion | 37.0 | 32.5 |
+    | $1 billion and up | 125.5 | 126.0 |
+  - **The formula, over 836 Powerball draws since August 2021:** a typical miss of a factor of 1.32, the same with a squared term added, 1.33 for a quadratic and 1.51 for a power law. Fitted to two years and tested on the next, it missed by 1.35, 1.26, 1.32 and 1.27 for 2023 to 2026. In 2023, the first year after the first $2 billion jackpot, it predicted about twice the tickets sold at $1 billion and up.
+  - **Players respond less every year:** `growth`, fitted to one year of Powerball at a time, was 4.8 in 2010, 5.0 in 2015, 3.2 in 2019, 2.2 in 2022 and 1.5 in 2026.
+  - **What it does to Powerball's return,** per dollar, for the computed cash value at 5%, single, no other income:
+
+    | Advertised jackpot | Tickets | Other winners | Chance of sharing | Before tax: alone, estimated | After tax: alone, estimated |
+    |---|---|---|---|---|---|
+    | $500 million | 19 million | 0.06 | 6% | 0.55, 0.53 | 0.39, 0.38 |
+    | $1 billion | 45 million | 0.15 | 14% | 0.93, 0.88 | 0.63, 0.60 |
+    | $1.5 billion | 109 million | 0.37 | 31% | 1.32, 1.13 | 0.87, 0.75 |
+    | $2 billion | 263 million | 0.90 | 59% | 1.71, 1.18 | 1.12, 0.79 |
+
+    After tax, a play alone pays back its price from about $1.76 billion. With estimated sales it never does up to $2.04 billion, the largest jackpot so far: the best is 79 cents, near $1.9 billion. At the low end of the estimated sales, the best is 85 cents.
 - **Not established:** California's JSON: its endpoints, fields, formats, sizes and headers. Nothing was read from calottery.com; slice 3's spike reads them.
 
 ## Consequences
@@ -440,6 +501,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 - **The stopgap is against calottery.com's terms** (§12, §16), as decided on 2026-12-17. It stops at the first refusal, block or failed validation, and is switched off on the day permission is refused or a feed is granted. The page then falls back to the base, and stays whole.
 - **Draws, and so the ticket check, depend on the stopgap.** With New York dropped, no other source gives draws: with the switch off, saved tickets wait unchecked.
 - **Each rule change is a migration someone writes before the change's first draw.** A draw no version covers fails validation and stops the stopgap, which raises the alarm.
+- **The sales models need a refit every year,** with the tax tables: LottoReport's tables read by hand, fitted by the script in `spikes/lottery-sales/`, and entered by migration. If the site stops, the last fit stays, with its dates shown (revision 2026-12-29, #201).
 - **The tax tables need a migration every year,** once the IRS publishes the next year's brackets. Until then, the service uses the newest year entered, and says which.
 - **The lottery is the first service to keep personal records others shouldn't see,** beside whoami's notes. Its rules (owner-only SQL, 404, no-store, no logs, deletion, the backups' year) are the pattern for accounts.
 - **The schema's composite keys** carry each version's bounds into every draw and ticket: six columns more a row, so a check constraint can test them.
@@ -450,5 +512,6 @@ In the shell, with scripts off, in every embed, and above the numbers:
 - **Whether California's published payouts feed the expected value,** once their shape is known. Until then, it uses the national amounts.
 - **The stopgap's stored data once the switch is off for good:** whether its rows, and the ticket results drawn from them, are kept or removed.
 - **Permission or a feed from California** (the plan's correct fix): on the day permission is refused or a feed is granted, the switch goes off.
+- **LottoReport's consent:** it states no terms. The service stores only numbers fitted to its figures, and credits it; whether to ask as well is open (revision 2026-12-29, #201).
 - **Older rule versions:** Powerball before 2015-10-07, Mega Millions from 2013-10-22, once their figures are checked.
 - **Removing a user's tickets when the user's account is removed** (Stage 5's accounts).

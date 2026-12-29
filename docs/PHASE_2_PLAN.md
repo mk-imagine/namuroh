@@ -146,7 +146,7 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
   3. California's stopgap behind its switch, with its alarms, starting with the spike of its JSON;
   4. signed-in tickets checked against California's draws.
 - **Stored** with the time each value was fetched and its source.
-- **The math:** expected value per tier, a shared jackpot when several tickets win, lump sum against annuity, and taxes.
+- **The math:** expected value per tier, a shared jackpot when several tickets win, with the tickets in a draw estimated from the jackpot (ADR 0025, 2026-12-29), lump sum against annuity, and taxes.
 - **Signed-in writes:** a user saves games and tickets: the game, the draw date, the numbers, the price paid. After each draw, a job matches every saved ticket to its prize tier, and the user sees what they spent against what they won, beside the expected value for the same tickets.
 - **It exercises** relational data (games, draws, tiers, tickets), constraints and joins, validation against each game's rules in the contract and the database, a job writing derived results for many users, and real computation.
 - **Tickets are visible only to their owner,** never public and not in the admin area, and the owner can delete them.
