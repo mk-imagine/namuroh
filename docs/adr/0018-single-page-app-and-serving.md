@@ -1,6 +1,6 @@
 # ADR 0018: The single-page app, and how it is served
 
-**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out. **Revised 2026-12-17 by ADR 0020:** a service's declared public reads pass the gateway with no sign-in. **Revised 2026-12-19 by ADR 0023:** no inline style either: the site's styles are Vite's hashed stylesheet. **Revised 2026-12-23** (proposed 2026-12-22, accepted 2026-12-23): what is compressed, where, and what never is (#259). The app's files are compressed at build time, published pages per request, and public reads at the gateway; the front door compresses nothing, passes each browser's `Accept-Encoding` on, and adds the `Vary` Keycloak leaves off its gzipped theme files; nothing that depends on the session or the sign-in is compressed. This also revises ADR 0017's front door and ADR 0020's public reads (their answers come back compressed).
+**Status:** Accepted (2026-12-17). Proposed 2026-12-17. **Revised 2026-12-17 by ADR 0019:** pre-rendering at publish time decided (#195). **Revised 2026-12-17** (proposed and accepted the same day): built (#198); `/api/session`'s shape, the group `admin`, the build's stages and contract contexts, sign-out by POST, and home with a notice when signed out. **Revised 2026-12-17 by ADR 0020:** a service's declared public reads pass the gateway with no sign-in. **Revised 2026-12-19 by ADR 0023:** no inline style either: the site's styles are Vite's hashed stylesheet. **Revised 2026-12-23** (proposed 2026-12-22, accepted 2026-12-23): what is compressed, where, and what never is (#259). The app's files are compressed at build time, published pages per request, and public reads at the gateway; the front door compresses nothing, passes each browser's `Accept-Encoding` on, and adds the `Vary` Keycloak leaves off its gzipped theme files; nothing that depends on the session or the sign-in is compressed. This also revises ADR 0017's front door and ADR 0020's public reads (their answers come back compressed). **Revised 2026-12-29 by ADR 0023:** `/favicon.ico` is a file at the root (#292).
 **Spike:** spa-serving. Results in `spikes/spa-serving/README.md`.
 
 ## Context
@@ -21,8 +21,9 @@ Until the revision of 2026-12-23, nothing the site served was compressed (#259):
 **The app's server is its own container:** Caddy's stock image, pinned by digest, serving the built files.
 - A pre-rendered file for the address answers 200: pages, and each route known at build time as a pre-rendered shell.
 - Every address under `/admin/` gets the bare shell, 200; the app renders it. The admin area isn't indexed and has no file per address.
+- `/favicon.ico` is a file, for clients that look there without a link (revision 2026-12-29, ADR 0023).
 - Anything else gets the pre-rendered not-found page, with status 404. The shell and that page aren't addresses of their own.
-- HTML is `Cache-Control: no-cache`; Vite's hashed assets are cached a year, immutable.
+- HTML and `/favicon.ico` are `Cache-Control: no-cache`; Vite's hashed assets are cached a year, immutable.
 - A CSP of `default-src 'self'`; Vite emits no inline script. No inline style either (ADR 0023): the site's styles are one hashed stylesheet that Vite builds and links, and no HTML carries a `<style>` element or a `style` attribute. Script may still set styles through the CSSOM, which the CSP allows.
 
 **Routing is Caddy's, by path, on the site's one name** (ADR 0017's proxy):

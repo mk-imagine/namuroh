@@ -60,7 +60,6 @@
     --header-band: linear-gradient(90deg, var(--color-rule) 1px, transparent 1px) 0 0 / 0.75rem 100%, linear-gradient(var(--color-rule) 1px, transparent 1px) 0 0 / 100% 0.75rem;
     --header-band-size: 0.75rem;
     --quote-rule: var(--rule-thick) solid var(--color-accent);
-    --seal-shape: 0;
 
     /* Color, light. */
     --color-bg: #fbf2e6;

@@ -118,7 +118,7 @@ Two alternatives were compared, side by side, on the same warm paper, and passed
   - widths;
   - radii, rules and the focus ring;
   - motion: `--duration-fast`, `-medium`, `-slow` and `--ease-standard`, `-enter`, `-exit`;
-  - the character of the look: the header rule, the wongoji band and its size, the quote rule, the seal's corners.
+  - the character of the look: the header rule, the wongoji band and its size, the quote rule.
 
   Nothing else names a color, a duration or a font.
 - **Cascade layers, in one fixed order:** `@layer reset, tokens, base, layout, components, utilities;`.
@@ -190,7 +190,7 @@ Not shown by the spike:
 The seal, 2026-12-29, in Chromium in Docker:
 - **Read at its size:** 나무로인 reads at 36 px in the top bar, light and dark. At 32 and 16 px, as a favicon, it is still a seal, with the letters blurred into their pattern.
 - **Three finishes, side by side:** crisp throughout, crisp letters with an uneven edge and border, and fully carved. At the top bar's size they look nearly alike. Fully carved was decided.
-- **The drawing's size:** 4.0 KB, 1.8 KB gzipped, as whole numbers on a 1000-unit grid, with points within 0.1 unit of a straight line dropped. The drawing as first reviewed was 25 KB. Composited on both headers' colors, the two differ by a mean of 1 to 2.3 levels of 255 at sizes from 36 to 540 px, and no difference shows at 300 px.
+- **The drawing's size:** 4.0 KB, 1.8 KB gzipped, as whole numbers on a 1000-unit grid, with points within 1 unit of a straight line dropped. The drawing as first reviewed was 25 KB. Composited on both headers' colors, the two differ by a mean of 1.3 to 2.3 levels of 255 at sizes from 36 to 540 px, and no difference shows at 300 px.
 - **Contrast,** with the text seal's colors: the cuts on the field are 5.86 in light and 4.81 in dark; the field is 5.78 against the light header and 3.19 against the dark one.
 
 ## Consequences
