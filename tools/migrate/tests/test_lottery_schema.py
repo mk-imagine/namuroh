@@ -54,6 +54,9 @@ ALSO_RIGHT = [
     ("games", {"game_id": "7-" + "a" * 30}),  # 32 characters
     ("rule_versions", {"price_cents": 1, "white_max": 5, "special_max": 1}),
     ("rule_versions", {"draw_days": "YYYYYYY", "annuity_payments": 1, "annuity_rise_pct": 0, "annuity_round": 1}),
+    # The week's first day and its last, each the only draw day.
+    ("rule_versions", {"first_draw": date(2021, 8, 23), "draw_days": "YNNNNNN"}),
+    ("rule_versions", {"first_draw": date(2021, 8, 29), "draw_days": "NNNNNNY"}),
     ("tiers", {"special": 1, "rank": 1, "prize_cents": None}),  # the jackpot
     ("tiers", {"white": 0, "special": 1, "rank": 9, "prize_cents": 1}),
     ("options", {"option_id": "multiplier", "price_cents": 0, "drawn": "N", "match5_cents": None,
@@ -78,8 +81,12 @@ WRONG = [
     ("rule_versions", {"special_max": 0}, "RULE_VERSIONS_SPECIAL_MAX_RANGE"),
     ("rule_versions", {"draw_days": "NNYNNY"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
     ("rule_versions", {"draw_days": "NNYNNY\n"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
-    ("rule_versions", {"draw_days": "nnynnyn"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
-    ("rule_versions", {"draw_days": "NNWNNSN"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
+    # The first draw's own day right, or its check would refuse these too.
+    ("rule_versions", {"draw_days": "nnYnnyn"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
+    ("rule_versions", {"draw_days": "NNYNNSN"}, "RULE_VERSIONS_DRAW_DAYS_SHAPE"),
+    ("rule_versions", {"first_draw": date(2015, 10, 8)}, "RULE_VERSIONS_FIRST_DRAW_DAY"),  # a Thursday
+    ("rule_versions", {"draw_days": "NYNNYNN"}, "RULE_VERSIONS_FIRST_DRAW_DAY"),  # not the Wednesday it is
+    ("rule_versions", {"first_draw": date(2021, 8, 29), "draw_days": "YYYYYYN"}, "RULE_VERSIONS_FIRST_DRAW_DAY"),
     ("rule_versions", {"annuity_payments": 0}, "RULE_VERSIONS_PAYMENTS_RANGE"),
     ("rule_versions", {"annuity_rise_pct": -5}, "RULE_VERSIONS_RISE_RANGE"),
     ("rule_versions", {"annuity_round": 0}, "RULE_VERSIONS_ROUND_RANGE"),
@@ -121,9 +128,10 @@ ORPHANS = [
 # A second row under a key already taken, the rest of it different.
 REPEATS = [
     ("games", {"name": "Another"}, "GAMES_PK"),
-    ("rule_versions", {"first_draw": date(2021, 8, 23)}, "RULE_VERSIONS_PK"),
+    ("rule_versions", {"first_draw": date(2021, 8, 23), "draw_days": "YNYNNYN"}, "RULE_VERSIONS_PK"),
     ("rule_versions", {"version_id": 999_999_998}, "RULE_VERSIONS_GAME_FIRST_DRAW"),
     ("tiers", {"rank": 3}, "TIERS_PK"),
+    ("tiers", {"white": 4, "special": 1}, "TIERS_RANK_ONCE"),
     ("options", {"price_cents": 200}, "OPTIONS_PK"),
     ("option_values", {"weight": 2}, "OPTION_VALUES_PK"),
     ("tax_years", {"standard_cents": 1}, "TAX_YEARS_PK"),

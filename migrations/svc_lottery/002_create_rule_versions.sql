@@ -6,7 +6,10 @@
 --   white_max, special_max   the matrix: 5 whites of 1 to white_max, and one
 --                            special number of 1 to special_max
 --   draw_days                Y or N for each day of the week, Monday first:
---                            YNYNNYN is Monday, Wednesday and Saturday
+--                            YNYNNYN is Monday, Wednesday and Saturday.
+--                            first_draw falls on one of them, counted
+--                            from 2000-01-03, a Monday: to_char's day of
+--                            the week depends on the session's settings
 --   annuity_payments         how many yearly payments, each
 --   annuity_rise_pct         this percent above the one before,
 --   annuity_round            rounded down to this many dollars
@@ -30,6 +33,8 @@ create table rule_versions (
   annuity_round    number(9) not null constraint rule_versions_round_range check (annuity_round >= 1),
   source           varchar2(1000 char) not null,
   read_on          date not null constraint rule_versions_read_on_whole_day check (read_on = trunc(read_on)),
+  constraint rule_versions_first_draw_day
+    check (substr(draw_days, mod(first_draw - date '2000-01-03', 7) + 1, 1) = 'Y'),
   constraint rule_versions_game_first_draw unique (game_id, first_draw),
   constraint rule_versions_bounds
     unique (version_id, game_id, white_max, special_max, first_draw, draw_days)
