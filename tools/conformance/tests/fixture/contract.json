@@ -24,6 +24,12 @@
       "pattern": "^[a-z0-9-]{1,32}$",
       "examples": ["game-a"]
     },
+    "Game": {
+      "description": "A name in a path that can also be absent (404), so its length limit is a rule of its own, not the pattern's: the suite cuts an absent name to it, and breaks one rule at a time.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "maxLength": 32
+    },
     "NewThing": {
       "description": "A body with an integer, a number and patterns, one of each kind a final newline may or may not break.",
       "type": "object",

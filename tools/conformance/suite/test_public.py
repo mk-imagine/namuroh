@@ -1,8 +1,9 @@
 """Public operations (security: []) and path parameters. A public operation
-answers with no token, as the contract says. A path parameter that breaks its
-schema gets 400, its example with a final newline against a pattern among
-them, and a valid one that names nothing 404, when the operation lists them;
-on a secured operation, with a valid token."""
+answers with no token, as the contract says; its required query parameters
+are sent, with their examples (conftest.url()). A path parameter that breaks
+its schema gets 400, its example with a final newline against a pattern
+among them, and a valid one that names nothing 404, when the operation lists
+them; on a secured operation, with a valid token."""
 
 import pytest
 

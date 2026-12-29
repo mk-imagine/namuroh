@@ -5,9 +5,13 @@ info:
   description: >-
     The conformance suite's own test contract (#218), never served: one
     operation whose responses use every kind of key OpenAPI 3.1 allows, a
-    status, a range and default, and one that lists statuses alone; and two
-    that take an integer, a number and a pattern, in a query, a path and a
-    body, for the values the suite sends them.
+    status, a range and default, and one that lists statuses alone; two that
+    take an integer, a number and a pattern, in a query, a path and a body,
+    for the values the suite sends them; one public read with a required
+    query parameter, two ordered pairs, a date and an enum; and a page's
+    three operations, secured and conditional, with a required query
+    parameter, for the calls that must carry it (#201). The suite's own tests
+    answer it with a stand-in (service.py).
 paths:
   /every-kind:
     get:
@@ -95,3 +99,117 @@ paths:
           content:
             application/json:
               schema: { $ref: "contract.json#/$defs/Error" }
+  /games/{name}/value:
+    get:
+      x-namuroh-at-most: { cash: jackpot, min_share: max_share }
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { $ref: "contract.json#/$defs/Game" }
+          example: game-a
+        - name: jackpot
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1000000, maximum: 10000000000 }
+          example: 500000000
+        - name: cash
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000000000 }
+          example: 240000000
+        - name: min_share
+          in: query
+          schema: { type: number, minimum: 0, maximum: 100, default: 20 }
+          example: 12.5
+        - name: max_share
+          in: query
+          schema: { type: number, minimum: 0, maximum: 100, default: 50 }
+          example: 60
+        - name: "on"
+          in: query
+          schema: { type: string, format: date }
+          example: "2026-12-01"
+        - name: filing
+          in: query
+          schema: { type: string, enum: [single, joint] }
+          example: single
+      responses:
+        "200":
+          description: The things.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Things" }
+        "400":
+          description: A parameter breaks its schema, or two break their order.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "404":
+          description: No such game.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+  /plays/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { $ref: "contract.json#/$defs/Game" }
+        example: game-a
+      - name: year
+        in: query
+        required: true
+        schema: { type: integer, minimum: 2000, maximum: 2100 }
+        example: 2026
+    get:
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The things, and their version in ETag.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Things" }
+        "400": { $ref: "#/components/responses/Refused" }
+        "404": { $ref: "#/components/responses/Refused" }
+    put:
+      security: [{ bearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/IfMatch" }
+        - name: If-None-Match
+          in: header
+          schema: { type: string, enum: ["*"] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "contract.json#/$defs/NewThing" }
+      responses:
+        "204":
+          description: Saved.
+        "400": { $ref: "#/components/responses/Refused" }
+        "412": { $ref: "#/components/responses/Refused" }
+        "428": { $ref: "#/components/responses/Refused" }
+    delete:
+      security: [{ bearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Gone.
+        "400": { $ref: "#/components/responses/Refused" }
+        "412": { $ref: "#/components/responses/Refused" }
+        "428": { $ref: "#/components/responses/Refused" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      schema: { type: string }
+  responses:
+    Refused:
+      description: The request breaks the contract, or finds nothing.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }

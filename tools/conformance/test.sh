@@ -1,8 +1,9 @@
 #!/bin/sh
-# The conformance suite's own tests (#218): how it reads a contract's
-# responses, default and ranges included, and checks an answer against them.
+# The conformance suite's own tests: how it reads a contract's responses,
+# default and ranges included (#218), the values it sends, and that its query
+# checks fail a service with each fault they are for, a stand-in's (#201).
 # Offline, in the suite's own image, against tests/fixture/, a contract made
-# for them; no service runs.
+# for them; no real service runs.
 #   tools/conformance/test.sh [pytest arguments]
 # Needs only Docker.
 set -eu
