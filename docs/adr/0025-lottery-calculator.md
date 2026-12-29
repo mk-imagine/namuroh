@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; a group of migration files per rule version; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201).
 **Spike:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -48,8 +48,8 @@ Undecided were:
 
 | What | From | How | Slice |
 |---|---|---|---|
-| Each game's rules: price, matrix, draw days, tiers and their national fixed prizes, multiplier options and their odds, annuity terms | The official group rules, as state lotteries publish them (below) | A group of migration files per rule version, landed in one PR, each with the source and the date read: a version fills four tables, and the runner takes one statement a file (`tools/migrate/README.md`) (revision 2026-12-28, #201) | 1 |
-| Federal income tax: 2026's brackets and standard deductions, single and joint | Rev. Proc. 2025-32 §§4.01 and 4.14 | A group of migration files per tax year, likewise: a year fills two tables | 1 |
+| Each game's rules: price, matrix, draw days, tiers and their national fixed prizes, multiplier options and their odds, annuity terms | The official group rules, as state lotteries publish them (below) | A migration per rule version, with the source and the date read. A version fills four tables and the runner takes one statement a file (`tools/migrate/README.md`), so the file is one anonymous PL/SQL block, inserting into the four in key order: a version lands whole or not at all (revision 2026-12-29, #201) | 1 |
+| Federal income tax: 2026's brackets and standard deductions, single and joint | Rev. Proc. 2025-32 §§4.01 and 4.14 | A migration per tax year, likewise one block over its two tables | 1 |
 | California's tax on its own prizes: none | Gov. Code §8880.68 | The math has no state step; the notice says so | 1 |
 | Winning numbers, each draw's payouts per tier in California, the current jackpots, and California-only games | California's stopgap: the JSON calottery.com's own pages load (`/api/DrawGameApi/...`) | The service's daily job, behind its switch, off by default (5). The JSON's shape is read first, by a spike | 3 |
 | Today's jackpot | California's current jackpot, with the switch on | Shown as "today" beside the curve. With the switch off there is none: the user gives a jackpot, and the curve covers the range (3) | 3 |
@@ -96,7 +96,7 @@ Draws are stored only for dates an entered version covers: Powerball from 2015-1
 - Power Play's odds and its $150 million rule held from 2015-10-07. The research read them in the 2022 rules, and found the prize chart unchanged by the amendments of 2016 to 2019.
 - Mega Millions' 2017 annuity terms are in the 2020 rules' Rule 30.
 
-**Entering the next rule change:** a game's change of rules is a group of migration files with the new version, in one PR, before its first draw. Until then, the stopgap refuses that draw as invalid (5), which stops it and raises the alarm.
+**Entering the next rule change:** a game's change of rules is a migration with the new version, one PL/SQL block, before its first draw. Until then, the stopgap refuses that draw as invalid (5), which stops it and raises the alarm.
 
 ### 2. The schema: `svc_lottery`, with the rules' bounds checked by the database
 
@@ -430,6 +430,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
     | Mega Millions | about $1.13 billion | about $1.83 billion |
   - **The annuity:** 30 payments rising 5% sum to 66.4388 times the first, which is 1.505% of the jackpot. For a jackpot above about $43 million, even the first payment reaches the 37% bracket.
   - **One draw, shared:** for Powerball of December 19, 2026, an unofficial site counted 8.11 million tickets. A cash value of $26.8 million then gives λ = 0.028, a share of 0.986, and a return of about $0.21 a dollar before tax.
+- **Entering a version** (2026-12-29, Oracle Free 23.26.4, through the runner with `--count-ddl`): multi-row `VALUES`, `insert … select … union all`, `INSERT ALL` and an anonymous PL/SQL block each apply as one statement, a re-run is a no-op, and every checksum holds; two statements in one file are refused. A foreign key holds within one statement. Split over a file per table, a failed later file leaves the version's `rule_versions` row without its tiers, where the cache could read it; a failed block leaves nothing. `INSERT ALL` holds its foreign key only with the parent's `INTO` first, an order Oracle doesn't document, so it isn't used.
 - **Not established:** California's JSON: its endpoints, fields, formats, sizes and headers. Nothing was read from calottery.com; slice 3's spike reads them.
 
 ## Consequences
