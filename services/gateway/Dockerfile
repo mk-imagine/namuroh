@@ -12,7 +12,10 @@
 # checkout's code. The crates are compiled in layers instead, against a stub
 # main.rs, so Docker's cache keeps them by the manifests' content; the
 # stub's own build is cleaned away, so the gateway itself is compiled from
-# its code in every build that changes it.
+# its code in every build that changes it. Nor is Cargo's registry a cache
+# mount: builds running at once unpack crates into it, and Cargo's lock for
+# it is outside the mount, so two builds can unpack the same crate together
+# and fail. The deps stage fetches the crates into its own layer instead.
 FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS deps
 RUN rustup component add clippy rustfmt
 WORKDIR /src
@@ -21,14 +24,12 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
  && cargo fetch --locked
 
 FROM deps AS test-deps
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo clippy --locked --all-targets -- -D warnings \
+RUN cargo clippy --locked --all-targets -- -D warnings \
  && cargo test --locked --no-run \
  && cargo clean --package gateway && rm -rf src
 
 FROM deps AS build-deps
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --locked --release \
+RUN cargo build --locked --release \
  && cargo clean --release --package gateway && rm -rf src
 
 FROM scratch AS src
@@ -37,8 +38,7 @@ COPY testdata/ /src/testdata/
 
 FROM test-deps AS checks
 COPY --from=src /src/ ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo fmt --check \
+RUN cargo fmt --check \
  && cargo clippy --locked --all-targets -- -D warnings \
  && cargo test --locked \
  && touch /checked
@@ -51,8 +51,7 @@ COPY --from=checks /checked /
 
 FROM build-deps AS build
 COPY --from=src /src/ ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --locked --release && cp target/release/gateway /gateway
+RUN cargo build --locked --release && cp target/release/gateway /gateway
 
 # One static-ish binary on distroless cc (glibc), as a non-root user. It
 # listens on 8000; `gateway healthcheck` is its container health check.

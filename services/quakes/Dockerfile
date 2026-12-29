@@ -22,14 +22,17 @@
 # checkout's code. The crates are compiled in layers instead, against a stub
 # main.rs, so Docker's cache keeps them by the manifests' content; the
 # stub's own build is cleaned away, so the service itself is compiled from
-# its code in every build that changes it.
+# its code in every build that changes it. Nor is Cargo's registry a cache
+# mount: builds running at once unpack crates into it, and Cargo's lock for
+# it is outside the mount, so two builds can unpack the same crate together
+# and fail. The deps stage fetches the crates into its own layer instead,
+# and the tools stage into its own.
 FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS tools
 RUN rustup component add rustfmt
 WORKDIR /tools
 COPY gen/Cargo.toml gen/Cargo.lock ./
 COPY gen/src ./src
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --release --locked && cp target/release/quakes-gen /usr/local/bin/ \
+RUN cargo build --release --locked && cp target/release/quakes-gen /usr/local/bin/ \
  && rm -rf target
 
 FROM tools AS gen
@@ -47,14 +50,12 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
  && cargo fetch --locked
 
 FROM deps AS test-deps
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo clippy --locked --all-targets -- -D warnings \
+RUN cargo clippy --locked --all-targets -- -D warnings \
  && cargo test --locked --no-run \
  && cargo clean --package quakes && rm -rf src
 
 FROM deps AS build-deps
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --locked --release \
+RUN cargo build --locked --release \
  && cargo clean --release --package quakes && rm -rf src
 
 FROM scratch AS src
@@ -67,8 +68,7 @@ FROM test-deps AS checks
 COPY --from=src /src/ ./
 COPY tests/ tests/
 COPY testdata/ testdata/
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo fmt --check \
+RUN cargo fmt --check \
  && cargo clippy --locked --all-targets -- -D warnings \
  && cargo test --locked \
  && touch /checked
@@ -83,8 +83,7 @@ COPY --from=checks /checked /
 # Free with the migrations applied. They're #[ignore]d in the checks stage,
 # which has no database.
 FROM checks AS test-db-build
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    bin="$(cargo test --locked --no-run --test db 2>&1 | sed -n 's/.*Executable tests\/db\.rs (\(.*\))$/\1/p')" \
+RUN bin="$(cargo test --locked --no-run --test db 2>&1 | sed -n 's/.*Executable tests\/db\.rs (\(.*\))$/\1/p')" \
  && [ -n "$bin" ] && cp "$bin" /test-db
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS test-db
@@ -93,8 +92,7 @@ ENTRYPOINT ["/test-db", "--ignored", "--test-threads=1", "--nocapture"]
 
 FROM build-deps AS build
 COPY --from=src /src/ ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --locked --release && cp target/release/quakes /quakes
+RUN cargo build --locked --release && cp target/release/quakes /quakes
 
 # One binary on distroless cc (glibc), as a non-root user. It listens on
 # 8080, and on 127.0.0.1:8081 for its own probes: `quakes healthcheck` is its
