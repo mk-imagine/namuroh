@@ -11,4 +11,5 @@ Tools that run in CI or the deploy, not as services. Layout: ADR 0012.
 - `dependabot/`: the check that `.github/dependabot.yml` lists every manifest's folder (ADR 0016), so a new service's pins get their PRs.
 - `release/`: releasing images after a merge to `main` (#91, ADR 0011): which images changed, signing their digests with cosign, and verifying them.
 - `quakes-map/`: draws quake watch's land, `services/app/src/quakes/land.svg`, from Natural Earth's 1:110m land (public domain), in Docker (ADR 0024): `tools/quakes-map/land.sh`. Run only to change the map; the file is committed.
+- `seal/`: draws the site's seal, 나무로인 carved in a red field (ADR 0023), and writes it for the top bar (`services/app/src/seal-drawing.ts`) and as the favicons (`favicon.svg`, `favicon.ico`): `python3 tools/seal/draw.py`, standard library only. Run only to redraw the seal or after its tokens change; the files are committed.
 - `stack.sh`: starts and stops the local stack (`compose.yaml`).
