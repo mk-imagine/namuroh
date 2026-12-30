@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201).
 **Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -71,13 +71,14 @@ Undecided were:
 
 The prizes in those versions:
 - **Powerball, both versions:** $1,000,000, $50,000, $100, $100, $7, $7, $4, $4.
+  - **Annuity payments** may be rounded down to $1,000 (Rule 30.1(e)), and are here: the rules name no other step (revision 2026-12-30, #201).
   - **Power Play:** 2X 24, 3X 13, 4X 3, 5X 2 and 10X 1, of 43. The 10X is in play only when the initially advertised annuity is $150 million or less; without it, the weights are of 42.
   - **Match 5 with Power Play** pays $2,000,000 at any multiplier; the jackpot is never multiplied.
 - **Mega Millions, 2017:** $1,000,000, $10,000, $500, $200, $10, $10, $4, $2.
   - **The Megaplier:** 5X 1, 4X 3, 3X 6 and 2X 5, of 15. It multiplies every set prize, Match 5 included.
 - **Mega Millions, 2025:** $1,000,000, $10,000, $500, $200, $10, $10, $7, $5.
   - **The multiplier** is assigned per play: 2X 15, 3X 10, 4X 4, 5X 2 and 10X 1, of 32. It multiplies every set prize, Match 5 included.
-  - **Annuity payments** are rounded down to $1,000.
+  - **Annuity payments** are rounded down to $1,000. For the 2025 version, that is the 2020 rules' wording: the 2025 rules leave it to the group's procedures, and Washington's say "to the nearest even $1,000" (revision 2026-12-30, #201).
 
 **Power Play and the Megaplier are shown, labeled:** Power Play "not sold in California", the Megaplier "not confirmed as sold in California". Both are part of their games' rules, and the labels keep the California framing true. **Double Play is left out:** it isn't sold in California.
 
@@ -205,7 +206,7 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 - **The break-even jackpot** is the smallest at which a play returns its price, before and after tax, if one falls within the range. With estimated sales the return rises, then falls as sharing outgrows the jackpot, so bisection alone could miss it: the range is scanned in 100 even steps, and the first step that crosses is bisected to $100,000 (revision 2026-12-29, #201).
 
 **Cash against annuity:** the advertised jackpot A is the annuity.
-- Payment k, for k from 0 to 29, is A × (1 + g)^k / Σ_{j=0}^{29} (1 + g)^j. With g = 5%, the sum is 66.4388 and the first payment 1.505% of A. Each payment is rounded down to `annuity_round`.
+- Payment k, for k from 0 to 29, is A × (1 + g)^k / Σ_{j=0}^{29} (1 + g)^j. With g = 5%, the sum is 66.4388 and the first payment 1.505% of A. Each payment is rounded down to `annuity_round`, and what that leaves, under $30,000 in all, is added to the first (Rule 30.5 of both games) (revision 2026-12-30, #201).
 - The cash value is the given `cash`, or else the annuity's present value at the given `rate`, 5% a year by default: an assumption, labeled as one. The rate moves the cash value, not the conclusion, and the screen shows it beside the answer.
 - Each is taxed in its own year (IRC §451(j)). The cash in the year it's paid, and each payment in its year, at 2026's brackets with the same other income every year. The brackets are held at 2026's, unindexed, which overstates later years' tax a little.
 - **The payout route compares** the cash's net against the payments' net discounted at `rate`. It gives the rate at which the two are equal (bisection on 0–30%), for 1 to 100 winners sharing.
@@ -379,7 +380,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 | `tools/conformance/suite/` | required query parameters sent on every call, and the pairs of `x-namuroh-at-most` (ADR 0008) | |
 | `tools/browser/test_app.py` | the five public reads through the gateway, as quake watch's | |
 | `tools/stack.sh` | starts the lottery | |
-| `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `select` on the seven tables | |
+| `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `select` on the eight tables | |
 | `tools/migrate/restore_check.py` | the restore test signs in as `SVC_LOTTERY_APP` | |
 | `deploy/deployer/drill.py`, `drill.sh`, `test_drill.py` | the drill reads the lottery's two database secrets, signs in as the copy's `SVC_LOTTERY_APP`, and checks its object grants against the backup's | |
 | `deploy/README.md` | the two database secrets in its table, the drill's checks, and a check after a deploy | |
