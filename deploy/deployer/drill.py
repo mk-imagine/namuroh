@@ -374,7 +374,7 @@ def restore(work: Path) -> None:
         compare(source, copy)
         # compare() covers every object grant; quake watch's and the lottery's
         # runtime users', by name, as they're all each has (svc_quakes/005,
-        # 006; svc_lottery/008 to 014; #224).
+        # 006; svc_lottery/008 to 014, 016; #224).
         for user in ("SVC_QUAKES_APP", "SVC_LOTTERY_APP"):
             want, got = object_grants(source, user), object_grants(copy, user)
             check(bool(want) and got == want,
