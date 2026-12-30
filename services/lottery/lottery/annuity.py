@@ -37,7 +37,8 @@ class Payout:
     cash: float                   # the winner's share of the cash value
     cash_tax: float
     cash_net: float
-    equal_rate: float | None      # None when it isn't within 0 to 30%
+    equal_rate: float | None      # None for a computed cash value, or outside 0 to 30%
+    tax_year: int                 # whose brackets were used, for every payment
 
 
 @lru_cache(maxsize=32)
@@ -94,17 +95,18 @@ def payout(version: Version, taxes: Taxes, jackpot: int, cash: float | None, rat
            winners: int = 1) -> Payout:
     """The jackpot shared equally, as payments and as cash, each taxed in the
     year it's paid, with the same other income and brackets every year. The
-    cash, given or computed, is the whole jackpot's."""
+    cash, given or computed, is the whole jackpot's. A computed one is the
+    payments' worth at the rate, so an equal rate would only give that rate
+    back."""
     share = jackpot // winners
     paid = [Payment(number, gross, taxes.on(gross), taxes.net(gross))
             for number, gross in enumerate(payments(version, share), 1)]
-    if cash is None:
-        cash = cash_value(version, jackpot, rate_percent)
-    cash_share = cash / winners
+    cash_share = (cash_value(version, jackpot, rate_percent) if cash is None else cash) / winners
     net = [p.net for p in paid]
     cash_net = taxes.net(cash_share)
     return Payout(
         winners=winners, share=share, payments=tuple(paid),
         present_value=present_value([p.gross for p in paid], rate_percent),
         net_present_value=present_value(net, rate_percent),
-        cash=cash_share, cash_tax=taxes.on(cash_share), cash_net=cash_net, equal_rate=equal_rate(net, cash_net))
+        cash=cash_share, cash_tax=taxes.on(cash_share), cash_net=cash_net,
+        equal_rate=None if cash is None else equal_rate(net, cash_net), tax_year=taxes.year.tax_year)

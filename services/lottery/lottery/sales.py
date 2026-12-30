@@ -7,6 +7,7 @@ functions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from math import exp
 
 from .rules import SalesModel
@@ -22,7 +23,9 @@ class Estimate:
     tickets: int
     low: int                   # 8 draws in 10 sold between these two
     high: int
-    fitted_jackpot_max: int    # the largest jackpot in the model's data
+    fitted_from: date          # the first and the last draw in the model's data
+    fitted_to: date
+    fitted_jackpot_max: int    # the largest jackpot in it
     past_data: bool            # whether this jackpot is larger
 
 
@@ -35,4 +38,23 @@ def estimate(model: SalesModel, jackpot: int) -> Estimate:
     tickets = model.base_tickets * exp(min(model.growth * jackpot / 1e9, MAX_EXPONENT))
     return Estimate(
         tickets=_shown(tickets), low=_shown(tickets * model.low_factor), high=_shown(tickets * model.high_factor),
-        fitted_jackpot_max=model.largest_jackpot, past_data=jackpot > model.largest_jackpot)
+        fitted_from=model.fitted_from, fitted_to=model.fitted_to, fitted_jackpot_max=model.largest_jackpot,
+        past_data=jackpot > model.largest_jackpot)
+
+
+def last_under_limit(model: SalesModel, low: int, high: int) -> int | None:
+    """The largest jackpot in the range whose estimate is under the limit, or
+    None when even the smallest one's is at it. The estimate only grows with
+    the jackpot, so bisection finds it."""
+    if estimate(model, low).tickets >= MAX_TICKETS:
+        return None
+    if estimate(model, high).tickets < MAX_TICKETS:
+        return high
+    under, at = low, high
+    while at - under > 1:
+        middle = (under + at) // 2
+        if estimate(model, middle).tickets < MAX_TICKETS:
+            under = middle
+        else:
+            at = middle
+    return under

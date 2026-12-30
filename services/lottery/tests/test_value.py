@@ -2,6 +2,7 @@
 ADR's Evidence gives, worked out before this code, and against separate sums."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from fractions import Fraction
 from math import comb, exp, factorial, fsum, log2
 
@@ -9,8 +10,9 @@ import figures
 import pytest
 from figures import MEGA_MILLIONS, MEGA_MILLIONS_2017, NO_TAX, POWERBALL, POWERBALL_2015, play
 
-from lottery import value
+from lottery import annuity, sales, value
 from lottery.rules import Version
+from lottery.tax import Taxes, newest
 from lottery.value import Amount
 
 POWERBALL_ODDS, MEGA_MILLIONS_ODDS = 292_201_338, 290_472_336   # 1 in, as the rules print them
@@ -211,6 +213,32 @@ def test_after_tax_at_the_low_end_of_the_estimated_sales() -> None:
     assert f"{best:.2f}" == "0.85"
 
 
+@pytest.mark.parametrize("rate, best", [
+    (2, "1.17"), (3, "1.02"), (4, "0.89"), (5, "0.79"), (5.5, "0.75"), (6, "0.71")])
+def test_what_the_rate_does_to_powerballs_best_return(rate: float, best: str) -> None:
+    """ADR 0025, Evidence (revised by ADR 0026): after tax, estimated sales."""
+    got = value.curve(play(rate=rate), 20_000_000, 2_040_000_000, 100)
+    assert f"{max(p.per_dollar.after_tax for p in got.points):.2f}" == best
+    assert (got.break_even_after_tax is not None) == (rate <= 3)
+
+
+def test_powerball_pays_back_after_tax_from_a_rate_of_3_1_percent_down() -> None:
+    at, over = (value.curve(play(rate=r), 20_000_000, 2_040_000_000, 100) for r in (3.1, 3.2))
+    assert at.break_even_after_tax is not None and over.break_even_after_tax is None
+
+
+def test_mega_millions_with_estimated_sales_never_pays_back() -> None:
+    """ADR 0025, Evidence (revised by ADR 0026): at any jackpot the routes take."""
+    for jackpot, after in ((1_000_000_000, "0.40"), (2_000_000_000, "0.56")):
+        assert f"{value.value(play(MEGA_MILLIONS), jackpot).per_dollar.after_tax:.2f}" == after
+    got = value.curve(play(MEGA_MILLIONS), 1_000_000, 10_000_000_000, 100)
+    assert got.break_even_before_tax is None and got.break_even_after_tax is None
+    for tax, most in (("before_tax", "0.88"), ("after_tax", "0.62")):
+        best = max(got.points, key=lambda p: getattr(p.per_dollar, tax))
+        assert f"{getattr(best.per_dollar, tax):.2f}" == most
+        assert f"{best.jackpot / 1e9:.1f}" == "2.8"
+
+
 # The break-even.
 
 def pays_from(version: Version, tax: str) -> float:
@@ -257,6 +285,43 @@ def test_a_return_that_crosses_1_twice_gives_the_first() -> None:
     assert value.value(play(), first - 100_000).per_dollar.before_tax < 1
 
 
+def test_no_break_even_comes_from_the_estimates_limit() -> None:
+    """Past the limit the jackpot grows and the tickets don't: Powerball
+    returns its price again, before tax, from about $7.45 billion."""
+    whole = value.curve(play(), 20_000_000, 10_000_000_000, 100)
+    assert whole.points[-1].per_dollar.before_tax > 1
+    assert whole.break_even_before_tax is not None and f"{whole.break_even_before_tax / 1e9:.3f}" == "1.214"
+    # From $3 billion, under the limit; from $5 billion, past it; from $8 billion, already returning the price.
+    for low in (3_000_000_000, 5_000_000_000, 8_000_000_000):
+        assert value.curve(play(), low, 10_000_000_000, 2).break_even_before_tax is None
+    # After tax too, at a rate low enough to reach it.
+    for low in (5_000_000_000, 8_000_000_000):
+        past = value.curve(play(rate=2), low, 10_000_000_000, 2)
+        assert past.points[-1].per_dollar.after_tax > 1 and past.break_even_after_tax is None
+    # The same number given isn't an estimate, and the whole range is searched.
+    given = value.curve(play(tickets=2_000_000_000), 3_000_000_000, 10_000_000_000, 2)
+    assert given.break_even_before_tax is not None and f"{given.break_even_before_tax / 1e9:.2f}" == "7.45"
+    given = value.curve(play(tickets=2_000_000_000), 8_000_000_000, 10_000_000_000, 2)
+    assert given.break_even_before_tax == 8_000_000_000
+    none = value.curve(play(POWERBALL_2015), 5_000_000_000, 10_000_000_000, 2)
+    assert none.break_even_before_tax == none.break_even_after_tax == 5_000_000_000
+
+
+def test_a_crossing_just_under_the_limit_is_found() -> None:
+    """With sales that meet the limit at about $7.47 billion, just past the
+    crossing, and before the next of the whole range's 100 steps."""
+    assert POWERBALL.sales is not None
+    model = replace(POWERBALL.sales, base_tickets=1_900_000_000, growth=0.00653)
+    asked = play(replace(POWERBALL, sales=model))
+    low, high = 20_000_000, 10_000_000_000
+    last = sales.last_under_limit(model, low, high)
+    found = value.curve(asked, low, high, 2).break_even_before_tax
+    assert last is not None and found is not None and found <= last
+    assert not any(found <= low + (high - low) * i // 100 <= last for i in range(101))
+    at, under = (value.value(asked, jackpot).per_dollar.before_tax for jackpot in (found, found - 100_000))
+    assert at >= 1 > under
+
+
 def test_the_break_even_search() -> None:
     low, high = 20_000_000, 2_000_000_000
     asked: list[int] = []
@@ -294,6 +359,23 @@ def test_each_point_is_the_value_at_its_jackpot(version: Version, option: str | 
     for point in got.points:
         alone = value.value(asked, point.jackpot)
         assert (point.cash, point.others, point.per_dollar) == (alone.cash, alone.others, alone.per_dollar)
+
+
+def test_the_curve_names_its_models_largest_jackpot_once() -> None:
+    def largest(asked: value.Play) -> int | None:
+        return value.curve(asked, 20_000_000, 2_000_000_000, 2).fitted_jackpot_max
+
+    assert (largest(play()), largest(play(MEGA_MILLIONS))) == (1_800_000_000, 980_000_000)
+    assert largest(play(tickets=45_000_000)) is None
+    assert largest(play(POWERBALL_2015)) is None
+
+
+def test_every_taxed_answer_names_its_tax_year() -> None:
+    single = replace(newest(figures.RULES.tax_years, "single"), tax_year=2027)
+    asked = replace(play(), taxes=Taxes(single, 0))
+    assert value.value(asked, 10**9).tax_year == 2027
+    assert value.curve(asked, 10**9, 2 * 10**9, 2).tax_year == 2027
+    assert annuity.payout(POWERBALL, asked.taxes, 10**9, None, 5).tax_year == 2027
 
 
 def test_the_curves_steps() -> None:

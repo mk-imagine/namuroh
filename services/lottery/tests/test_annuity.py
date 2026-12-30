@@ -72,6 +72,7 @@ def test_each_payment_and_the_cash_are_taxed_in_their_own_year() -> None:
         assert (p.tax, p.net) == (taxes.on(p.gross), taxes.net(p.gross))
     assert (paid.winners, paid.share, paid.cash) == (1, 64_000_000, 26_800_000)
     assert (paid.cash_tax, paid.cash_net) == (taxes.on(26_800_000), taxes.net(26_800_000))
+    assert paid.tax_year == 2026
     assert paid.present_value == pytest.approx(sum(p.gross / 1.05 ** (p.number - 1) for p in paid.payments))
     assert paid.net_present_value == pytest.approx(sum(p.net / 1.05 ** (p.number - 1) for p in paid.payments))
 
@@ -91,19 +92,33 @@ def test_the_cash_value_when_none_is_given() -> None:
 
 
 @pytest.mark.parametrize("rate", [0.5, 5, 7.25, 29.9])
-def test_the_equal_rate_is_the_one_the_cash_was_computed_at(rate: float) -> None:
-    paid = annuity.payout(figures.POWERBALL, NO_TAX, 64_000_000, None, rate)
+def test_with_no_tax_the_equal_rate_is_the_one_the_cash_is_worth(rate: float) -> None:
+    cash = annuity.cash_value(figures.POWERBALL, 64_000_000, rate)
+    paid = annuity.payout(figures.POWERBALL, NO_TAX, 64_000_000, cash, 5)
     assert paid.equal_rate == pytest.approx(rate, abs=1e-6)
+
+
+@pytest.mark.parametrize("winners", [1, 3])
+def test_a_computed_cash_value_has_no_equal_rate(winners: int) -> None:
+    """ADR 0026: it would only give back the rate it was computed at. The
+    same cash, given, has one."""
+    taxes, cash = figures.taxes(), annuity.cash_value(figures.POWERBALL, 64_000_000, 5)
+    computed = annuity.payout(figures.POWERBALL, taxes, 64_000_000, None, 5, winners)
+    given = annuity.payout(figures.POWERBALL, taxes, 64_000_000, cash, 5, winners)
+    assert computed.equal_rate is None
+    assert given.equal_rate is not None
+    assert replace(given, equal_rate=None) == computed
 
 
 def test_the_equal_rate_after_tax() -> None:
     """Smaller payments reach the high brackets with less of each, so the
     cash is worth taking only at a higher rate than its own."""
-    paid = annuity.payout(figures.POWERBALL, figures.taxes(), 64_000_000, None, 5)
+    cash = annuity.cash_value(figures.POWERBALL, 64_000_000, 5)
+    paid = annuity.payout(figures.POWERBALL, figures.taxes(), 64_000_000, cash, 5)
     assert paid.equal_rate is not None and paid.equal_rate > 5
     worth = sum(p.net / (1 + paid.equal_rate / 100) ** (p.number - 1) for p in paid.payments)
     assert worth == pytest.approx(paid.cash_net, abs=0.01)
-    joint = annuity.payout(figures.POWERBALL, figures.taxes("joint"), 64_000_000, None, 5)
+    joint = annuity.payout(figures.POWERBALL, figures.taxes("joint"), 64_000_000, cash, 5)
     assert joint.equal_rate is not None and joint.equal_rate > paid.equal_rate
 
 

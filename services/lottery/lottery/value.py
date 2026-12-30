@@ -91,6 +91,7 @@ class PlayValue:
     jackpot_value: Amount           # shared, at its chance
     total: Amount
     per_dollar: Amount
+    tax_year: int
 
 
 @dataclass(frozen=True)
@@ -105,8 +106,10 @@ class Point:
 class Curve:
     price: int
     points: tuple[Point, ...]             # by jackpot
-    break_even_before_tax: int | None     # None when no jackpot in the range returns the price
+    break_even_before_tax: int | None     # None when no jackpot searched returns the price
     break_even_after_tax: int | None
+    fitted_jackpot_max: int | None        # the sales model's; None when none was used
+    tax_year: int
 
 
 def chosen(version: Version, option_id: str | None) -> Option | None:
@@ -208,7 +211,8 @@ def value(play: Play, jackpot: int, cash: float | None = None) -> PlayValue:
     tiers = set_prizes(play, _ten_x(play.option, jackpot))
     small, large = _sum(tiers), shared(cash, drawn, play.taxes).times(chance)
     total = small + large
-    return PlayValue(jackpot, cash, play.price, drawn, tiers, small, large, total, total.per(play.price))
+    return PlayValue(
+        jackpot, cash, play.price, drawn, tiers, small, large, total, total.per(play.price), play.taxes.year.tax_year)
 
 
 def _evenly(low: int, high: int, steps: int) -> list[int]:
@@ -237,7 +241,12 @@ def break_even(pays: Callable[[int], bool], low: int, high: int) -> int | None:
 
 def curve(play: Play, low: int, high: int, points: int) -> Curve:
     """The return over the advertised jackpot, at even steps from low to high,
-    each with its own tickets unless they're given."""
+    each with its own tickets unless they're given. The break-even is looked
+    for only where estimated tickets are under their limit: past it the
+    jackpot grows and they don't, so a return that reaches the price there
+    comes from the limit alone."""
+    model = play.version.sales if play.tickets is None else None
+    end = high if model is None else sales.last_under_limit(model, low, high)
     chance = _jackpot_chance(play.version)
     small = {ten_x: _sum(set_prizes(play, ten_x)) for ten_x in (False, True)}
 
@@ -248,7 +257,11 @@ def curve(play: Play, low: int, high: int, points: int) -> Curve:
         total = small[_ten_x(play.option, jackpot)] + shared(cash, drawn, play.taxes).times(chance)
         return Point(jackpot, cash, drawn, total.per(play.price))
 
+    def first(pays: Callable[[int], bool]) -> int | None:
+        return None if end is None else break_even(pays, low, end)
+
     return Curve(
         price=play.price, points=tuple(at(jackpot) for jackpot in _evenly(low, high, points - 1)),
-        break_even_before_tax=break_even(lambda jackpot: at(jackpot).per_dollar.before_tax >= 1, low, high),
-        break_even_after_tax=break_even(lambda jackpot: at(jackpot).per_dollar.after_tax >= 1, low, high))
+        break_even_before_tax=first(lambda jackpot: at(jackpot).per_dollar.before_tax >= 1),
+        break_even_after_tax=first(lambda jackpot: at(jackpot).per_dollar.after_tax >= 1),
+        fitted_jackpot_max=None if model is None else model.largest_jackpot, tax_year=play.taxes.year.tax_year)
