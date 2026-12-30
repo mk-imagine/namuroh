@@ -1,0 +1,4 @@
+# The test stages' tools, at versions that fit the runtime's lock.
+-c requirements.txt
+mypy==2.5.0
+pytest

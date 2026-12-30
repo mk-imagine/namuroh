@@ -1,7 +1,7 @@
 # The local stack (#84): Oracle Free, the migrations, Keycloak, whoami, the
 # pages service and its renderer, quake watch and a stand-in for its feed,
-# Redis, the gateway, the app, and Caddy in front, over HTTPS as in
-# production (#35), under
+# the lottery calculator, Redis, the gateway, the app, and Caddy in front,
+# over HTTPS as in production (#35), under
 # the names namuroh.test and auth.namuroh.test. Every run starts from empty,
 # the same on the Mac, on namurim and in CI. Start it with `tools/stack.sh
 # up`, which writes the passwords and secrets to .env (gitignored) first,
@@ -313,6 +313,35 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # The lottery calculator (Stage 4), Python's first service (ADR 0025): the
+  # games' rules, entered by migration, read before it listens and every 10
+  # minutes after. In no release yet, and the gateway has no route to it, so
+  # only the stack's own network reaches it.
+  lottery:
+    <<: *locked
+    build:
+      context: services/lottery
+      additional_contexts:
+        contract: contracts/lottery
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
+      DB_USER: svc_lottery_app
+      DB_PASSWORD_FILE: /run/secrets/svc_lottery_app_password
+      DB_SCHEMA: svc_lottery
+    secrets: [svc_lottery_app_password]
+    healthcheck:
+      # Its loopback-only liveness listener, unlogged (namuroh/liveness.py).
+      # Each check starts an interpreter, so once it's up, every 30 s; until
+      # then, every second (ADR 0008).
+      test: ["CMD", "python", "-P", "-m", "namuroh.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
 
   # The renderer (ADR 0019): the app's render target, from the same build,
   # the only writer of the published volume. It holds no data and no token:

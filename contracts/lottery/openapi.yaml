@@ -1,0 +1,74 @@
+openapi: 3.1.0
+info:
+  title: lottery
+  version: "1"
+  description: >-
+    The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of
+    Powerball and Mega Millions, by the date they took effect, entered by
+    hand from the official group rules, each with its source and the day it
+    was read. For demonstration and entertainment purposes only: not
+    financial, tax or legal advice. Not affiliated with, endorsed by or
+    connected to any lottery, whose official rules and results control. The
+    prizes are the national fixed amounts: California pays every tier below
+    the jackpot from a pool, so its prizes differ. The shapes are in
+    contract.json (ADR 0008). Paths are as the service serves them; the
+    gateway will forward /api/lottery/{path} to them, with no token, signed
+    in or not (PUBLIC_READS). Every other operation, when there is one, needs
+    a token for the lottery audience (ADR 0007).
+security:
+  - bearer: []
+paths:
+  /games:
+    get:
+      operationId: listGames
+      summary: Each game under the rules in force today, in UTC. Public.
+      security: []
+      responses:
+        "200":
+          description: >-
+            The games, ordered by name. Cache-Control: public, max-age=300:
+            the answer changes only with the rules.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Games" }
+  /games/{game}:
+    get:
+      operationId: getGame
+      summary: A game's rules on a day, with its prizes, odds and options. Public.
+      security: []
+      parameters:
+        - name: game
+          in: path
+          required: true
+          description: The game's ID, from GET /games.
+          schema: { $ref: "contract.json#/$defs/GameId" }
+          example: powerball
+        - name: "on"
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/GameQuery/properties/on" }
+          example: "2026-12-19"
+      responses:
+        "200":
+          description: >-
+            The version of the rules in force on that day. Cache-Control:
+            public, max-age=300.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Game" }
+        "400":
+          description: The game's ID or a query parameter breaks its schema, or a parameter is given twice.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+        "404":
+          description: No such game, or a day before the first version of its rules entered here.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

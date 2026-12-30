@@ -1,0 +1,8 @@
+# The runtime (ADR 0008, "Python as a server"), compiled with hashes into
+# requirements.txt (README.md, "Dependencies"). The token library, PyJWT,
+# comes with the token check, in slice 4.
+starlette==1.11.2
+uvicorn==0.58.0
+jsonschema-rs==0.67.0
+msgspec==0.23.0
+oracledb==26.2.0
