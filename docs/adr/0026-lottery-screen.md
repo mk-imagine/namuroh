@@ -1,0 +1,229 @@
+# ADR 0026: The lottery calculator's screen, its curve and its states
+
+**Status:** Accepted (2026-12-30). Proposed 2026-12-30.
+**Spike:** none in the repository. A static mockup in the site's look, with the numbers computed from ADR 0025's formulas (Evidence).
+**Revises:**
+- ADR 0025: §3's sentence on the rate, and its break-even, which stops where the estimate meets its limit; §4's answers, which gain the fields the screen shows, and the payout's equal rate, given only for a given cash value.
+- ADR 0019: `/lottery` is a pre-rendered route, and its file holds a worked example.
+- ADR 0023: `layout.css` gives `#lottery` the wide frame.
+
+**Contract:** `contracts/lottery`. `/value`, `/curve` and `/payout` aren't in it yet; what the screen reads from them is in 8.
+**Issue:** #201.
+
+## Context
+
+Stage 4's second slice shows the lottery calculator at `/lottery`. It has a pre-rendered shell (ADR 0019), with the data loaded in the browser from ADR 0025's public reads. It will be embeddable in pages later. The CSP is `default-src 'self'`: no inline style and no third-party script. The styles follow ADR 0023's tokens and layers.
+
+The page is a demonstration of why playing the lottery is a net loss. Its point has two parts, and both have to reach a visitor who knows no statistics, within a few seconds:
+- what a dollar spent gives back, on average;
+- that a huge jackpot doesn't change that, because more people play and share it.
+
+ADR 0025 asks for the notice with a helpline line, a game picker, a jackpot with its curve, the tiers' table, the payout comparison, the estimated tickets with the chance of sharing, and other income kept out of the screen's address.
+
+Undecided were:
+1. the order of the page;
+2. the inputs, and what the address keeps;
+3. the curve, and how it's drawn;
+4. the tables, and the words for the estimate;
+5. the notice's place;
+6. the states;
+7. how often the API is called;
+8. what the screen needs from the answers.
+
+## Decision
+
+### 1. The order: the point in words, the notice, then the numbers
+
+| | On a phone, top to bottom | From 64rem up |
+|---|---|---|
+| 1 | The heading and one sentence: the point, with no number | Left, beside the notice |
+| 2 | The notice, whole, with the helpline line | Right |
+| 3 | The answer: "60¢ back, on average, for every $1 spent, after federal tax" | Left column |
+| 4 | The choices | Left column, under the answer |
+| 5 | The curve, and its table | Right column, beside 3 and 4 |
+| 6 | The tiers' table | Left |
+| 7 | The payout comparison | Right |
+| 8 | What the numbers assume | Full width |
+
+- **The heading states the finding:** "Why a lottery ticket loses money". The sentence under it says why a bigger jackpot helps little. ADR 0025 puts the notice above the numbers, and on a phone the notice fills about half a screen, so the words carry the point until the numbers come.
+- **The answer** is one large figure, then a bar of the dollar in three parts: smaller prizes 14.4¢, the jackpot 45.1¢, not given back 40.5¢. Beside it: the odds of the jackpot, how many plays in 100 win nothing, the other tickets, the chance of sharing, and the return before tax.
+- **The answer comes before the choices,** so it stays in view above the field while a phone's keyboard is open.
+- **"Lottery" joins the top bar.**
+
+*Considered:*
+- **the choices first,** as quake watch has its filters: the first thing seen would be a form.
+- **the curve first:** the whole argument in one picture, but it takes a visitor used to charts.
+- **a neutral heading,** "Lottery calculator": it's the tab's title and the bar's link instead.
+
+### 2. The choices
+
+| Input | Shown | Default | How it's given |
+|---|---|---|---|
+| Game | at once | Powerball | a select |
+| Jackpot | at once | **$1 billion** | typed, in millions; or one of four buttons: $500 million, $1, $1.5 and $2 billion |
+| Other tickets | under "More choices" | the estimate, shown in the empty field | typed, in millions; 0 is no one else playing |
+| Cash value | under "More choices" | computed at the rate | typed, in millions |
+| Interest rate | under "More choices" | 5%, labeled as an assumption | a select, whole percents from 2 to 8 |
+| Filing | under "More choices" | single | a select |
+| Other income | under "More choices" | 0 | typed, in whole dollars |
+| Power Play | under "More choices" | off | a checkbox, labeled "Not sold in California" |
+
+- **The jackpot starts at $1 billion:** the size at which many expect a ticket to be worth it. Today's jackpot replaces it in slice 3.
+- **Typing in millions** saves counting zeros on a phone. The field opens the number keypad (`inputmode="decimal"`), takes commas and a decimal point, and says the amount back in words: "That's $1 billion."
+- **What's typed is parsed, never passed on:** to whole dollars, checked against the contract's range, and sent as a plain integer (ADR 0008, rule 6). A value out of range is refused under the field, and nothing is sent.
+- **"More choices" is a `<details>`,** so it opens from the keyboard and with no script of its own.
+- **The option comes from the rules' answer,** with its label from `sold_in_california`. Mega Millions has none to offer: its multiplier is in every play.
+- **Not offered:** `on` (the rules of a past date) and `winners` (the payout is for one winner, since the answer already counts sharing). So the Megaplier, which ended in 2025, never appears.
+
+**The address** holds the contract's names and units, with defaults left out: `/lottery?game=mega-millions&jackpot=1500000000`.
+- It keeps `game`, `jackpot`, `tickets`, `option`, `cash`, `rate` and `filing`. A change replaces the history entry. A value that isn't valid falls back to its default, and the status line says so.
+- **Other income is never written to it.** One function builds the address, and its type has no income. A line under the field says that a shared link doesn't carry it. An address that arrives with `income` is ignored and rewritten without it.
+- **A request with other income is sent with `cache: "no-store"`,** and so are its answers: they're `public, max-age=300`, so the browser would otherwise keep the income, inside the request's address, in its cache on disk.
+
+*Considered:*
+- **a slider for the jackpot:** imprecise under a thumb, and it asks for an answer at every step.
+- **every input shown:** eight fields before the point.
+- **the last choices kept in the browser's storage:** ADR 0025 allows it later. The address already does it for a link.
+- **no rate at all,** only a cash value: one field less, but the answer depends on the rate (8), so it's better seen and changeable.
+
+### 3. The curve
+
+- **Two lines, after tax:** "With other people playing, as we estimate", thick, in the accent color; and "If no one else played", thin, in ink. The gap between them is shaded: it's what sharing takes.
+- **The $1 line** is drawn across and named: "$1: what you paid".
+- **Where the data ends:** past `fitted_jackpot_max`, the first line is dashed, and the caption says why. Nothing else is dashed.
+- **The range is fixed:** $60 million to $2.04 billion, the largest jackpot so far, at 100 points, so every point is a round $20 million. For a larger typed jackpot, the answer stands with no dot on the curve, and a line says no jackpot has been that large.
+- **The curve is always the estimate,** whatever number of tickets is typed. `/curve` applies a given `tickets` to every jackpot, and 45 million tickets at $2 billion would show a return of $1.05. Tickets typed move the answer and its dot alone. A given cash value does the same, since `/curve` takes none.
+- **Before tax,** in words: the caption gives the jackpot at which it would pay back, $1.21 billion for Powerball, and the answer gives its own.
+- **A pointer or a tap** moves the dots to the nearest point, and the line of text above the plot gives its two values. It returns to the chosen jackpot afterward.
+- **The text alternative:** `role="img"` with a sentence computed from the answer (the start, the peak, the break-even), and a table under the curve that everyone sees: $100 million, $500 million, $1, $1.5 and $2 billion, with the other tickets, the chance of sharing and both returns. The curve takes no focus.
+
+**How it's drawn: inline SVG from the app's own components, with no library,** as quake watch's map.
+- The plot stretches to its width (`preserveAspectRatio="none"`), and its lines keep their thickness (`vector-effect`).
+- Its labels are HTML text in CSS grids over equal steps, so they keep their size on a phone and need no `style` attribute.
+
+*Considered:*
+- **a chart library:** the app has none. It would be weighed against the CSP and the bundle (ADR 0023), for two lines.
+- **a switch between before and after tax:** it adds a state whose message is the reverse of the page's. The numbers are there without it.
+- **a band for the estimate's range:** `/curve` doesn't give one.
+- **an image drawn at build time:** it couldn't follow the choices or the night's colors.
+
+### 4. The tables, and the estimate's words
+
+- **The tiers' table keeps four columns at 390 px:** match, prize, odds, and what each gives back per $1 after tax, to a tenth of a cent. Its caption says "Prizes outside California", from `prizes_apply`, and that California's come from a pool. *Considered:* a card per tier, nine cards long; and a table that scrolls sideways, which hides the last column, the one that matters.
+- **The payout:** two columns, cash now and 30 yearly payments, by before tax, tax, what's kept, when, and what it's worth today. All 30 payments sit in a `<details>`.
+  - **With the cash value computed, the two always tie:** it's the payments' worth at the same rate. The screen says so and asks for the draw's real cash value. Only with one given does it show the rate at which the two are equal.
+- **The estimate, in plain words,** beside the number: "About 45 million, our estimate. No lottery publishes the number. It's likely between 34 and 63 million: 8 draws in 10 have been that close to the estimate." At $1 billion and up it adds: "there have been few draws, so it can be further off."
+- **Above $1,** the words change with the number: "$1.12 back … more than it costs". Then a line says which choice did it, and what the estimate gives instead. The page never hides such an answer.
+- **Cents under a dollar,** dollars and cents from there.
+
+### 5. The notice and the helpline
+
+- **ADR 0025 §7's text, word for word and whole,** in the shell, above the numbers, in quake watch's disclaimer style.
+- **The helpline line is its last paragraph,** so it's in every embed too: "If gambling is a problem for you or someone you know, free and confidential help is available: call 1-800-GAMBLER, or text SUPPORT to 53342 (California's Office of Problem Gambling)." The number is a `tel:` link. It was read from that office's page on 2026-12-30 (Evidence), and the source and date go in the service's README.
+
+*Considered:* the first sentence shown and the rest folded. It would lift the numbers by about a third of a phone's screen, but ADR 0025 asks for the notice above them, and a folded notice is one few open.
+
+### 6. States
+
+- **The shell holds a worked example, not placeholders:** the whole page for the defaults, Powerball at $1 billion, with the fields disabled.
+  - Its numbers are the service's own answers, committed as `services/app/src/lottery/example.json`. The browser test fails when they differ from the live answers, so a new tax year or a new fit can't leave them behind.
+  - The point is there at the first paint, with scripts off, in a search engine, and when the API is down.
+- **Scripts off:** the example, with a line saying that changing it needs JavaScript. The choices are hidden (`.needs-script`).
+- **Loading:** at the default address the example stays until the live answer replaces it. At any other, the first render matches the file, then the numbers give way to placeholders until the answer comes, so no number stands under another's jackpot.
+- **After a change:** the numbers shown stay, dimmed and `aria-busy`, until the new ones come. After 5 s, a line says the calculator is slow to answer.
+- **The API down, on a first visit:** `role="alert"` with Try again, over the example, named as one. At an address with other choices, the example comes back with the same words.
+- **A change that fails, or no connection:** the last good numbers stay, and the alert names the jackpot they're for.
+- **Stale:** there's no "as of" to check, since the answers change only with the rules. The assumptions give the rules' date, the tax year and the draws behind the estimate. When the tax year is over and the next isn't entered, they say so.
+
+*Considered:*
+- **placeholders in the shell,** as quake watch: right for data that ages by the hour. These numbers change about once a year.
+- **the math in the browser as well:** instant and never down, but two versions of the math to keep in step.
+
+### 7. Calls to the API
+
+- **On typing, one round after a 400 ms pause.** Enter, leaving the field, a button or a select asks at once.
+- **Only what a change touches is asked for:**
+
+  | Change | Requests |
+  |---|---|
+  | The first load, or the game | 5: the rules, `/value`, `/curve` twice, `/payout` |
+  | The jackpot or the cash value | 2: `/value`, `/payout` |
+  | The other tickets | 1: `/value` |
+  | Power Play | 3: `/value`, `/curve` twice |
+  | The rate, the filing or other income | 4: all but the rules |
+
+- **`/curve` is asked twice,** as estimated and with `tickets=0`.
+- **An older request is aborted,** and its answer dropped if it still comes.
+- **The limit:** the front door allows 600 requests a minute from one address. Typing without a stop makes at most 300, or 600 in the income field alone.
+
+### 8. What changes in ADR 0025
+
+- **The rate does move the conclusion.** §3 said "The rate moves the cash value, not the conclusion". With the estimated tickets, Powerball's best return after tax is 79¢ at 5% and 89¢ at 4%, but $1.02 at 3%: it passes $1 from about 3.1% down. Real cash values are well on the other side: on 2026-12-30 both games' were 41 to 42% of the advertised jackpot, a rate of 5.5% or more (Evidence), and at 5.5% the best is 75¢. So the default, 5%, flatters the ticket a little, and the conclusion holds at that day's cash values. The sentence is corrected, and the screen says this under "What these numbers assume".
+- **No break-even past the estimate's limit.** The estimated tickets stop at 2,000,000,000, which Powerball's reach at a jackpot of about $3.15 billion. Past it the jackpot grows alone, and the return before tax passes $1 again near $7.45 billion, only because of the limit. The search ends where the estimate meets it. The screen's own range ends well before.
+- **Fields added while the routes are unbuilt:**
+  - `fitted_from` and `fitted_to` in an estimate: ADR 0025 says the fit's dates are shown, but no field holds them;
+  - `fitted_jackpot_max` once on `/curve`, and the tax year on every answer with a tax.
+- **The equal rate** says nothing with a computed cash value: at 3, 5 and 7% it comes out at 3.02, 5.02 and 7.02%. `/payout` leaves it out then.
+
+### 9. Accessibility
+
+- **Keyboard:** the order is the page's: the helpline, the game, the jackpot, its four buttons, "More choices" and its fields, then the payments' `<details>`. Buttons are at least 44 px high.
+- **One polite live region:** after an answer settles, one sentence, such as "60 cents back for every $1 at a $1 billion jackpot; 14% chance of sharing". Never on each key, and not for the curve's pointer.
+- **Problems with a field** are tied to it (`aria-invalid`, `aria-describedby`).
+- **Color never stands alone:** the two lines also differ in thickness and place, and the bar's parts are named with their amounts.
+- **Reduced motion:** nothing on the curve moves by itself. The dimming reads the duration tokens.
+- **Reflow:** no sideways scroll at 390 or 320 px.
+
+### 10. The tests
+
+- **Unit, in Node:** what's typed to whole dollars, and its refusals; the address both ways, and that no input puts income in it; the requests for each change; the curve's path and its sentence, from the example.
+- **Browser, scripts off:** the heading, the notice word for word, the helpline, the 60¢, the curve and the tables are visible, and the choices are hidden; no `style` attribute.
+- **Browser, scripts on:**
+  - the example equals the live answers;
+  - typing a jackpot sends one `/value` and one `/payout`, and no `/curve`;
+  - with other income filled in, the request has it, and the address, the history and the sign-in link don't;
+  - 0 other tickets at $2 billion shows $1.12, with the words that explain it;
+  - with the API blocked, the example stays, with the alert, and Try again recovers;
+  - no sideways scroll at 390 and 320 px.
+
+### 11. Left for later
+
+- **Slice 3:** today's jackpot, as the default and a dot on the curve; the last draw; California's payouts, with their source and "as of"; the notice's sentence on which figures are California's.
+- **Slice 4:** tickets, and what was spent against what was won.
+- **Embedding,** in ADR 0024's shape: `lottery game=powerball jackpot=1000000000`, read by the screen's own reader, so `income` is no option. An embed holds the notice, the answer and the curve.
+
+## Revisions to other ADRs
+
+- **ADR 0025:** as in 8.
+- **ADR 0019:** `/lottery` joins the pre-rendered routes, with its example.
+- **ADR 0023:** `layout.css` gives `#lottery` the wide frame, as `#quakes` has. No new token.
+
+## Evidence
+
+The numbers come from a script that applies ADR 0025 §3 to the rows entered for slice 1. They match ADR 0025's own, and the math written since for slice 1 gives the same.
+
+| Powerball, per $1, after tax | $500 million | $1 billion | $1.5 billion | $2 billion |
+|---|---|---|---|---|
+| With the estimated tickets | 38¢ | 60¢ | 75¢ | 79¢ |
+| No one sharing | 39¢ | 63¢ | 87¢ | $1.12 |
+| Chance of sharing | 6% | 14% | 31% | 59% |
+
+- **The peak** is 79¢, near $1.84 billion. No one sharing, it passes $1 at $1.76 billion.
+- **If the estimate is wrong:** with 1.6 times fewer tickets than estimated, the best is 89¢. To pay back at $2.04 billion, there would have to be 89 million other tickets, against 283 million estimated.
+- **Mega Millions** gives back 40¢ at $1 billion, and at most 57¢ in the range. It never pays back, even before tax: the most is 88¢, near $2.8 billion.
+- **Contrast, light and dark:** text at least 5.6:1; the accent line 7.5 and 8.8; the jackpot's part of the bar 3.0 and 3.7. The two lines are 18 and 16 apart in OKLab, and at least 12 with simulated color blindness. The muted color was tried for the second line and dropped: 11 and 9.
+- **Size:** the curve is 3.4 KB of path data in the HTML, before compression.
+- **Real cash values,** read 2026-12-30, at the rate that gives each: [Powerball](https://www.powerball.com/) $61.3 million of $146 million (42.0%, a rate of 5.5%), for that day's draw; [Mega Millions](https://www.texaslottery.com/export/sites/lottery/Games/Mega_Millions/index.html) $45.3 million of $110 million (41.2%, 5.7%), for January 1, 2027. Two draws on one day: the rate moves with interest rates.
+- **The helpline:** [California's Office of Problem Gambling](https://www.cdph.ca.gov/Programs/OPG/Pages/opg-landing.aspx), read 2026-12-30: "Text 'SUPPORT' to 53342 or call 1-800-GAMBLER", with "free and confidential support".
+
+## Consequences
+
+- **The app's build:** `APP_ROUTES` gains `lottery`, which the pages contract already reserves; `app` and `app-render` gain `contract-lottery` in the Dockerfile, both compose files, `images.json` and CI's path filter.
+- **A migration that changes a number shown by default also changes `example.json`,** in the same pull request, or CI fails.
+- **The yearly refit touches the app too:** the notice names 2026's tax, and the curve's end is a constant until a larger jackpot comes.
+
+## Not established
+
+- **The layout in a browser.** The mockup's markup, colors and numbers were checked by script. Nothing here has been seen rendered, so the widths at 390 and 320 px and the notice's height on a phone are estimates.
+- **The top bar with a fifth link,** and a sixth for an admin, on a phone.
+- Forced-colors mode; Safari and Firefox with a stretched plot.

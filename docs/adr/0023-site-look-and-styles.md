@@ -1,6 +1,6 @@
 # ADR 0023: The site's look, and how its styles ship
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-20 by ADR 0024:** `select` in `field.css`, the scripts-off switch in `utilities.css`, a disclaimer and a warning in `notice.css`, the prose styles scoped to stop at a demonstration's slot, and quake watch's wide frame. **Revised 2026-12-29** (proposed and accepted the same day): the seal becomes a carved drawing of 나무로인, inline in the top bar, and the favicon comes from the same drawing.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-20 by ADR 0024:** `select` in `field.css`, the scripts-off switch in `utilities.css`, a disclaimer and a warning in `notice.css`, the prose styles scoped to stop at a demonstration's slot, and quake watch's wide frame. **Revised 2026-12-29** (proposed and accepted the same day): the seal becomes a carved drawing of 나무로인, inline in the top bar, and the favicon comes from the same drawing. **Revised 2026-12-30 by ADR 0026:** the lottery's wide frame.
 **Spike:** site-look. Its tools, stylesheets, the four candidates' tokens and the contrast report (`contrast.json`) are in `spikes/site-look/`; its results are under Evidence below.
 **Revises:** ADR 0018 (the CSP: no inline style either) and ADR 0019 (no `style` attribute in a pre-rendered file).
 **Issue:** #226.
@@ -130,7 +130,7 @@ Two alternatives were compared, side by side, on the same warm paper, and passed
   - `field.css` styles `select` as it styles inputs;
   - `utilities.css` holds the scripts-off switch: `.needs-script` and `.no-script`, under `@media (scripting: none)`. It's CSS rather than `<noscript>`, so hydration never meets one;
   - `notice.css` adds `.notice-disclaimer` and `.notice-warning`, for notices that are neither an alert nor a status. The warning's rule is `--color-error-text`, since `--color-seal` is 2.82:1 on the dark surface;
-  - `layout.css` gives `#quakes` the wide frame, as `#admin` has;
+  - `layout.css` gives `#quakes` the wide frame, as `#admin` has; and `#lottery` (revision 2026-12-30, ADR 0026);
   - the prose styles (`markdown.css` in the app) are scoped `@scope (main > article, #preview-page) to (.demo)`, so they stop at a demonstration's slot, which keeps its own margin.
 
 ### Why this allows animation later without a refactor

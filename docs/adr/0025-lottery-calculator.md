@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales.
 **Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -190,7 +190,7 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 
 - **The other two versions have none:** with no `tickets` given, their N is 0, and the answer says so.
 - **It's an estimate, and shown as one:** to three significant figures, with its low and high numbers beside it, from the two factors.
-- **Past the largest jackpot fitted,** the formula goes on, up to 2,000,000,000 tickets, the parameter's own limit, and the answer names the jackpot its data ends at.
+- **Past the largest jackpot fitted,** the formula goes on, up to 2,000,000,000 tickets, the parameter's own limit, and the answer names the jackpot its data ends at. Powerball's estimate meets that limit at a jackpot of about $3.15 billion, and Mega Millions' at about $4.65 billion (revision 2026-12-30, ADR 0026).
 - **It's refitted once a year,** with the tax tables' migration, to the last two years' draws. Players respond less to the same jackpot every year (Evidence), so an old fit overstates sales.
 
 *Considered:*
@@ -203,13 +203,13 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 **The jackpot as a curve:** the expected value per dollar over the advertised jackpot, between a given minimum and maximum, at up to 100 points.
 - The set prizes' term takes one of two values: with Power Play's 10X in play, at an advertised jackpot up to `ten_x_max_cents`, and without it. Each is computed once, and each point uses the one for its jackpot, then computes the jackpot's term (revision 2026-12-28, #201). Without Power Play the two are the same.
 - **N at each point** is the given `tickets`, the same at every point, or else that point's own estimate (revision 2026-12-29, #201).
-- **The break-even jackpot** is the smallest at which a play returns its price, before and after tax, if one falls within the range. With estimated sales the return rises, then falls as sharing outgrows the jackpot, so bisection alone could miss it: the range is scanned in 100 even steps, and the first step that crosses is bisected to $100,000 (revision 2026-12-29, #201).
+- **The break-even jackpot** is the smallest at which a play returns its price, before and after tax, if one falls within the range. With estimated sales the return rises, then falls as sharing outgrows the jackpot, so bisection alone could miss it: the range is scanned in 100 even steps, and the first step that crosses is bisected to $100,000 (revision 2026-12-29, #201). With estimated tickets, the scan ends where they meet their limit: past it the jackpot grows and the tickets don't, so a return that reaches the price there, as Powerball's does before tax near $7.45 billion, comes from the limit alone (revision 2026-12-30, ADR 0026).
 
 **Cash against annuity:** the advertised jackpot A is the annuity.
 - Payment k, for k from 0 to 29, is A × (1 + g)^k / Σ_{j=0}^{29} (1 + g)^j. With g = 5%, the sum is 66.4388 and the first payment 1.505% of A. Each payment is rounded down to `annuity_round`, and what that leaves, under $30,000 in all, is added to the first (Rule 30.5 of both games) (revision 2026-12-30, #201).
-- The cash value is the given `cash`, or else the annuity's present value at the given `rate`, 5% a year by default: an assumption, labeled as one. The rate moves the cash value, not the conclusion, and the screen shows it beside the answer.
+- The cash value is the given `cash`, or else the annuity's present value at the given `rate`, 5% a year by default: an assumption, labeled as one, which the screen shows. A lower rate means a larger cash value, and one low enough changes the conclusion: with estimated sales, Powerball's best return after tax is 79 cents a dollar at 5%, and passes $1 from about 3.1% down (Evidence) (revision 2026-12-30, ADR 0026).
 - Each is taxed in its own year (IRC §451(j)). The cash in the year it's paid, and each payment in its year, at 2026's brackets with the same other income every year. The brackets are held at 2026's, unindexed, which overstates later years' tax a little.
-- **The payout route compares** the cash's net against the payments' net discounted at `rate`. It gives the rate at which the two are equal (bisection on 0–30%), for 1 to 100 winners sharing.
+- **The payout route compares** the cash's net against the payments' net discounted at `rate`. It gives the rate at which the two are equal (bisection on 0–30%), for 1 to 100 winners sharing. That rate is given only with a given `cash`: a computed one is the payments' worth at `rate`, so it would only return `rate` (revision 2026-12-30, ADR 0026).
 
 **Federal tax:** T(x) = tax(I + x) − tax(I), where tax() applies the brackets to the income less the standard deduction, single or joint, and I is the other taxable income given.
 - Every prize is taxed this way, the small ones too: they are income.
@@ -234,7 +234,7 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 | `GET /games/{game}` | `/api/lottery/games/powerball` | The version in force `on` a date (today by default): its tiers with odds and prizes, its options with their values and odds, its annuity terms, source and `read_on`, and its `first_draw` |
 | `GET /games/{game}/value` | `…/value?jackpot=…` | A play's expected value, tier by tier and the jackpot, before and after tax, per dollar; the other winners to expect and the chance of sharing; with the assumptions it used (revision 2026-12-29, #201) |
 | `GET /games/{game}/curve` | `…/curve?max_jackpot=…` | The expected value per dollar over the jackpot, each point with its tickets and chance of sharing, and the break-even jackpots (revision 2026-12-29, #201) |
-| `GET /games/{game}/payout` | `…/payout?jackpot=…` | Cash against annuity: each payment's gross, tax and net, their present value, the cash's net, and the rate at which they're equal |
+| `GET /games/{game}/payout` | `…/payout?jackpot=…` | Cash against annuity: each payment's gross, tax and net, their present value, the cash's net, and, with a given `cash`, the rate at which they're equal (revision 2026-12-30, ADR 0026) |
 
 The query parameters, each a declared integer, number, boolean, date or enum, within ADR 0008's rule 6:
 
@@ -258,6 +258,11 @@ The query parameters, each a declared integer, number, boolean, date or enum, wi
 - `/value`: `on`, `jackpot`, `cash`, `rate`, `tickets`, `option`, `filing`, `income`;
 - `/curve`: `/value`'s without `jackpot` and `cash`, and with `min_jackpot`, `max_jackpot` and `points`;
 - `/payout`: `on`, `jackpot`, `cash`, `rate`, `winners`, `filing`, `income`.
+
+**What the answers name** (revision 2026-12-30, ADR 0026):
+- an estimate gives the first and last dates of the draws it was fitted to (`fitted_from`, `fitted_to`), beside its low and high numbers and `fitted_jackpot_max`;
+- `/curve` gives `fitted_jackpot_max` once, for the whole curve;
+- every answer with a tax names the tax year it used.
 
 The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most`, `{cash: jackpot}` on `/value` and `/payout` and `{min_jackpot: max_jackpot}` on `/curve`, so the conformance suite checks them.
 
@@ -406,7 +411,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
    - the estimated tickets, which the user can change, with the chance of sharing beside the return; the curve drawn twice, with estimated sales and with no one sharing (revision 2026-12-29, #201);
    - other income kept out of the screen's own address (4).
 
-   It gets its own ADR, as ADR 0024 was quake watch's, for the layout, the chart and what the screen asks for.
+   Its layout, its chart and what the screen asks for are in ADR 0026 (revision 2026-12-30, ADR 0026).
 3. **California's stopgap behind its switch, with its alarms, starting with the spike of its JSON.**
    - First the spike: one request per endpoint, with the honest user agent, and robots.txt read again; its results in the service's README and ADR 0021's row;
    - then `feed.schema.json`, `draws`, `feed_state` and the tables for payouts, jackpots and California-only games; the job and its switch, off by default; `GET /games/{game}/draws`, public;
@@ -493,6 +498,8 @@ In the shell, with scripts off, in every embed, and above the numbers:
     | $2 billion | 263 million | 0.90 | 59% | 1.71, 1.18 | 1.12, 0.79 |
 
     After tax, a play alone pays back its price from about $1.76 billion. With estimated sales it never does up to $2.04 billion, the largest jackpot so far: the best is 79 cents, near $1.9 billion. At the low end of the estimated sales, the best is 85 cents.
+  - **What the rate does to that best** (revision 2026-12-30, ADR 0026): $1.17 at 2%, $1.02 at 3%, 89 cents at 4%, 79 at 5%, 75 at 5.5% and 71 at 6%. On 2026-12-30 the published cash values were 42.0% of Powerball's advertised jackpot ($61.3 of $146 million) and 41.2% of Mega Millions' ($45.3 of $110 million), which are rates of 5.5% and 5.7%.
+  - **Mega Millions' return** (revision 2026-12-30, ADR 0026), at 5%, single, no other income: with estimated sales, 40 cents a dollar after tax at $1 billion and 56 at $2 billion. It never pays back, before or after tax, at any jackpot the routes take: the most is 88 cents before tax and 62 after, near $2.8 billion.
 - **Not established:** California's JSON: its endpoints, fields, formats, sizes and headers. Nothing was read from calottery.com; slice 3's spike reads them.
 
 ## Consequences
