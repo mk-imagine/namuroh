@@ -76,6 +76,8 @@ services:
       MIG_SVC_PAGES_APP_PASSWORD_FILE: /run/secrets/svc_pages_app_password
       MIG_SVC_QUAKES_PASSWORD_FILE: /run/secrets/svc_quakes_password
       MIG_SVC_QUAKES_APP_PASSWORD_FILE: /run/secrets/svc_quakes_app_password
+      MIG_SVC_LOTTERY_PASSWORD_FILE: /run/secrets/svc_lottery_password
+      MIG_SVC_LOTTERY_APP_PASSWORD_FILE: /run/secrets/svc_lottery_app_password
       # The nightly backup (ADR 0009): no bucket here, and its job off;
       # Oracle Free can't encrypt or upload.
       MIG_BACKUP_BUCKET_URI: none
@@ -86,7 +88,7 @@ services:
       MIG_BACKUP_DUMP_VERSION: "1"
       # The keep-alive's user (ADR 0001); production's signs in daily.
       MIG_KEEPALIVE_PASSWORD_FILE: /run/secrets/keepalive_password
-    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, svc_quakes_password, svc_quakes_app_password, backup_dump_password, keepalive_password]
+    secrets: [oracle_password, svc_whoami_password, svc_whoami_app_password, svc_keycloak_password, svc_keycloak_app_password, svc_pages_password, svc_pages_app_password, svc_quakes_password, svc_quakes_app_password, svc_lottery_password, svc_lottery_app_password, backup_dump_password, keepalive_password]
 
   # Runs once, after migrate: local data that production must never hold
   # (tools/fixtures/), each file as its schema's owner. The release has no
@@ -461,6 +463,8 @@ secrets:
   svc_pages_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_pages_app_password" }
   svc_quakes_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_quakes_password" }
   svc_quakes_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_quakes_app_password" }
+  svc_lottery_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_lottery_password" }
+  svc_lottery_app_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/svc_lottery_app_password" }
   kc_bootstrap_admin_password: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_bootstrap_admin_password" }
   kc_gateway_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_gateway_secret" }
   kc_local_check_secret: { file: "${SECRETS_DIR:?run tools/stack.sh up, which writes .env}/kc_local_check_secret" }

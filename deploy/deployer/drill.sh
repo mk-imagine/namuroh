@@ -189,7 +189,7 @@ read_secret() {
 # which the runner stores for the copy's job, as the deployer's does.
 for s in db-backup-dump db-svc-whoami-owner db-svc-whoami-runtime db-svc-keycloak-owner \
   db-svc-keycloak-runtime db-svc-pages-owner db-svc-pages-runtime db-svc-quakes-owner db-svc-quakes-runtime \
-  db-keepalive keycloak-bootstrap-admin; do
+  db-svc-lottery-owner db-svc-lottery-runtime db-keepalive keycloak-bootstrap-admin; do
   read_secret "$s" "$work/secrets/$s" || die "can't read $s"
 done
 # Upper, lower and a digit, 12 to 30 characters, no quote (Autonomous

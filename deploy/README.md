@@ -137,7 +137,7 @@ The registry token stays in Vault (`deployer-registry-token`), set by hand (ADR 
 On the 2nd of each month at 5:00 am Pacific, `namuroh-drill.timer` runs `drill.sh` as root on the VM (ADR 0009, #51). It:
 1. deletes any database an earlier run left in `namuroh-drill`;
 2. creates one there: Always Free, production's version, TLS, admitting only the VM, with a random ADMIN password that's never stored;
-3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off (`drill.py fetch`, in the release's `migrate` image), then the import, with exactly the dump password's version the dump names in its `<name>.version` (#169), read from Vault by its number. A dump made before #169 names none: the drill tries the current version, and says so. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and as the pages service's, reads its pages and writes one, uncommitted, and as quake watch's, reads its quakes and feed state and updates the latter, uncommitted, its object grants matching the backup's; and last checks that a full migration run finds nothing to apply (`drill.py restore`);
+3. restores the newest nightly backup into it as a real restore would (ADR 0009, #52): the release's runner applies the admin folder alone, with the backup job off (`drill.py fetch`, in the release's `migrate` image), then the import, with exactly the dump password's version the dump names in its `<name>.version` (#169), read from Vault by its number. A dump made before #169 names none: the drill tries the current version, and says so. It compares the copy with the fingerprint the backup took, signs in as whoami's runtime user and writes a row, and as the pages service's, reads its pages and writes one, uncommitted, and as quake watch's, reads its quakes and feed state and updates the latter, uncommitted, and as the lottery's, reads its rules, and is refused a write to them and any use of its migration history (ADR 0025), quake watch's and the lottery's object grants matching the backup's; and last checks that a full migration run finds nothing to apply (`drill.py restore`);
 4. runs the release's Keycloak on the copy, validate only, and signs the realm's `drill` user in through it. Production's realm keeps `drill` disabled and without a password. Only the copy enables it, with a password made for the run and a temporary password-login client. The token's `namuroh_uid` must be `drill`'s ID, and the copy's signing keys production's (`drill.py keycloak`);
 5. removes its work folder, in `/run/namuroh-drill`, with every secret it read, before anything that can wait, so a run systemd stops (SIGTERM, then SIGKILL 90 s later) leaves none behind; then deletes the database, pass or fail, and posts `drill_ok` (1 or 0). A database still in `namuroh-drill` after that fails the run, since it takes the one slot the next drill needs; so does one an earlier run left that won't delete. A run killed outright (the OOM killer, or `systemctl kill -s KILL`) runs no cleanup of its own, but systemd removes `/run/namuroh-drill`, the unit's runtime folder, however the run ends (`RuntimeDirectory=`).
 
@@ -150,6 +150,8 @@ To run one now, and follow it:
 ssh namuroh 'sudo systemctl start --no-block namuroh-drill && sudo journalctl -u namuroh-drill -f'
 ```
 A drill takes the second Always Free slot for its run, about 10 to 20 minutes. A real restore into a fresh database deletes any database in `namuroh-drill` first (ADR 0009).
+
+**After a deploy that adds a schema,** the first drill needs a nightly dump taken after it. The drill's admin folder makes the new schema's users, and an older dump's fingerprint doesn't have them, so the copy doesn't match and the drill fails.
 
 ## Rotating the dump password
 
@@ -485,8 +487,8 @@ Its values are letters, digits, `#`, `-` and `_`, which every use of a database 
 | Secret | Who gets it |
 |---|---|
 | `db-admin` | The migrations, as ADMIN. It already exists: the database was created with it |
-| `db-svc-whoami-owner`, `db-svc-keycloak-owner`, `db-svc-pages-owner`, `db-svc-quakes-owner` | The migrations, which create each schema's owner with it; and Keycloak's owner run |
-| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime`, `db-svc-quakes-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak, the pages service and quake watch |
+| `db-svc-whoami-owner`, `db-svc-keycloak-owner`, `db-svc-pages-owner`, `db-svc-quakes-owner`, `db-svc-lottery-owner` | The migrations, which create each schema's owner with it; and Keycloak's owner run |
+| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime`, `db-svc-quakes-runtime`, `db-svc-lottery-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak, the pages service and quake watch. The lottery's schema comes before its service (ADR 0025), so only the migrations and the drill take its secrets yet |
 | `keycloak-bootstrap-admin` | Keycloak's owner run, which creates that admin the first time; keycloak-config, which signs in with it |
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |

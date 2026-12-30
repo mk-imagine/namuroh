@@ -187,6 +187,21 @@ with admin() as conn:
               f"its fingerprint holds quake watch's runtime user's object grants: {grants}")
         schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_QUAKES_APP|")]
         check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")
+        # The lottery's schema (Stage 4, ADR 0025): its seven tables, beside
+        # its migration history, with rows or without, and both its users.
+        lottery = [f"SVC_LOTTERY.{t}" for t in ("GAMES", "OPTIONS", "OPTION_VALUES", "RULE_VERSIONS", "TAX_BRACKETS",
+                                                "TAX_YEARS", "TIERS")]
+        held = {t: v for t, v in stored["tables"].items() if t.startswith("SVC_LOTTERY.")}
+        check(set(held) == {*lottery, "SVC_LOTTERY.SCHEMA_MIGRATIONS"}
+              and {"SVC_LOTTERY", "SVC_LOTTERY_APP"} <= {u.split("|")[0] for u in stored["users"]},
+              f"its fingerprint holds the lottery's schema, seven tables and its history, and both its users: {held}")
+        # Its runtime user reads those seven alone (svc_lottery/008 to 014),
+        # by object grants, and no schema privilege (#224).
+        grants = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_LOTTERY_APP|"))
+        check(grants == [f"SVC_LOTTERY_APP|{t}|SELECT" for t in lottery],
+              f"its fingerprint holds the lottery's runtime user's object grants: {grants}")
+        schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_LOTTERY_APP|")]
+        check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")
 
         # Calling db_backup's invoker-rights function directly, as ADMIN,
         # needs ADMIN to let it inherit ADMIN's privileges: for this check
