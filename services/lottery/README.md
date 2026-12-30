@@ -1,6 +1,6 @@
 # lottery
 
-The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the rules of Powerball and Mega Millions, by the date they took effect, entered by migration from the official group rules. Its API is `contracts/lottery/` (ADR 0008). This is slice 1's first half: the rules and their odds. The expected value comes next, on the same cache.
+The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the rules of Powerball and Mega Millions, by the date they took effect, entered by migration from the official group rules, and what a play returns on average under them. Its API is `contracts/lottery/` (ADR 0008).
 
 **For demonstration and entertainment only: not financial, tax or legal advice.** Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. The contract's description says so too.
 
@@ -11,12 +11,51 @@ The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the
   - each prize tier, with its odds, computed from the matrix, and its prize. The jackpot's has none. `prizes_apply` says where the prizes hold: "outside California", which pays every tier below the jackpot from a pool;
   - the multipliers offered (Power Play, the Megaplier, Mega Millions' own), with their odds, and whether California sells each: `yes`, `no` or `not confirmed`;
   - the annuity's terms.
-
-  404 for a game it doesn't have, or a day before its first entered version; 400 for a query or path that breaks the contract.
-- **Both are public:** the service checks no token. HEAD too. `Cache-Control: public, max-age=300`; an error is `no-store`.
+- `GET /games/{game}/value?jackpot=1000000000`: a play's average return at an advertised jackpot, tier by tier and in all, before and after federal tax, for the play and for each dollar of its price; with the other winners to expect, and the chance of sharing the jackpot.
+- `GET /games/{game}/curve`: the return for each dollar at up to 100 jackpots, from `min_jackpot` to `max_jackpot`, and the first jackpot at which a play returns its price, before and after tax, where one does.
+- `GET /games/{game}/payout?jackpot=1000000000`: the jackpot as cash, against its yearly payments, for one winner: gross, tax and net, each payment, and what they're worth today.
+- **All five are public:** the service checks no token. HEAD too.
+- **404** for a game it doesn't have, or a day before its first entered version. **400** for a query or path that breaks the contract, `cash` above `jackpot`, `min_jackpot` above `max_jackpot`, or an option the rules in force don't offer.
+- **`Cache-Control: public, max-age=300`,** except `no-store` on an error, and on an answer to a request with other income (below).
 - Every other path, unknown ones and a final slash included, and every other method, answers 401 with `WWW-Authenticate: Bearer`, so a caller learns nothing about which exist.
 
-Money is in whole US dollars. A field that doesn't apply is left out, never null.
+Money is in US dollars. A field that doesn't apply is left out, never null.
+
+## The calculations (ADR 0025, section 3)
+
+They are pure functions over the cached rules, so no request waits on anything:
+- `odds.py`: a tier's odds, from the matrix;
+- `tax.py`: the federal tax a prize adds to the year's other income;
+- `annuity.py`: a jackpot's yearly payments, their worth today at a rate, and the two ways compared;
+- `sales.py`: the other tickets in a draw, estimated from the jackpot;
+- `value.py`: a play's return, the curve over the jackpot, and its break-evens.
+
+**Each answer says what it assumes,** where it bears on it: the first draw under the rules used, the tax year, the filing status, the rate, whether the cash value was given or computed, where the prizes apply, and where the number of tickets comes from. An estimate adds the first and last draws it was fitted to, and their largest jackpot; on `/value`, its low and high numbers too. The rate is left out of `/value` with a given cash value, which needs none.
+
+**Precision:**
+
+| What | To | Why |
+|---|---|---|
+| Prizes, prices, advertised jackpots, each yearly payment before tax | a dollar | They are whole dollars |
+| Cash values, taxes, what's left, present values | a cent | The money's own unit. Each net is its gross less its tax as shown |
+| Average returns | a millionth of a dollar | The smallest tier returns little more than a tenth of a cent for each dollar |
+| Chances, and the winners to expect | 6 significant digits | A small one isn't rounded to 0 |
+| The rate at which both ways are equal | 4 decimals of a percent | |
+
+**Other income is private.** `income` is in the request's address, so:
+- an answer to a request with one other than 0 is `no-store`, for no cache to keep it (ADR 0026, section 2);
+- no answer repeats it, and an answer logs nothing;
+- a refusal names the parameter and the rule it broke, in the answer and in the log, never a value; a failure logs its type and place alone.
+
+**They run on the event loop** (ADR 0008, "Python as a server"), since the contract's limits keep them under ADR 0025's 20 ms. Each route's whole cost, its checks and its JSON included, 200 requests each in the image on namurim (arm64), 2026-12-30:
+
+| Request | Median | Most |
+|---|---|---|
+| `/curve`, its defaults | 4.6 ms | 4.7 ms |
+| `/curve`, 100 points from $60 million to $2.04 billion, as the screen asks | 6.1 ms | 6.3 ms |
+| `/curve`, the dearest found: 100 points from $1 million to $10 billion, 2,000,000,000 tickets, Power Play | 8.0 ms | 8.3 ms |
+| `/value` | 0.3 ms | 0.3 ms |
+| `/payout` | 0.2 ms | 0.3 ms |
 
 ## The rules (ADR 0025, section 2)
 
@@ -25,7 +64,7 @@ All eight tables are read together, in one read-only transaction, before the ser
 - **At start,** the read is tried again for up to 60 s. If it still fails, the service exits 1, for its restart policy to start it again. A service that listens has its rules.
 - **A later read that fails,** or that brings rows the service can't answer from (no version, a version with no jackpot tier, a tax year with no brackets or none from $0, an amount that isn't whole dollars), changes nothing: the last good copy stays, and the log says why.
 - **A new version** lands by migration and is served within 10 minutes, ahead of its first draw.
-- The tax tables and the sales models are read with the rules, for the calculations; no route shows them yet.
+- The tax tables and the sales models are read with the rules, for the calculations. The newest tax year entered is the one used, and each answer names it.
 
 ### The sources and their terms
 
@@ -43,7 +82,7 @@ The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches 
 ## Files
 
 - `namuroh/`: what every Python service shares (ADR 0008): requests checked against the contract at runtime, the error shape and the refusals, the settings, a pool and its retry, the log, the probe, the event loop's watch. Its `__init__.py` says which file holds what. It moves to `libs/python/` when a second service needs it.
-- `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `odds.py`, `config.py`.
+- `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `config.py`, and the calculations' five (above).
 - `lottery/contract.py`: the types generated from the contract by datamodel-code-generator, committed for editors and review; `tools/contracts/check.sh --write` regenerates it, and builds generate their own.
 - `tests/`, `test-db/`: the unit tests and the database tests. Changing them changes no release image.
 - Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, may read those eight tables and nothing else (#224). Its profile is `svc_app_3`.
@@ -76,8 +115,8 @@ services/lottery/test-db.sh                                                     
 tools/conformance/run.sh lottery                                                         # the conformance suite
 ```
 
-- **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; the two reads over fixture rows, checked against the contract; the odds against those the games' rules print; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; and the process, from its first read to SIGTERM.
-- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; and each entered version's answer against its rules' own odds, prizes and share of sales.
+- **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; every route over fixture rows, checked against the contract; the odds against those the games' rules print; the calculations against ADR 0025's own results, with 2026's tax tables and both sales models; each parameter's default, range and order; that other income reaches no log line, refusal or cache; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; and the process, from its first read to SIGTERM.
+- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; each entered version's answer against its rules' own odds, prizes and share of sales; and each calculation, over the entered rules, against ADR 0025's results.
 
 The lock files are made in a container:
 

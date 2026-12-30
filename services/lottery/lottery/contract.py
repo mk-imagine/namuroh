@@ -9,7 +9,7 @@ from msgspec import UNSET, Meta, Struct, UnsetType
 type LotteryCalculator = Annotated[
     Any,
     Meta(
-        description="The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in whole US dollars. Schemas stay open: readers ignore fields they don't know.",
+        description="The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, and what a play returns on average under them. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
         title='lottery calculator',
     ),
 ]
@@ -286,6 +286,529 @@ class Game(Struct):
         Meta(description='The multipliers these rules offer, by ID.', max_length=100),
     ]
     annuity: Annuity
+
+
+class Filing(StrEnum):
+    single = 'single'
+    joint = 'joint'
+
+
+class BoughtOption(StrEnum):
+    power_play = 'power-play'
+    megaplier = 'megaplier'
+
+
+class CashFrom(StrEnum):
+    given = 'given'
+    computed = 'computed'
+
+
+class TicketsFrom(StrEnum):
+    given = 'given'
+    estimated = 'estimated'
+    none = 'none'
+
+
+type Jackpot = Annotated[
+    int,
+    Meta(
+        description='An advertised jackpot, in dollars: the sum of its yearly payments, before tax.',
+        ge=1000000,
+        le=10000000000,
+    ),
+]
+
+
+type Cash = Annotated[
+    int,
+    Meta(
+        description="The whole jackpot's cash value, in dollars, before tax: at most the jackpot, which the service checks. The yearly payments' present value at the rate by default.",
+        ge=1,
+        le=10000000000,
+    ),
+]
+
+
+type Rate = Annotated[
+    float,
+    Meta(
+        description='The interest rate that values the yearly payments today, in percent a year. The default is an assumption.',
+        ge=0.0,
+        le=15.0,
+    ),
+]
+
+
+type Tickets = Annotated[
+    int,
+    Meta(
+        description='The other tickets in the draw. By default, the estimate at the jackpot, or 0 under rules with no sales model.',
+        ge=0,
+        le=2000000000,
+    ),
+]
+
+
+type Income = Annotated[
+    int,
+    Meta(
+        description="The year's other taxable income, in dollars, before the standard deduction. A prize is taxed on top of it. An answer never repeats it.",
+        ge=0,
+        le=10000000,
+    ),
+]
+
+
+class ValueQuery(Struct):
+    jackpot: Jackpot
+    on: (
+        Annotated[
+            str,
+            Meta(
+                description='The rules in force on this day, today in UTC by default.'
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    cash: Cash | UnsetType = UNSET
+    rate: Rate | UnsetType = 5
+    tickets: Tickets | UnsetType = UNSET
+    option: BoughtOption | UnsetType = UNSET
+    filing: Filing | UnsetType = Filing.single
+    income: Income | UnsetType = 0
+
+
+class CurveQuery(Struct):
+    on: (
+        Annotated[
+            str,
+            Meta(
+                description='The rules in force on this day, today in UTC by default.'
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    min_jackpot: (
+        Annotated[
+            int,
+            Meta(
+                description="The curve's first advertised jackpot, in dollars.",
+                ge=1000000,
+                le=10000000000,
+            ),
+        ]
+        | UnsetType
+    ) = 20000000
+    max_jackpot: (
+        Annotated[int, Meta(description='Its last.', ge=1000000, le=10000000000)]
+        | UnsetType
+    ) = 2000000000
+    points: (
+        Annotated[
+            int,
+            Meta(
+                description='How many jackpots, in even steps from the first to the last.',
+                ge=2,
+                le=100,
+            ),
+        ]
+        | UnsetType
+    ) = 50
+    rate: Rate | UnsetType = 5
+    tickets: Tickets | UnsetType = UNSET
+    option: BoughtOption | UnsetType = UNSET
+    filing: Filing | UnsetType = Filing.single
+    income: Income | UnsetType = 0
+
+
+class PayoutQuery(Struct):
+    jackpot: Jackpot
+    on: (
+        Annotated[
+            str,
+            Meta(
+                description='The rules in force on this day, today in UTC by default.'
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    cash: Cash | UnsetType = UNSET
+    rate: Rate | UnsetType = 5
+    winners: (
+        Annotated[
+            int,
+            Meta(description='How many plays share the jackpot equally.', ge=1, le=100),
+        ]
+        | UnsetType
+    ) = 1
+    filing: Filing | UnsetType = Filing.single
+    income: Income | UnsetType = 0
+
+
+class Return(Struct):
+    before_tax: Annotated[float, Meta(ge=0.0)]
+    after_tax: Annotated[float, Meta(ge=0.0)]
+    per_dollar_before_tax: Annotated[float, Meta(ge=0.0)]
+    per_dollar_after_tax: Annotated[float, Meta(ge=0.0)]
+
+
+class ValueTier(Struct):
+    rank: Annotated[int, Meta(description='1 is the jackpot.', ge=1, le=12)]
+    white: Annotated[
+        int, Meta(description='How many of the 5 white numbers match.', ge=0, le=5)
+    ]
+    special: Annotated[bool, Meta(description='Whether the special number matches.')]
+    odds: Annotated[
+        float,
+        Meta(
+            description='1 play in this many wins this tier, computed from the matrix.',
+            ge=1.0,
+        ),
+    ]
+    returns: Return
+    prize: (
+        Annotated[
+            int,
+            Meta(
+                description='In dollars, before any multiplier. Absent for the jackpot, which has no fixed amount.',
+                ge=1,
+                le=10000000000,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class Value(Struct):
+    game: GameId
+    name: Annotated[str, Meta(max_length=100, min_length=1)]
+    first_draw: Annotated[str, Meta(description='The first draw under the rules used.')]
+    prizes_apply: Annotated[
+        str,
+        Meta(
+            description="Where the tiers' prizes hold, to show beside them: outside California.",
+            examples=['outside California'],
+            max_length=100,
+            min_length=1,
+        ),
+    ]
+    jackpot: Jackpot
+    cash: Annotated[
+        float,
+        Meta(
+            description="The whole jackpot's cash value, in dollars, to the cent, before tax.",
+            ge=0.0,
+        ),
+    ]
+    cash_from: CashFrom
+    price: Annotated[
+        int,
+        Meta(
+            description="All that's paid for the play, in dollars, a bought option included.",
+            ge=1,
+            le=10000000000,
+        ),
+    ]
+    tax_year: Annotated[
+        int,
+        Meta(
+            description='The year whose federal tax brackets were used.',
+            ge=1900,
+            le=9999,
+        ),
+    ]
+    filing: Filing
+    tickets: Annotated[
+        int, Meta(description='The other tickets in the draw.', ge=0, le=2000000000)
+    ]
+    tickets_from: TicketsFrom
+    other_winners: Annotated[
+        float,
+        Meta(
+            description='How many of the other tickets to expect to win the jackpot, to 6 significant digits.',
+            ge=0.0,
+        ),
+    ]
+    shared_chance: Annotated[
+        float,
+        Meta(
+            description='The chance that the jackpot is shared, if this play wins it, to 6 significant digits.',
+            ge=0.0,
+            le=1.0,
+        ),
+    ]
+    tiers: Annotated[
+        list[ValueTier],
+        Meta(
+            description='By rank, the jackpot first. Its return counts the sharing.',
+            max_length=12,
+            min_length=1,
+        ),
+    ]
+    set_prizes: Annotated[
+        Return, Meta(description="Every tier's below the jackpot, together.")
+    ]
+    total: Annotated[
+        Return, Meta(description="The jackpot's and the set prizes', together.")
+    ]
+    rate: (
+        Annotated[
+            float,
+            Meta(
+                description='The interest rate the cash value was computed at, in percent a year. Absent for a given one, which needs none.',
+                ge=0.0,
+                le=15.0,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    option: BoughtOption | UnsetType = UNSET
+    tickets_low: (
+        Annotated[
+            int,
+            Meta(
+                description="The low end of an estimate, as tickets_high is its high end: of the draws it was fitted to, 8 in 10 sold a number this close to their own. Absent when the tickets aren't an estimate, as are the next four.",
+                ge=0,
+                le=2000000000,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    tickets_high: Annotated[int, Meta(ge=0, le=2000000000)] | UnsetType = UNSET
+    fitted_from: (
+        Annotated[str, Meta(description='The first draw the estimate was fitted to.')]
+        | UnsetType
+    ) = UNSET
+    fitted_to: Annotated[str, Meta(description='And the last.')] | UnsetType = UNSET
+    fitted_jackpot_max: (
+        Annotated[
+            int,
+            Meta(
+                description='The largest advertised jackpot among those draws. Past it, the estimate has no data.',
+                ge=1,
+                le=10000000000,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class CurvePoint(Struct):
+    jackpot: Jackpot
+    tickets: Annotated[
+        int,
+        Meta(
+            description="The other tickets in the draw: an estimate's grow with the jackpot.",
+            ge=0,
+            le=2000000000,
+        ),
+    ]
+    shared_chance: Annotated[
+        float,
+        Meta(
+            description='The chance that the jackpot is shared, if this play wins it, to 6 significant digits.',
+            ge=0.0,
+            le=1.0,
+        ),
+    ]
+    per_dollar_before_tax: Annotated[float, Meta(ge=0.0)]
+    per_dollar_after_tax: Annotated[float, Meta(ge=0.0)]
+
+
+class Curve(Struct):
+    game: GameId
+    name: Annotated[str, Meta(max_length=100, min_length=1)]
+    first_draw: Annotated[str, Meta(description='The first draw under the rules used.')]
+    prizes_apply: Annotated[
+        str,
+        Meta(
+            description='Where the set prizes hold, to show beside the curve: outside California.',
+            examples=['outside California'],
+            max_length=100,
+            min_length=1,
+        ),
+    ]
+    rate: Annotated[
+        float,
+        Meta(
+            description="The interest rate every jackpot's cash value was computed at, in percent a year.",
+            ge=0.0,
+            le=15.0,
+        ),
+    ]
+    price: Annotated[
+        int,
+        Meta(
+            description="All that's paid for the play, in dollars, a bought option included.",
+            ge=1,
+            le=10000000000,
+        ),
+    ]
+    tax_year: Annotated[
+        int,
+        Meta(
+            description='The year whose federal tax brackets were used.',
+            ge=1900,
+            le=9999,
+        ),
+    ]
+    filing: Filing
+    tickets_from: TicketsFrom
+    points: Annotated[
+        list[CurvePoint],
+        Meta(
+            description='By jackpot, from min_jackpot to max_jackpot.',
+            max_length=100,
+            min_length=2,
+        ),
+    ]
+    option: BoughtOption | UnsetType = UNSET
+    fitted_from: (
+        Annotated[
+            str,
+            Meta(
+                description="The first draw the estimate was fitted to. Absent when the tickets aren't an estimate, as are the next two."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    fitted_to: Annotated[str, Meta(description='And the last.')] | UnsetType = UNSET
+    fitted_jackpot_max: (
+        Annotated[
+            int,
+            Meta(
+                description='The largest advertised jackpot among those draws. Past it, the estimate has no data.',
+                ge=1,
+                le=10000000000,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    break_even_before_tax: (
+        Annotated[
+            int,
+            Meta(
+                description='The smallest advertised jackpot in the range at which a play returns its price before tax, to $100,000. Absent when none does. With estimated tickets, only jackpots whose estimate is under 2,000,000,000 count.',
+                ge=1000000,
+                le=10000000000,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+    break_even_after_tax: (
+        Annotated[
+            int, Meta(description='The same, after tax.', ge=1000000, le=10000000000)
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class Payment(Struct):
+    number: Annotated[
+        int,
+        Meta(
+            description='1 is paid with the prize, and each later one a year after the one before.',
+            ge=1,
+            le=999,
+        ),
+    ]
+    gross: Annotated[int, Meta(ge=0, le=10000000000)]
+    tax: Annotated[
+        float,
+        Meta(description="The federal tax it adds to its year's, to the cent.", ge=0.0),
+    ]
+    net: Annotated[float, Meta(description="What's left, to the cent.", ge=0.0)]
+
+
+class LumpSum(Struct):
+    gross: Annotated[
+        float, Meta(description="One winner's share of the cash value.", ge=0.0)
+    ]
+    tax: Annotated[
+        float, Meta(description="The federal tax it adds to the year's.", ge=0.0)
+    ]
+    net: Annotated[float, Meta(description="What's left.", ge=0.0)]
+
+
+class YearlyPayments(Struct):
+    gross: Annotated[
+        int,
+        Meta(
+            description="One winner's share of the advertised jackpot: every payment, together.",
+            ge=0,
+            le=10000000000,
+        ),
+    ]
+    tax: Annotated[
+        float,
+        Meta(
+            description="Every payment's federal tax, together, each at the same year's brackets and other income.",
+            ge=0.0,
+        ),
+    ]
+    net: Annotated[float, Meta(description="What's left, over all the years.", ge=0.0)]
+    present_value: Annotated[
+        float,
+        Meta(
+            description='What the payments are worth today at the rate, before tax.',
+            ge=0.0,
+        ),
+    ]
+    net_present_value: Annotated[
+        float, Meta(description="And after it: to compare with the cash's net.", ge=0.0)
+    ]
+    payments: Annotated[
+        list[Payment],
+        Meta(description='The first one first.', max_length=999, min_length=1),
+    ]
+
+
+class Payout(Struct):
+    game: GameId
+    name: Annotated[str, Meta(max_length=100, min_length=1)]
+    first_draw: Annotated[str, Meta(description='The first draw under the rules used.')]
+    jackpot: Jackpot
+    cash: Annotated[
+        float,
+        Meta(
+            description="The whole jackpot's cash value, in dollars, to the cent, before tax.",
+            ge=0.0,
+        ),
+    ]
+    cash_from: CashFrom
+    winners: Annotated[
+        int, Meta(description='How many plays share the jackpot equally.', ge=1, le=100)
+    ]
+    rate: Annotated[
+        float,
+        Meta(
+            description='The interest rate the payments are valued at today, in percent a year.',
+            ge=0.0,
+            le=15.0,
+        ),
+    ]
+    tax_year: Annotated[
+        int,
+        Meta(
+            description='The year whose federal tax brackets were used, for the cash and for every payment.',
+            ge=1900,
+            le=9999,
+        ),
+    ]
+    filing: Filing
+    lump_sum: LumpSum
+    annuity: YearlyPayments
+    equal_rate: (
+        Annotated[
+            float,
+            Meta(
+                description="The rate at which the two are worth the same after tax, in percent a year, to 4 decimals: above it the cash is worth more. Absent for a computed cash value, which would only give the rate back, and when it isn't between 0 and 30.",
+                ge=0.0,
+                le=30.0,
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
 
 
 class Error(Struct):

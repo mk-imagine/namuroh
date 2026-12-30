@@ -9,7 +9,7 @@ v2 of namuroh.com: a personal site, and services in several languages behind one
 - **Phase 2 is under way** ([the plan](docs/PHASE_2_PLAN.md)):
   - **Done:** the decisions and spikes before it; the single-page app, with sign-in and an admin area; TypeScript's first service, its content edited in the admin area and pre-rendered when published.
   - **Under way:** Rust's first service, quake watch: its scheduled fetch of outside data and its public list are built ([ADRs 0021](docs/adr/0021-outbound-fetches.md), [0022](docs/adr/0022-quake-watch-service.md)); its screen and signed-in places come next.
-  - **Also under way:** Python's first service, the lottery calculator: its rules and odds are built and run in the local stack and CI, not in production yet ([ADR 0025](docs/adr/0025-lottery-calculator.md)).
+  - **Also under way:** Python's first service, the lottery calculator: its rules, their odds and what a play returns on average are built and run in the local stack and CI, not in production yet ([ADR 0025](docs/adr/0025-lottery-calculator.md)).
   - **Next:** Python's second service; the blog last.
 - **Work** is tracked in GitHub issues, by milestone (`Phase 2`, `Later`).
 

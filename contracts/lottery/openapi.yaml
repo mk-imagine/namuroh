@@ -6,7 +6,8 @@ info:
     The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of
     Powerball and Mega Millions, by the date they took effect, entered by
     hand from the official group rules, each with its source and the day it
-    was read. For demonstration and entertainment purposes only: not
+    was read; and what a play returns on average under them, computed for
+    each request. For demonstration and entertainment purposes only: not
     financial, tax or legal advice. Not affiliated with, endorsed by or
     connected to any lottery, whose official rules and results control. The
     prizes are the national fixed amounts: California pays every tier below
@@ -61,14 +62,226 @@ paths:
           content:
             application/json:
               schema: { $ref: "contract.json#/$defs/Error" }
-        "404":
-          description: No such game, or a day before the first version of its rules entered here.
+        "404": { $ref: "#/components/responses/NoRules" }
+  /games/{game}/value:
+    get:
+      operationId: getValue
+      summary: A play's average return at a jackpot, before and after federal tax. Public.
+      security: []
+      x-namuroh-at-most: { cash: jackpot }
+      parameters:
+        - name: game
+          in: path
+          required: true
+          description: The game's ID, from GET /games.
+          schema: { $ref: "contract.json#/$defs/GameId" }
+          example: powerball
+        - name: "on"
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/on" }
+          example: "2026-12-19"
+        - name: jackpot
+          in: query
+          required: true
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/jackpot" }
+          example: 1000000000
+        - name: cash
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/cash" }
+          example: 415000000
+        - name: rate
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/rate" }
+          example: 4.5
+        - name: tickets
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/tickets" }
+          example: 45000000
+        - name: option
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/option" }
+          example: power-play
+        - name: filing
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/filing" }
+          example: joint
+        - name: income
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/ValueQuery/properties/income" }
+          example: 80000
+      responses:
+        "200":
+          description: >-
+            The return tier by tier and in all, the other winners to expect, and
+            what the answer assumes.
+            Cache-Control: public, max-age=300; no-store when the request
+            gives other income, so no cache keeps it with the address.
           content:
             application/json:
-              schema: { $ref: "contract.json#/$defs/Error" }
+              schema: { $ref: "contract.json#/$defs/Value" }
+        "400": { $ref: "#/components/responses/BadPlay" }
+        "404": { $ref: "#/components/responses/NoRules" }
+  /games/{game}/curve:
+    get:
+      operationId: getCurve
+      summary: A play's average return over the jackpot, and its break-even jackpots. Public.
+      security: []
+      x-namuroh-at-most: { min_jackpot: max_jackpot }
+      parameters:
+        - name: game
+          in: path
+          required: true
+          description: The game's ID, from GET /games.
+          schema: { $ref: "contract.json#/$defs/GameId" }
+          example: powerball
+        - name: "on"
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/on" }
+          example: "2026-12-19"
+        - name: min_jackpot
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/min_jackpot" }
+          example: 60000000
+        - name: max_jackpot
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/max_jackpot" }
+          example: 2040000000
+        - name: points
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/points" }
+          example: 100
+        - name: rate
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/rate" }
+          example: 4.5
+        - name: tickets
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/tickets" }
+          example: 45000000
+        - name: option
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/option" }
+          example: power-play
+        - name: filing
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/filing" }
+          example: joint
+        - name: income
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/CurveQuery/properties/income" }
+          example: 80000
+      responses:
+        "200":
+          description: >-
+            The return for each dollar at each jackpot, and the first jackpots at
+            which a play returns its price, where one does.
+            Cache-Control: public, max-age=300; no-store when the request
+            gives other income, so no cache keeps it with the address.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Curve" }
+        "400": { $ref: "#/components/responses/BadPlay" }
+        "404": { $ref: "#/components/responses/NoRules" }
+  /games/{game}/payout:
+    get:
+      operationId: getPayout
+      summary: A jackpot as cash, against its yearly payments, after federal tax. Public.
+      security: []
+      x-namuroh-at-most: { cash: jackpot }
+      parameters:
+        - name: game
+          in: path
+          required: true
+          description: The game's ID, from GET /games.
+          schema: { $ref: "contract.json#/$defs/GameId" }
+          example: powerball
+        - name: "on"
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/on" }
+          example: "2026-12-19"
+        - name: jackpot
+          in: query
+          required: true
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/jackpot" }
+          example: 1000000000
+        - name: cash
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/cash" }
+          example: 415000000
+        - name: rate
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/rate" }
+          example: 4.5
+        - name: winners
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/winners" }
+          example: 2
+        - name: filing
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/filing" }
+          example: joint
+        - name: income
+          in: query
+          required: false
+          schema: { $ref: "contract.json#/$defs/PayoutQuery/properties/income" }
+          example: 80000
+      responses:
+        "200":
+          description: >-
+            Both ways, for one winner, with each payment and what they're worth
+            today.
+            Cache-Control: public, max-age=300; no-store when the request
+            gives other income, so no cache keeps it with the address.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Payout" }
+        "400": { $ref: "#/components/responses/BadPayout" }
+        "404": { $ref: "#/components/responses/NoRules" }
 components:
   securitySchemes:
     bearer:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  responses:
+    BadPlay:
+      description: >-
+        The game's ID or a query parameter breaks its schema, a parameter is
+        given twice, two are in the wrong order (x-namuroh-at-most), or the
+        rules in force don't offer the option.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    BadPayout:
+      description: >-
+        The game's ID or a query parameter breaks its schema, a parameter is
+        given twice, or cash is above jackpot.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }
+    NoRules:
+      description: No such game, or a day before the first version of its rules entered here.
+      content:
+        application/json:
+          schema: { $ref: "contract.json#/$defs/Error" }

@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
+import figures
 import jsonschema_rs
 import oracledb
 import pytest
@@ -308,7 +309,7 @@ def rules() -> Rules:
 def get(rules: Rules, path: str, query: str = "", today: str = "2026-12-30") -> Any:
     got = asyncio.run(request(Api(lambda: rules, today=lambda: today).application(), "GET", path, query.encode()))
     assert got.status == 200, got.body
-    shape = "Games" if path == "/games" else "Game"
+    shape = {"games": "Games", "value": "Value", "curve": "Curve", "payout": "Payout"}.get(path.split("/")[-1], "Game")
     validator = jsonschema_rs.Draft202012Validator({**SCHEMA, "$ref": f"#/$defs/{shape}"}, validate_formats=True)
     validator.validate(got.json())
     return got.json()
@@ -362,6 +363,63 @@ def test_the_set_prizes_return_what_the_rules_say(rules: Rules) -> None:
     assert f"{share(powerball, option=True):.3%}" == "49.969%"
     assert f"{share(powerball, option=True, ten_x=False):.3%}" == "45.934%"
     assert f"{share(get(rules, '/games/mega-millions')):.2%}" == "22.37%"
+
+
+# ADR 0025's own results, over the entered rules, tax tables and sales models.
+
+
+@pytest.mark.parametrize("game, query, before, after, set_prizes", [
+    ("powerball", "jackpot=1000000000", "0.88", "0.60", "0.3199"),
+    ("powerball", "jackpot=2000000000", "1.18", "0.79", "0.3199"),
+    ("powerball", "jackpot=1000000000&tickets=0", "0.93", "0.63", "0.3199"),
+    ("mega-millions", "jackpot=1000000000", None, "0.40", "1.1185"),
+    ("mega-millions", "jackpot=2000000000", None, "0.56", "1.1185"),
+])
+def test_a_plays_return(rules: Rules, game: str, query: str, before: str | None, after: str, set_prizes: str) -> None:
+    got = get(rules, f"/games/{game}/value", query)
+    total = got["total"]
+    assert before in (None, f"{total['per_dollar_before_tax']:.2f}")
+    assert f"{total['per_dollar_after_tax']:.2f}" == after
+    assert f"{got['set_prizes']['before_tax']:.4f}" == set_prizes
+    assert (got["tax_year"], got["prizes_apply"]) == (2026, "outside California")
+
+
+def test_a_plays_other_tickets(rules: Rules) -> None:
+    got = get(rules, "/games/powerball/value", "jackpot=1000000000")
+    assert (got["tickets"], got["tickets_from"], got["fitted_jackpot_max"]) == (45_000_000, "estimated", 1_800_000_000)
+    assert f"{got['other_winners']:.2f} {got['shared_chance']:.0%}" == "0.15 14%"
+
+
+def test_the_curves_break_evens(rules: Rules) -> None:
+    got = get(rules, "/games/powerball/curve")
+    assert 1_213_000_000 < got["break_even_before_tax"] < 1_215_000_000 and "break_even_after_tax" not in got
+    alone = get(rules, "/games/powerball/curve", "tickets=0")
+    assert 1_750_000_000 < alone["break_even_after_tax"] < 1_770_000_000
+    # Mega Millions never pays back with estimated sales, at any jackpot.
+    never = get(rules, "/games/mega-millions/curve", "min_jackpot=1000000&max_jackpot=10000000000")
+    assert not {"break_even_before_tax", "break_even_after_tax"} & set(never)
+
+
+def test_a_payout(rules: Rules) -> None:
+    got = get(rules, "/games/powerball/payout", "jackpot=1000000000")
+    yearly = got["annuity"]
+    assert 0.4515e9 < got["cash"] < 0.4516e9 and yearly["present_value"] == got["cash"]
+    # 1.505% of the jackpot, and what the rounding leaves; each 5% above the last.
+    assert 15_050_000 < yearly["payments"][0]["gross"] < 15_082_000
+    assert yearly["payments"][29]["gross"] / yearly["payments"][1]["gross"] == pytest.approx(1.05**28, rel=1e-4)
+    assert sum(p["gross"] for p in yearly["payments"]) == 1_000_000_000
+
+
+@pytest.mark.parametrize("game", ["powerball", "mega-millions"])
+@pytest.mark.parametrize("filing", ["single", "joint"])
+@pytest.mark.parametrize("route, query", [
+    ("value", "jackpot=1000000000&income=500000"), ("curve", "income=90000"),
+    ("payout", "jackpot=300000000&cash=125000000&winners=3")])
+def test_the_unit_tests_figures_are_the_entered_ones(
+        rules: Rules, game: str, filing: str, route: str, query: str) -> None:
+    """tests/figures.py's tax tables and sales models give the same answers."""
+    asked = f"/games/{game}/{route}", f"{query}&filing={filing}"
+    assert get(rules, *asked) == get(figures.RULES, *asked)
 
 
 def test_what_california_sells(rules: Rules) -> None:
