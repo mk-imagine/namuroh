@@ -20,6 +20,7 @@ import oracledb
 from namuroh import log
 from namuroh.db import Unavailable, code
 
+from .contract import Filing
 from .db import Tables
 
 REFRESH_EVERY = 600    # seconds
@@ -143,8 +144,9 @@ def _dollars_or_none(cents: int | None, what: str) -> int | None:
 
 def build(tables: Tables) -> Rules:
     """The rows as rules. Refuses a set the service couldn't answer from: no
-    version at all, a version without its jackpot, or a tax year whose
-    brackets leave income untaxed."""
+    version at all, a version without its jackpot, a tax year whose brackets
+    leave income untaxed, or a filing status the contract takes with no tax
+    year."""
     names = {g.game_id: g.name for g in tables.games}
 
     values: defaultdict[tuple[int, str], list[Value]] = defaultdict(list)
@@ -206,6 +208,9 @@ def build(tables: Tables) -> Rules:
             tax_year=y.tax_year, filing=y.filing,
             standard=_dollars(y.standard_cents, f"{y.tax_year}'s {y.filing} deduction"),
             source=y.source, read_on=y.read_on.date(), brackets=rising))
+    for filing in Filing:
+        if not any(y.filing == filing for y in tax_years):
+            raise BadRules(f"no tax year is entered for {filing}")
 
     return Rules(tuple(versions), tuple(tax_years), len(tables.sales_models))
 

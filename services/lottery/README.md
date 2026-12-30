@@ -62,7 +62,7 @@ They are pure functions over the cached rules, so no request waits on anything:
 All eight tables are read together, in one read-only transaction, before the service listens and every 10 minutes after (`lottery/rules.py`). No request takes a database session.
 
 - **At start,** the read is tried again for up to 60 s. If it still fails, the service exits 1, for its restart policy to start it again. A service that listens has its rules.
-- **A later read that fails,** or that brings rows the service can't answer from (no version, a version with no jackpot tier, a tax year with no brackets or none from $0, an amount that isn't whole dollars), changes nothing: the last good copy stays, and the log says why.
+- **A later read that fails,** or that brings rows the service can't answer from (no version, a version with no jackpot tier, a tax year with no brackets or none from $0, a filing status in the contract with no tax year, an amount that isn't whole dollars), changes nothing: the last good copy stays, and the log says why.
 - **A new version** lands by migration and is served within 10 minutes, ahead of its first draw.
 - The tax tables and the sales models are read with the rules, for the calculations. The newest tax year entered is the one used, and each answer names it.
 

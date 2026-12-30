@@ -9,6 +9,7 @@ import oracledb
 import pytest
 import rows
 
+from lottery.contract import Filing
 from lottery.db import Tables
 from lottery.rules import BadRules, Cache, build
 from namuroh.db import Unavailable
@@ -31,9 +32,10 @@ def test_builds_the_rules() -> None:
 
 def test_keeps_the_tax_tables_and_the_newest_sales_model() -> None:
     rules = build(rows.tables())
-    [year] = rules.tax_years
-    assert (year.tax_year, year.filing, year.standard) == (2026, "single", 16_000)
-    assert [(b.lower, b.rate_percent) for b in year.brackets] == [(0, 10.0), (12_000, 12.0)]
+    assert [(y.tax_year, y.filing, y.standard) for y in rules.tax_years] == [
+        (2026, "joint", 32_000), (2026, "single", 16_000)]
+    assert [[(b.lower, b.rate_percent) for b in y.brackets] for y in rules.tax_years] == [
+        [(0, 10.0), (24_000, 12.0)], [(0, 10.0), (12_000, 12.0)]]
     sales = {v.version_id: v.sales for v in rules.versions}
     assert sales[1] is None and sales[3] is None and sales[4] is None
     newest = sales[2]
@@ -65,6 +67,11 @@ def test_the_games_on_a_day_are_by_name() -> None:
     assert rules.games("2000-01-01") == []
 
 
+def of(table: str, filing: str) -> list[tuple[Any, ...]]:
+    """A tax table's rows for one filing status."""
+    return [row for row in rows.ROWS[table] if row[1] == filing]
+
+
 def without_jackpot() -> list[tuple[Any, ...]]:
     return [t for t in rows.ROWS["tiers"] if not (t[0] == 4 and t[3] == 1)]
 
@@ -75,8 +82,12 @@ def without_jackpot() -> list[tuple[Any, ...]]:
     ({"tiers": without_jackpot()}, "version 4 has no jackpot tier"),
     ({"option_values": []}, "no multipliers"),
     ({"tiers": [*without_jackpot(), (4, 5, 1, 1, 150)]}, "150 cents"),
-    ({"tax_brackets": []}, "2026's single tax has no brackets"),
-    ({"tax_brackets": [(2026, "single", 1_200_000, 12.0)]}, "2026's single tax brackets start at 12000, not 0"),
+    ({"tax_brackets": of("tax_brackets", "joint")}, "2026's single tax has no brackets"),
+    ({"tax_brackets": [*of("tax_brackets", "joint"), (2026, "single", 1_200_000, 12.0)]},
+     "2026's single tax brackets start at 12000, not 0"),
+    # One for each filing status the contract takes.
+    *(({"tax_years": [y for y in rows.ROWS["tax_years"] if y[1] != filing]}, f"no tax year is entered for {filing}")
+      for filing in Filing),
 ])
 def test_refuses_rows_it_cannot_serve(changes: dict[str, list[tuple[Any, ...]]], why: str) -> None:
     with pytest.raises(BadRules, match=why):
