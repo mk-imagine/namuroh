@@ -14,10 +14,10 @@ python-oracledb and the migrations:
       whoami's runtime user and write a row, as the pages service's and read
       its pages and write one, uncommitted, as quake watch's and read its
       quakes and feed state and update the latter, uncommitted, and as the
-      lottery's and read its rules, which it must be refused to change, with
-      quake watch's and the lottery's object grants named against the
-      backup's; and last, a full migration run must find nothing to apply
-      (#52).
+      lottery's and read its rules, which it must be refused to change or
+      lock, with quake watch's and the lottery's object grants named against
+      the backup's; and last, a full migration run must find nothing to
+      apply (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
       with a random password, add a temporary password-login client, sign
@@ -374,7 +374,7 @@ def restore(work: Path) -> None:
         compare(source, copy)
         # compare() covers every object grant; quake watch's and the lottery's
         # runtime users', by name, as they're all each has (svc_quakes/005,
-        # 006; svc_lottery/008 to 014, 016; #224).
+        # 006; svc_lottery/024 to 039; #224).
         for user in ("SVC_QUAKES_APP", "SVC_LOTTERY_APP"):
             want, got = object_grants(source, user), object_grants(copy, user)
             check(bool(want) and got == want,
@@ -429,14 +429,17 @@ def restore(work: Path) -> None:
             cur.execute("select count(*) from svc_lottery.rule_versions")
             check(True, "the lottery's runtime user signs in to the copy and reads rule_versions"
                         f" ({cur.fetchone()[0]} rows)")
-            # And nothing more. A write to a table it only reads lacks the
-            # privilege, ORA-41900, or ORA-01031 as older versions say it.
-            # The migration history, where it has no grant at all, doesn't
-            # exist to it (#224). Rolled back, so a write that gets through
-            # changes nothing.
+            # And nothing more. A write to a table it only reads, or a lock
+            # on one, lacks the privilege, ORA-41900, or ORA-01031 as older
+            # versions say it. The migration history, where it has no grant at
+            # all, doesn't exist to it (#224). Rolled back, so one that gets
+            # through changes nothing.
             for what, sql, codes in (
                     ("write to tiers", "insert into svc_lottery.tiers (version_id, white, special, rank)"
                                        " values (0, 5, 1, 1)", ("ORA-41900", "ORA-01031")),
+                    ("lock tiers", "lock table svc_lottery.tiers in exclusive mode nowait", ("ORA-41900", "ORA-01031")),
+                    ("select tiers for update", "select * from svc_lottery.tiers for update nowait",
+                     ("ORA-41900", "ORA-01031")),
                     ("read its migration history", "select count(*) from svc_lottery.schema_migrations",
                      ("ORA-00942",)),
                     ("write to its migration history", "insert into svc_lottery.schema_migrations (filename, sha256)"

@@ -85,7 +85,7 @@ The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches 
 - `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `config.py`, and the calculations' five (above).
 - `lottery/contract.py`: the types generated from the contract by datamodel-code-generator, committed for editors and review; `tools/contracts/check.sh --write` regenerates it, and builds generate their own.
 - `tests/`, `test-db/`: the unit tests and the database tests. Changing them changes no release image.
-- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, may read those eight tables and nothing else (#224). Its profile is `svc_app_3`.
+- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, holds Oracle's `read` privilege on those eight tables and nothing else (#224): it only queries them, so not `select`, which also takes locks. Its profile is `svc_app_3`.
 
 ## Configuration
 
@@ -116,7 +116,7 @@ tools/conformance/run.sh lottery                                                
 ```
 
 - **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; every route over fixture rows, checked against the contract; the odds against those the games' rules print; the calculations against ADR 0025's own results, with 2026's tax tables and both sales models; each parameter's default, range and order; that other income reaches no log line, refusal or cache; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; and the process, from its first read to SIGTERM.
-- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; each entered version's answer against its rules' own odds, prizes and share of sales; and each calculation, over the entered rules, against ADR 0025's results.
+- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes and locks nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; each entered version's answer against its rules' own odds, prizes and share of sales; and each calculation, over the entered rules, against ADR 0025's results.
 
 The lock files are made in a container:
 

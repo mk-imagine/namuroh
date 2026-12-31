@@ -315,6 +315,35 @@ def test_every_constraint_is_tried_above(owner):
     assert {name for name, _, _ in rows} == tried
 
 
+def test_read_replaces_select_and_every_table_stays_readable(owner):
+    """From SELECT alone, as 016 leaves the runtime user and as a dump older
+    than 024 restores it, 024 to 039 end on READ alone. They're applied one at
+    a time, since the running service reads on meanwhile, and a run may stop
+    after any of them: after each, every table has one or the other. Then all
+    again, each revoke finding nothing to revoke, as the runner may (ADR
+    0003)."""
+    files = sorted(f for f in (MIGRATIONS / "svc_lottery").glob("*.sql") if f.name[4:].startswith(("grant_", "revoke_")))
+    tables = {t.upper() for t in RIGHT}
+    with owner.cursor() as cur:
+        def held() -> set[tuple[str, str, str]]:
+            cur.execute("select grantee, table_name, privilege from user_tab_privs_made where type = 'TABLE'")
+            return {grant for grant in cur.fetchall() if grant[1] in tables}
+
+        for f in files:
+            if f.name < "024":
+                cur.execute(f.read_text(encoding="utf-8"))
+        for table in tables:
+            cur.execute(f"revoke read on {table} from svc_lottery_app")
+        assert held() == {("SVC_LOTTERY_APP", t, "SELECT") for t in tables}
+        for _ in range(2):
+            for f in files:
+                if "024" <= f.name < "040":
+                    cur.execute(f.read_text(encoding="utf-8"))
+                    readable = {t for _, t, privilege in held() if privilege in ("READ", "SELECT")}
+                    assert readable == tables, f"after {f.name}, unreadable: {tables - readable}"
+            assert held() == {("SVC_LOTTERY_APP", t, "READ") for t in tables}
+
+
 # The rows the migrations enter, against what their sources print. Odds and
 # shares are strings, as printed, so the last digit says how exact each is: the
 # documents round, some up and some down, so a unit of that digit is allowed.
