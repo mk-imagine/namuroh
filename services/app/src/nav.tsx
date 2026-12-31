@@ -26,6 +26,9 @@ export function Nav() {
               <a id="nav-quakes" href="/quakes" aria-current={current(path === "/quakes")}>Quakes</a>
             </li>
             <li>
+              <a id="nav-lottery" href="/lottery" aria-current={current(path === "/lottery")}>Lottery</a>
+            </li>
+            <li>
               <a id="nav-me" href="/me" aria-current={current(path === "/me")}>Me</a>
             </li>
             {isAdmin(session) && (

@@ -9,11 +9,12 @@ export type Result<T> =
 
 // Signed out, the gateway answers 401 under /api/, never a redirect.
 // `status` 0: the request got no answer at all. `date`: the answer's Date,
-// the server's clock (quake watch's staleness, ADR 0024).
-export async function getJSON<T>(path: string): Promise<Result<T>> {
+// the server's clock (quake watch's staleness, ADR 0024). `options`: to abort
+// the request, or keep it out of the browser's cache.
+export async function getJSON<T>(path: string, options: Pick<RequestInit, "signal" | "cache"> = {}): Promise<Result<T>> {
   let r: Response;
   try {
-    r = await fetch(path, { headers: { Accept: "application/json" } });
+    r = await fetch(path, { ...options, headers: { Accept: "application/json" } });
   } catch {
     return { kind: "failed", status: 0 };
   }

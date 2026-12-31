@@ -5,6 +5,10 @@
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .muted { color: var(--color-muted); }
+  /* A screen's opening sentence. */
+  .lede { font-size: var(--text-lg); line-height: 1.5; }
+  /* Never broken across lines: a phone number, an amount. */
+  .whole { white-space: nowrap; }
 
   /* What needs scripts, and what stands in for it with scripts off (ADR
      0024). CSS, not <noscript>, so hydration never meets one; a browser

@@ -9,7 +9,6 @@
 
   .quakes-head { max-inline-size: var(--measure); }
   .quakes-head > * + * { margin-block-start: var(--space-3); }
-  .lede { font-size: var(--text-lg); line-height: 1.5; }
 
   /* Scripts off: plain text under the notice, not another box. */
   .quakes-noscript { max-inline-size: var(--measure); }
