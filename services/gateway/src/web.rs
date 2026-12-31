@@ -672,6 +672,10 @@ async fn relay(svc: &str, upstream: reqwest::RequestBuilder) -> Response {
     let resp = match upstream.send().await {
         Ok(r) => r,
         Err(e) => {
+            // reqwest's message quotes the URL, and its query is the
+            // visitor's own: their other income, say (ADR 0025). No log line
+            // holds one.
+            let e = e.without_url();
             tracing::warn!(service = %svc, error = %e, "the service didn't answer");
             return error(StatusCode::BAD_GATEWAY, "the service didn't answer");
         }
@@ -1178,6 +1182,53 @@ mod tests {
         ] {
             assert_eq!(raw_get(addr, sent).await, (200, seen.to_string()), "{sent}");
         }
+    }
+
+    /// Collects what's logged while it's the subscriber's writer.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(line);
+            Ok(line.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_is_logged_without_its_query() {
+        // A port that was free a moment ago, so nothing answers there.
+        let addr = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap()
+        };
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let status = {
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .json()
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            );
+            let url = format!("http://{addr}/games/powerball/value?income=50000");
+            relay("lottery", reqwest::Client::new().get(url))
+                .await
+                .status()
+        };
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        let line = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            line.contains("the service didn't answer") && line.contains("lottery"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("income") && !line.contains("50000"),
+            "{line}"
+        );
     }
 
     #[tokio::test]
