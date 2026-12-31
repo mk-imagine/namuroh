@@ -41,8 +41,7 @@ class Pick(unittest.TestCase):
         self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app", "app-render"])
         self.assertEqual(names(["contracts/pages/contract.json"]), ["pages", "app", "app-render"])
         self.assertEqual(names(["contracts/quakes/contract.json"]), ["quakes", "app", "app-render"])
-        # The app has no screen for the lottery yet (ADR 0025, slice 2).
-        self.assertEqual(names(["contracts/lottery/contract.json"]), ["lottery"])
+        self.assertEqual(names(["contracts/lottery/contract.json"]), ["lottery", "app", "app-render"])
         # Builds read only contract.json (#234); the OpenAPI files are for
         # the contracts check and the conformance suite, in no image.
         self.assertEqual(names(["contracts/pages/openapi.yaml", "contracts/whoami/openapi.yaml",

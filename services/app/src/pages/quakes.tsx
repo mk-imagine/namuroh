@@ -24,12 +24,12 @@ import "../quakes/quakes.css";
 // Quake watch's screen (ADR 0024): recent quakes from GET
 // /api/quakes/recent (ADR 0022), public, filtered by region, magnitude and
 // period, as a list beside a map. The pre-rendered file is the shell: the
-// notice, the filters (disabled), the map's outline and placeholder rows;
-// with scripts off, a note that the list needs JavaScript. The address's
-// filters apply in an effect, so the first render matches the file.
+// filters (disabled), the map's outline and placeholder rows; with scripts
+// off, a note that the list needs JavaScript. The address's filters apply in
+// an effect, so the first render matches the file.
 export const title = "Quake watch";
 export const description =
-  "Recent earthquakes worldwide, from the U.S. Geological Survey's public feed. For demonstration and entertainment purposes only, not for safety decisions.";
+  "Recent earthquakes worldwide, from the U.S. Geological Survey's public feed.";
 
 const USGS_MAP = "https://earthquake.usgs.gov/earthquakes/map/";
 const STALE_MS = 2 * 3_600_000; // the contract: stale when as_of is more than 2 hours old
@@ -167,10 +167,6 @@ export function Quakes() {
           Recent earthquakes from the U.S. Geological Survey's public feed, which quake watch reads every 15 minutes and keeps for 30 days.
           The list starts at magnitude 4.5, which USGS reports worldwide; below that, down to 2.5, its feed is mostly quakes in the United
           States.
-        </p>
-        <p class="notice-disclaimer" id="quakes-notice">
-          <span class="notice-label">Notice</span> For demonstration and entertainment purposes only, not for safety decisions. For official
-          information, see the <a href={USGS_MAP}>U.S. Geological Survey</a> and your local authorities.
         </p>
       </div>
       <div class="no-script quakes-noscript" id="quakes-noscript">

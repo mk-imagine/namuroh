@@ -54,7 +54,9 @@ What it taught, each now fixed and checked:
 | The lottery's data: hand-entered rules and fixed prizes with New York's open data as the base; a stopgap daily fetch from the California Lottery's site behind a switch; permission asked for (Stage 4) | 2026-12-17 |
 | The lottery calculator (ADR 0025): New York's open data dropped; California's stopgap, behind its switch, the source of draws, jackpots, payouts per tier and California-only games; four slices. Python as a server: Starlette on uvicorn, its request checks and its helper package (ADRs 0008, 0007, 0002 and 0010 revised) | 2026-12-22 |
 | Email through OCI Email Delivery from `notify.namuroh.com` or the owner's school account, chosen by a setting (Stage 0) | 2026-12-17 |
-| Both demonstrations (quake watch, the lottery calculator) carry an explicit notice: for demonstration and entertainment purposes only, and what users save in them is not considered secure in any way | 2026-12-17 |
+| Both demonstrations (quake watch, the lottery calculator) carry an explicit notice: for demonstration and entertainment purposes only, and what users save in them is not considered secure in any way. *Changed 2026-12-31:* the next two rows | 2026-12-17 |
+| The lottery calculator's notice is short: for entertainment, educational and demonstration purposes only, and not financial advice, with a problem-gambling helpline. What else it said stands where it applies (ADR 0025) | 2026-12-31 |
+| Quake watch carries no notice; it keeps the credit to the U.S. Geological Survey (ADR 0024) | 2026-12-31 |
 | Out of Phase 2: v1's roster system (shelved for a redesign), the travel proxy (v1's, and its standalone successor `namu-shadowproxy`, are both taken down), and the blog until the end | 2026-12-16 |
 
 ---
@@ -107,7 +109,7 @@ The owner's CV, resume, research and experience, as Markdown in the pages servic
   | Visit | Shown first | Then |
   |---|---|---|
   | A direct visit to a page, such as `/cv` | the pre-rendered page, from the app's server | the app loads in the background and takes over |
-  | A direct visit to a demonstration, such as `/quakes` | its pre-rendered shell: title, description, notice and a loading indicator, in HTML and CSS | the app loads, fetches from that service and renders; if the service is down or slow, it says so, with the data's "as of" time |
+  | A direct visit to a demonstration, such as `/quakes` | its pre-rendered shell: title, description and a loading indicator, in HTML and CSS | the app loads, fetches from that service and renders; if the service is down or slow, it says so, with the data's "as of" time |
   | Any move once the app is running | nothing new from the server | the app fetches from the right service (pages, quake watch, the lottery) and renders in the browser |
   | A link-preview bot or a search engine | the pre-rendered page or shell | its own title and description |
 
@@ -120,7 +122,7 @@ A demonstration of USGS's public earthquake feed (public domain, no key, GeoJSON
 - **Public reads:** recent quakes, filtered by magnitude and region.
 - **Signed-in writes:** a user saves a place and a radius, keyed by `namuroh_uid`, and sees the quakes near it.
 - **It exercises** Rust's beta Oracle driver (reads, batch upserts and deletes), outbound HTTPS, a scheduled job, token checks, a contract with lists, optional fields and coordinates, and its session cap under the job and requests at once.
-- **The notice:** for demonstration and entertainment purposes only, not for safety decisions; saved places are not considered secure in any way.
+- **No notice** (changed 2026-12-31, ADR 0024). That saved places are not considered secure in any way is said beside them, once they come.
 - **Shown** on a screen of its own (`/quakes`), with a pre-rendered shell, and embeddable in pages.
 
 ### Stage 4 — The lottery calculator (Python, its first service)
@@ -132,7 +134,7 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
      - their rules, odds and national fixed prizes, entered by hand from the official rules with the date read;
      - winning numbers from New York's open data, once its license is confirmed. *Dropped (2026-12-22, ADR 0025):* its terms' clause against automated access was left unconfirmed, with no request sent.
 
-     A notice says California pays tiers 2–9 differently.
+     The prize table says California pays tiers 2–9 differently.
   3. **A stopgap fetch** from the California Lottery's site:
      - **what:** jackpots, payouts per tier, and California-only games, from the JSON its own pages load (`/api/DrawGameApi/...`, which robots.txt doesn't exclude), not by parsing its pages;
      - **how often:** once a day, with an honest user agent;
@@ -150,7 +152,7 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
 - **Signed-in writes:** a user saves games and tickets: the game, the draw date, the numbers, the price paid. After each draw, a job matches every saved ticket to its prize tier, and the user sees what they spent against what they won, beside the expected value for the same tickets.
 - **It exercises** relational data (games, draws, tiers, tickets), constraints and joins, validation against each game's rules in the contract and the database, a job writing derived results for many users, and real computation.
 - **Tickets are visible only to their owner,** never public and not in the admin area, and the owner can delete them.
-- **The notice:** for demonstration and entertainment purposes only, not advice; not affiliated with any lottery, whose official records control; ticket numbers and saved choices are not considered secure in any way. The page presents the math of a net loss, not a ticket tracker.
+- **The notice** (shortened 2026-12-31, ADR 0025): for entertainment, educational and demonstration purposes only, and not financial advice, with a problem-gambling helpline. What else applies is said where it does: that the site isn't affiliated with any lottery, whose official rules and results control, with the numbers' assumptions; that ticket numbers and saved choices are not considered secure in any way, beside the tickets. The page presents the math of a net loss, not a ticket tracker.
 - **Shown** on a screen of its own (`/lottery`), with a pre-rendered shell, and embeddable in pages.
 
 ### Stage 5 — Accounts (Python)
@@ -185,7 +187,7 @@ These stay in the `Later` milestone unless a stage needs them:
   - its contract served and generated;
   - its tokens checked by the conformance suite;
   - its cap in the session budget.
-- Quake watch and the lottery calculator fetch their data on schedule, survive the source being down, and show their notices.
+- Quake watch and the lottery calculator fetch their data on schedule and survive the source being down; the lottery calculator shows its notice.
 - An invite sent by email grants access to a chosen service.
 - Signing in, each service and the admin area are tested end to end in a browser in CI.
 - The drill still passes, and spending stays at $0.

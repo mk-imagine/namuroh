@@ -357,6 +357,7 @@ The lottery calculator reads its rules from the database before it listens (`ser
 
 After a deploy, its reads answer with no session: 200 and `Cache-Control: public, max-age=300`, or `no-store` with an `income` other than 0. Any other path of the service, signed out, is the gateway's 401.
 ```sh
+curl -s https://namuroh.com/lottery | grep -o 'Why a lottery ticket loses money'   # its screen's own file
 api=https://namuroh.com/api/lottery/games
 for path in "" /powerball "/powerball/value?jackpot=1000000000" /powerball/curve "/powerball/payout?jackpot=1000000000" "/powerball/value?jackpot=1000000000&income=1"; do
   curl -s -o /dev/null -w "%{http_code} %header{cache-control} $path\n" "$api$path"

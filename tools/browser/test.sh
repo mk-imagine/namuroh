@@ -12,8 +12,9 @@
 # value from a query, which can be a visitor's other income (ADR 0025), and
 # the proxy's holds no line of its own health check. The stack's proxy allows
 # the browser's sign-ins more than production's limit (compose.yaml here); the
-# limit is checked against a fresh proxy with production's (#213). Needs only
-# Docker.
+# limit is checked against a fresh proxy with production's (#213). EXAMPLE_OUT
+# names a file for the lottery's live answers, in its worked example's form
+# (services/app/README.md). Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -22,6 +23,9 @@ ENV_FILE="$(mktemp)"
 LOG="$(mktemp)"
 # Short access tokens, so the test sees a refresh within a minute.
 export KC_GATEWAY_TOKEN_LIFESPAN=45
+# A visitor's other income, typed in the browser and sent by the requests at
+# the end: no log may hold it.
+PRIVATE=8642097
 compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -f "$ROOT/tools/browser/compose.yaml" -p "$RUN_ID" --env-file "$ENV_FILE" "$@"; }
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
@@ -58,6 +62,7 @@ browser() {
   docker run --rm --network "${RUN_ID}_default" -v "$RUN_ID-state:/state" \
     -e SITE=https://namuroh.test -e KEYCLOAK=https://auth.namuroh.test \
     -e KEYCLOAK_DIRECT=http://keycloak:8080 -e STATE_DIR=/state \
+    -e EXAMPLE=/example.json -v "$ROOT/services/app/src/lottery/example.json:/example.json:ro" -e PRIVATE="$PRIVATE" \
     -e TOKEN_LIFESPAN="$KC_GATEWAY_TOKEN_LIFESPAN" -e KC_LOCAL_TEST_PASSWORD -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     "$RUN_ID" "$@"
 }
@@ -72,6 +77,9 @@ fail() { echo "FAIL: $*" >&2; status=1; }
 
 status=0
 browser -m before_restart || status=$?
+if [ -n "${EXAMPLE_OUT:-}" ]; then
+  docker run --rm -v "$RUN_ID-state:/state:ro" --entrypoint cat "$RUN_ID" /state/example.json > "$ROOT/$EXAMPLE_OUT"
+fi
 
 # After the first part: about's file and this release's script on the
 # volume; the browser test's page, unpublished then deleted, has none.
@@ -217,9 +225,9 @@ fi
 # be a visitor's other income. Every request below holds one number, in its
 # address and its Referer: answered, refused, and failed at each layer that
 # logs a failure, the gateway with the lottery down and Caddy with the
-# gateway down. Then no service's log may hold the number, and each failure
-# must have been logged, or this proves nothing.
-PRIVATE=8642097
+# gateway down. The browser typed the same number in the lottery's screen
+# (test_lottery.py). Then no service's log may hold it, and each failure must
+# have been logged, or this proves nothing.
 ask() {
   # shellcheck disable=SC2016 # expanded by the container's shell
   docker run --rm --network "${RUN_ID}_default" -e PRIVATE="$PRIVATE" --entrypoint sh "$RUN_ID" -c '

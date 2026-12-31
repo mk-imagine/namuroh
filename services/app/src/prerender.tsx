@@ -10,6 +10,7 @@ import { App } from "./app";
 import type { Page } from "./contract/pages";
 import { type Initial, PAGE_DATA, PAGE_MISSING } from "./page-data";
 import * as home from "./pages/home";
+import * as lottery from "./pages/lottery";
 import * as me from "./pages/me";
 import * as notFound from "./pages/not-found";
 import * as quakes from "./pages/quakes";
@@ -30,6 +31,9 @@ export const routes: (Doc & { file: string })[] = [
   { url: "/me", file: "dist/me/index.html", title: me.title },
   // Quake watch's shell (ADR 0024): the list loads in the browser.
   { url: "/quakes", file: "dist/quakes/index.html", title: quakes.title, description: quakes.description },
+  // The lottery calculator with its worked example (ADR 0026): the numbers
+  // for other choices load in the browser.
+  { url: "/lottery", file: "dist/lottery/index.html", title: lottery.title, description: lottery.description },
   // Rendered at an address that isn't a slug, so /:slug shows it at once;
   // its marker tells the app the same at any address.
   { url: "/_404", file: "dist/404.html", title: notFound.title, missing: true },

@@ -1,6 +1,6 @@
 # ADR 0024: Quake watch's screen, its map and its states
 
-**Status:** Accepted (2026-12-20). Proposed the same day.
+**Status:** Accepted (2026-12-20). Proposed the same day. **Revised 2026-12-31** (proposed and accepted the same day): the screen, and later its embeds, carry no notice (#200).
 **Spike:** quakes-screen. Static mockups in the site's look, served under the app's CSP.
 **Revises:**
 - ADR 0023: `field.css` gains `select`; `utilities.css` gains the scripts-off switch; `notice.css` gains a disclaimer and a warning; `markdown.css` is scoped so it stops at a demonstration's slot.
@@ -15,7 +15,7 @@ Stage 3's second slice shows quake watch at `/quakes`. It has a pre-rendered she
 
 The plan asks for:
 - recent quakes, filtered by magnitude and region;
-- the notice;
+- the notice, since dropped (revision 2026-12-31, #200);
 - a shell that reads sensibly with scripts off;
 - a screen that, when the service is down or slow, says so, with the data's "as of".
 
@@ -39,7 +39,7 @@ One row per quake, newest first:
 Around the list:
 - **Above it:** the count, in a polite live region, and "As of", with its age.
 - **Below it:** "Data: U.S. Geological Survey" (the credit USGS asks for), and the timezone's name.
-- **The notice,** in the shell, with scripts off, and in every embed: "For demonstration and entertainment purposes only, not for safety decisions. For official information, see the U.S. Geological Survey and your local authorities."
+- **No notice** (revision 2026-12-31, #200). The screen first carried one, on what the page is for and where official information is. The credit stays, and so does the scripts-off line, with its link to USGS's own list (4).
 
 Layout and paging:
 - **Fifty rows a page,** with **Show more** by cursor.
@@ -92,7 +92,7 @@ Layout and paging:
 ### 4. States
 
 - **Loading (the pre-rendered shell):**
-  - the heading, the lead, the notice, the disabled filters, the map's outline, and placeholder rows that pulse; reduced motion stills them through the existing tokens;
+  - the heading, the lead, the disabled filters, the map's outline, and placeholder rows that pulse; reduced motion stills them through the existing tokens;
   - the first render in the browser matches the file, and the URL's filters apply in an effect, as the session does.
 - **Slow:** after 5 s, the service's own request wait, a line says quake watch is slow to answer.
 - **Scripts off:** the same file.
@@ -113,7 +113,7 @@ Layout and paging:
 ### 5. Embedding: the shape, for later
 
 - **Options:** a placeholder's text may carry options named as the screen's URL names them (`quakes region=japan min_magnitude=4.5 limit=5`), parsed by the screen's own reader.
-- **The slot:** its pre-rendered slot will carry the notice and the scripts-off line.
+- **The slot:** its pre-rendered slot will carry the scripts-off line, and no notice (revision 2026-12-31, #200).
 - **Prose styles stop at the slot,** from now: `markdown.css` is `@scope (main > article, #preview-page) to (.demo)`, and the slot keeps its own margin.
 
 ### 6. The contract states what readers rely on
@@ -166,7 +166,7 @@ The outline's size in the spike, in bytes, before the note of its source:
   - the build gains `contract-quakes`, in the Dockerfile, both compose services, `images.json` and CI's path filter.
 - **A new asset.** The map's file is cached a year with the others. The site isn't compressed today (a separate issue), so it's sent raw, 17.7 KB, on the first visit to `/quakes`.
 - **Regions live in the app:** changing one is an app release.
-- **The browser test** covers `/quakes` with scripts off (the notice and the scripts-off note, no inline style), and with scripts on (rows from the stand-in feed, and filters that change the request).
+- **The browser test** covers `/quakes` with scripts off (the scripts-off note, no notice, no inline style), and with scripts on (rows from the stand-in feed, and filters that change the request).
 
 ## Not established
 

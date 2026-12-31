@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201). **Revised again 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 adds a card for each game (#201).
 **Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -50,7 +50,7 @@ Undecided were:
 |---|---|---|---|
 | Each game's rules: price, matrix, draw days, tiers and their national fixed prizes, multiplier options and their odds, annuity terms | The official group rules, as state lotteries publish them (below) | A migration per rule version, with the source and the date read. A version fills four tables and the runner takes one statement a file (`tools/migrate/README.md`), so the file is one anonymous PL/SQL block, inserting into the four in key order: a version lands whole or not at all (revision 2026-12-29, #201) | 1 |
 | Federal income tax: 2026's brackets and standard deductions, single and joint | Rev. Proc. 2025-32 §§4.01 and 4.14 | A migration per tax year, likewise one block over its two tables | 1 |
-| California's tax on its own prizes: none | Gov. Code §8880.68 | The math has no state step; the notice says so | 1 |
+| California's tax on its own prizes: none | Gov. Code §8880.68 | The math has no state step; the screen says so (revision 2026-12-31, #201) | 1 |
 | Winning numbers, each draw's payouts per tier in California, the current jackpots, and California-only games | California's stopgap: the JSON calottery.com's own pages load (`/api/DrawGameApi/...`) | The service's daily job, behind its switch, off by default (5). The JSON's shape is read first, by a spike | 3 |
 | Today's jackpot | California's current jackpot, with the switch on | Shown as "today" beside the curve. With the switch off there is none: the user gives a jackpot, and the curve covers the range (3) | 3 |
 | The cash value | The user, or computed | The given `cash`, or the annuity's present value at a rate: 5% a year by default, labeled as an assumption (3) | 1 |
@@ -214,7 +214,7 @@ For a rule version, a play's expected value is the set prizes' value plus the ja
 **Federal tax:** T(x) = tax(I + x) − tax(I), where tax() applies the brackets to the income less the standard deduction, single or joint, and I is the other taxable income given.
 - Every prize is taxed this way, the small ones too: they are income.
 - Not modeled: itemized deductions, so no gambling losses, which only itemizing deducts, and only to 90% from 2026 (§165(d)); the alternative minimum tax; withholding, which is a prepayment, not the tax.
-- No state tax: California doesn't tax California Lottery prizes (Gov. Code §8880.68). A California resident's winnings from another state's lottery are taxed by California; the notice says the math is for tickets bought in California.
+- No state tax: California doesn't tax California Lottery prizes (Gov. Code §8880.68). A California resident's winnings from another state's lottery are taxed by California, so the screen names California Lottery prizes alone as untaxed (revision 2026-12-31, #201).
 
 **Limits of the data,** stated with the answers and on the screen:
 - **Picks aren't uniform:** players choose some numbers more than others, so a real jackpot is shared more often than the model says. Abrams and Garibaldi note it: 70–80% of tickets are quick picks.
@@ -348,11 +348,16 @@ With the switch off, the stale and stopped alarms stay quiet, and `lottery_silen
 
 In the shell, with scripts off, in every embed, and above the numbers:
 
-> For demonstration and entertainment purposes only. Not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery; their official rules and results control. Prizes shown are the national fixed amounts: California pays prize tiers 2–9 from a pool, so its prizes differ, and doesn't sell Power Play. Taxes are estimates of 2026 federal income tax only; California doesn't tax California Lottery prizes. Ticket numbers and saved choices are not considered secure in any way.
+> For entertainment, educational and demonstration purposes only. This is not financial advice.
 
+- **It says only that,** and the helpline (revision 2026-12-31, #201). The facts its first version carried stand where they apply:
+  - **California's prizes:** the prize table's caption says that they come from a pool, so they differ; Power Play's checkbox, that it isn't sold there.
+  - **Taxes:** under "What these numbers assume", federal income tax only, and that California doesn't tax California Lottery prizes.
+  - **The lotteries:** in the same list, that the site isn't affiliated with any, and that their official rules and results control.
+  - **Ticket numbers and saved choices,** not considered secure in any way: beside the tickets, from slice 4.
 - **From slice 2:** a problem-gambling helpline line. Its number is read from an official source (California's own problem-gambling office, or the national line) before it's added.
-- **From slice 3, with the switch on:** each value from California is shown with its source and the time it was fetched, and the prize sentence says which figures are California's.
-- **From slice 4:** "Deleted tickets remain in backups for up to a year."
+- **From slice 3, with the switch on:** each value from California is shown with its source and the time it was fetched, and the prize table's caption says which figures are California's.
+- **From slice 4,** beside the tickets: "Deleted tickets remain in backups for up to a year."
 - **The game names** identify the games only: no logo, chart, text or styling copied from any lottery's site.
 
 ### 8. Tickets and privacy (slice 4)
@@ -364,7 +369,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 - **No ticket's numbers in any log line,** and no token (ADR 0007, item 12).
 - **At most 500 tickets a user,** counted in `ticket_counts` within the insert's transaction (`update … set n = n + 1 where namuroh_uid = :uid and n < 500`). No two requests can pass the cap together.
 - **Deleting:** one ticket, or all of a user's. Results go with them (cascade), and the count with them.
-- **Backups keep deleted tickets:** 30 days in the nightly copies, 365 in the monthly ones (ADR 0009). The notice says so.
+- **Backups keep deleted tickets:** 30 days in the nightly copies, 365 in the monthly ones (ADR 0009). The screen says so, beside the tickets (revision 2026-12-31, #201).
 - **Signed-in use needs the token's audience `lottery`** and the lottery's own group (ADR 0007, item 7: 403 without it), as quake watch's places will.
 
 ### 9. The places in the repository
@@ -415,7 +420,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 3. **California's stopgap behind its switch, with its alarms, starting with the spike of its JSON.**
    - First the spike: one request per endpoint, with the honest user agent, and robots.txt read again; its results in the service's README and ADR 0021's row;
    - then `feed.schema.json`, `draws`, `feed_state` and the tables for payouts, jackpots and California-only games; the job and its switch, off by default; `GET /games/{game}/draws`, public;
-   - today's jackpot beside the curve; the screen's last draw, with its source and "as of";
+   - a card for each game at the top of the screen, with what a ticket gives back at the current jackpot (ADR 0026, 11) (revision 2026-12-31, #201); today's jackpot beside the curve; the screen's last draw, with its source and "as of";
    - `lottery-feed`; the stale, stopped and silent alarms;
    - the egress allow list, before the switch is first turned on in production.
 4. **Signed-in tickets checked against California's draws.**
@@ -423,6 +428,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
    - `tickets`, `ticket_counts`, `ticket_results`; the ticket routes;
    - the check in the job and in the save, with California's payouts;
    - each user's spending against winnings, beside the expected value of the same plays;
+   - beside the tickets, that they aren't considered secure, and how long backups keep them (7) (revision 2026-12-31, #201);
    - the unmatched alarm.
 - **Later:**
   - A permitted source, if permission or a feed is granted: the switch goes off, and the new source follows ADR 0021 as any other.

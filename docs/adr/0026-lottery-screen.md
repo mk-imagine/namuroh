@@ -1,6 +1,6 @@
 # ADR 0026: The lottery calculator's screen, its curve and its states
 
-**Status:** Accepted (2026-12-30). Proposed 2026-12-30.
+**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201).
 **Spike:** none in the repository. A static mockup in the site's look, with the numbers computed from ADR 0025's formulas (Evidence).
 **Revises:**
 - ADR 0025: §3's sentence on the rate, and its break-even, which stops where the estimate meets its limit; §4's answers, which gain the fields the screen shows, and the payout's equal rate, given only for a given cash value.
@@ -37,7 +37,7 @@ Undecided were:
 | | On a phone, top to bottom | From 64rem up |
 |---|---|---|
 | 1 | The heading and one sentence: the point, with no number | Left, beside the notice |
-| 2 | The notice, whole, with the helpline line | Right |
+| 2 | The notice, with the helpline line | Right |
 | 3 | The answer: "60¢ back, on average, for every $1 spent, after federal tax" | Left column |
 | 4 | The choices | Left column, under the answer |
 | 5 | The curve, and its table | Right column, beside 3 and 4 |
@@ -45,7 +45,7 @@ Undecided were:
 | 7 | The payout comparison | Right |
 | 8 | What the numbers assume | Full width |
 
-- **The heading states the finding:** "Why a lottery ticket loses money". The sentence under it says why a bigger jackpot helps little. ADR 0025 puts the notice above the numbers, and on a phone the notice fills about half a screen, so the words carry the point until the numbers come.
+- **The heading states the finding:** "Why a lottery ticket loses money". The sentence under it says why a bigger jackpot helps little. ADR 0025 puts the notice above the numbers, so the words carry the point until the numbers come.
 - **The answer** is one large figure, then a bar of the dollar in three parts: smaller prizes 14.4¢, the jackpot 45.1¢, not given back 40.5¢. Beside it: the odds of the jackpot, how many plays in 100 win nothing, the other tickets, the chance of sharing, and the return before tax.
 - **The answer comes before the choices,** so it stays in view above the field while a phone's keyboard is open.
 - **"Lottery" joins the top bar.**
@@ -118,10 +118,10 @@ Undecided were:
 
 ### 5. The notice and the helpline
 
-- **ADR 0025 §7's text, word for word and whole,** in the shell, above the numbers, in quake watch's disclaimer style.
+- **ADR 0025 §7's text, word for word,** in the shell, above the numbers, in `notice.css`'s disclaimer style. It's short (revision 2026-12-31, #201): what else its first version said stands where it applies, in the prize table's caption, at Power Play's checkbox and under "What these numbers assume".
 - **The helpline line is its last paragraph,** so it's in every embed too: "If gambling is a problem for you or someone you know, free and confidential help is available: call 1-800-GAMBLER, or text SUPPORT to 53342 (California's Office of Problem Gambling)." The number is a `tel:` link. It was read from that office's page on 2026-12-30 (Evidence), and the source and date go in the service's README.
 
-*Considered:* the first sentence shown and the rest folded. It would lift the numbers by about a third of a phone's screen, but ADR 0025 asks for the notice above them, and a folded notice is one few open.
+*Considered:* the first version, whole: with the helpline, it took 333 px above the numbers on a phone 390 px wide, against 183 now (measured in the built page; revision 2026-12-31, #201). And its first sentence shown with the rest folded: a folded notice is one few open.
 
 ### 6. States
 
@@ -188,8 +188,10 @@ Undecided were:
 
 ### 11. Left for later
 
-- **Slice 3:** today's jackpot, as the default and a dot on the curve; the last draw; California's payouts, with their source and "as of"; the notice's sentence on which figures are California's.
-- **Slice 4:** tickets, and what was spent against what was won.
+- **Slice 3:**
+  - **a card for each game opens the page** (revision 2026-12-31, #201): what a ticket gives back on average at the current jackpot, in dollars beside the ticket's price, with the calculator below. With the switch off there's no current jackpot (ADR 0025, 1), so no cards;
+  - today's jackpot, as the default and a dot on the curve; the last draw; California's payouts, with their source and "as of"; in the prize table's caption, which figures are California's.
+- **Slice 4:** tickets, and what was spent against what was won; beside them, that ticket numbers and saved choices aren't considered secure (revision 2026-12-31, #201).
 - **Embedding,** in ADR 0024's shape: `lottery game=powerball jackpot=1000000000`, read by the screen's own reader, so `income` is no option. An embed holds the notice, the answer and the curve.
 
 ## Revisions to other ADRs
@@ -220,10 +222,10 @@ The numbers come from a script that applies ADR 0025 §3 to the rows entered for
 
 - **The app's build:** `APP_ROUTES` gains `lottery`, which the pages contract already reserves; `app` and `app-render` gain `contract-lottery` in the Dockerfile, both compose files, `images.json` and CI's path filter.
 - **A migration that changes a number shown by default also changes `example.json`,** in the same pull request, or CI fails.
-- **The yearly refit touches the app too:** the notice names 2026's tax, and the curve's end is a constant until a larger jackpot comes.
+- **The yearly refit touches the app too:** the curve's end is a constant until a larger jackpot comes. The notice no longer names a tax year (revision 2026-12-31, #201).
 
 ## Not established
 
-- **The layout in a browser.** The mockup's markup, colors and numbers were checked by script. Nothing here has been seen rendered, so the widths at 390 and 320 px and the notice's height on a phone are estimates.
+- **The layout in a browser.** The mockup's markup, colors and numbers were checked by script. Nothing here has been seen rendered, so the widths at 390 and 320 px are estimates.
 - **The top bar with a fifth link,** and a sixth for an admin, on a phone.
 - Forced-colors mode; Safari and Firefox with a stretched plot.
