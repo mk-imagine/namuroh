@@ -70,7 +70,7 @@ Afterward, `run.sh` checks that the service's log holds none of the tokens the s
 
 Add `services/<name>.yaml`, which runs the service against the stand-in issuer (`TOKEN_ISSUER`, its keys at `http://issuer:9000/keys`, the service's audience and group), and a step in CI's `conformance` job. Give each path parameter an `example` that names something the service has when the suite runs, such as a seeded row; the suite stops with a message when one has none. Give each query parameter an example too, one that holds with the others' and, in a pair, with the other's default; a required one must have it. Give an optional one in a pair its `default` in the schema, if it has one, so the suite checks the order against it.
 
-`run.sh` starts the issuer for every service, so a service with no secured operation still has one in its file: quake watch's (`services/quakes.yaml`) is public, checks no token, and is configured with none. It fetches compose.yaml's `quakes-feed`, the local stand-in for USGS's feed, never USGS. The lottery calculator's (`services/lottery.yaml`) is the same, and answers from the rules the migrations enter.
+`run.sh` starts the issuer for every service, so a service with no secured operation still has one in its file: quake watch's (`services/quakes.yaml`) is public, checks no token, and is configured with none. It fetches compose.yaml's `quakes-feed`, the local stand-in for USGS's feed, never USGS. The lottery calculator's (`services/lottery.yaml`) is the same: it answers from the rules the migrations enter, and its job reads `lottery-feed`, a stand-in too.
 
 ## Mutation checks, 2026-12-13
 

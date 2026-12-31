@@ -359,6 +359,7 @@ After a deploy, its reads answer with no session: 200 and `Cache-Control: public
 ```sh
 curl -s https://namuroh.com/lottery | grep -o 'Why a lottery ticket loses money'   # its screen's own file
 api=https://namuroh.com/api/lottery/games
+curl -s "${api%/games}/current"; echo   # {"source":"California Lottery","games":[]}, until its switch is on
 for path in "" /powerball "/powerball/value?jackpot=1000000000" /powerball/curve "/powerball/payout?jackpot=1000000000" "/powerball/value?jackpot=1000000000&income=1"; do
   curl -s -o /dev/null -w "%{http_code} %header{cache-control} $path\n" "$api$path"
 done
@@ -371,7 +372,23 @@ ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | head; sudo docker stats -
 ```
 Every 10 minutes it reads them again, and it logs only a change or a failure, so a quiet log after that is a good one.
 
-**No alarm watches it yet:** its data doesn't age until its daily job (ADR 0025, slice 3), which brings them. Until then a stopped container is started again by the deployer's repair, as any service's.
+### The current jackpots
+
+A job in the service can read the current jackpots from the California Lottery's JSON once a day, at 10:00 UTC. That's against the site's terms, so it's behind a switch, `FEED` in `deploy/release/compose.yaml`, which says `off`: ADR 0025, section 5, lists what comes first. Turning it on or off is a pull request and a deploy, which restarts the lottery alone. With it off nothing is asked, and `/current` has no games.
+
+**It stops by itself** at the first refusal, block or answer it can't trust, and asks nothing more, through restarts and deploys, until a person clears it. `/current` keeps the last good jackpots. To see why it stopped, over WireGuard:
+```sh
+ssh namuroh 'sudo docker exec namuroh-lottery-1 python -P -m lottery feed-status'   # on 13.4 1: switched on, 13.4 hours old, stopped
+ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | grep -E "feed|fetch|jackpot" | tail'
+```
+- **A refusal** (`status 403`, `status 429`, or a page in the JSON's place) means that the source doesn't want this. Leave it stopped, and decide whether the switch goes off for good.
+- **A changed shape,** or figures that don't fit the game's rules, needs a fix first: `feed.schema.json`, or a migration with the new rules.
+- **Then, and only then,** clear it. It says what the stop was, and when the job asks again: within 10 minutes if it hasn't asked since the last 10:00 UTC, or at the next one.
+```sh
+ssh namuroh 'sudo docker exec namuroh-lottery-1 python -P -m lottery feed-clear'
+```
+
+**No alarm watches it yet:** they come before the switch is first on (ADR 0025, section 6). Until then a stopped container is started again by the deployer's repair, as any service's.
 
 **After its first release,** make its package private: `tools/release/README.md`, "Adding an image".
 

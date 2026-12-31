@@ -4,9 +4,9 @@
 #   tools/stack.sh up         start it from empty: the database, the migrations,
 #                             the local fixtures (tools/fixtures/), Keycloak's
 #                             owner run, Keycloak and its realm, then whoami,
-#                             pages, quake watch and its stand-in feed, the
-#                             lottery calculator, the app, Caddy, Redis, the
-#                             gateway and the renderer
+#                             pages, quake watch, the lottery calculator,
+#                             each with its stand-in feed, the app, Caddy,
+#                             Redis, the gateway and the renderer
 #   tools/stack.sh down       stop it and delete everything it held
 #   tools/stack.sh env FILE   add to FILE a random value for each *_PASSWORD and
 #                             *_SECRET compose.yaml uses and FILE lacks, and
