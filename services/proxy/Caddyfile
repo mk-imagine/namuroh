@@ -7,22 +7,43 @@
 #              local: Caddy's own CA, for the local stack
 # Plain HTTP answers only Let's Encrypt's check and redirects to HTTPS, which
 # Caddy does by itself for every site below.
+
+# A query is the visitor's own: their other income on the lottery's API (ADR
+# 0025), or a sign-in's codes. So a logged address ends at its path, the
+# Referer's too. Caddy leaves out cookies and Authorization by itself.
+(no-queries) {
+	format filter {
+		wrap json
+		request>uri regexp [?].* ?REDACTED
+		request>headers>Referer regexp [?].* ?REDACTED
+	}
+}
+
 {
 	# Before handle: the site's name routes through handle blocks, which come
 	# early in Caddy's order and would otherwise skip the limits (ADR 0018).
 	order rate_limit before handle
 
 	# Caddy logs no request that goes well, but one that fails, its upstream
-	# down or the answer cut off, with its whole address and headers. A query
-	# is the visitor's own: their other income on the lottery's API (ADR
-	# 0025), or a sign-in's codes. So a logged address ends at its path, the
-	# Referer's too. Caddy leaves out cookies and Authorization by itself.
+	# down or the answer cut off, with its whole address and headers. Two
+	# logs, both to the container's own, so its core can be quieter than its
+	# apps: a log has one level for all it takes, and the core writes to the
+	# default log alone.
+	#
+	# The core, its admin endpoint included, from warnings up. The endpoint
+	# logs each request at INFO, and the health check (the compose files)
+	# makes one every 2 s: about 40,000 lines a day, which would push the
+	# failures out of a log that keeps 50 MB (infra/host/docker.sh). A request
+	# the endpoint refuses is logged as an error, and stays.
 	log {
-		format filter {
-			wrap json
-			request>uri regexp [?].* ?REDACTED
-			request>headers>Referer regexp [?].* ?REDACTED
-		}
+		level WARN
+		exclude http tls pki
+		import no-queries
+	}
+	# The apps, all from INFO up: failed requests, and certificates. One not
+	# excluded above would log its warnings twice, never lose them.
+	log apps {
+		import no-queries
 	}
 }
 

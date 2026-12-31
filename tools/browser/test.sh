@@ -8,11 +8,12 @@
 # restarted, when sessions must survive (#33). Between them, this script
 # checks the published volume and the renderer's network, and rewrites one
 # file as an older release's would be. Afterward, the gateway's log must show
-# one refresh for the 20 requests at once (#32), and no service's log may hold
-# a value from a query, which can be a visitor's other income (ADR 0025). The
-# stack's proxy allows the browser's sign-ins more than production's limit
-# (compose.yaml here); the limit is checked against a fresh proxy with
-# production's (#213). Needs only Docker.
+# one refresh for the 20 requests at once (#32), no service's log may hold a
+# value from a query, which can be a visitor's other income (ADR 0025), and
+# the proxy's holds no line of its own health check. The stack's proxy allows
+# the browser's sign-ins more than production's limit (compose.yaml here); the
+# limit is checked against a fresh proxy with production's (#213). Needs only
+# Docker.
 set -eu
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -232,13 +233,26 @@ compose stop lottery >/dev/null 2>&1
 private="$private$(ask "$value$PRIVATE")"
 compose stop gateway >/dev/null 2>&1
 private="$private$(ask "$value$PRIVATE")"
+# And a request Caddy's admin endpoint refuses, from inside the container, the
+# only place that reaches it.
+refused=$(compose exec -T proxy wget -qO /dev/null http://127.0.0.1:2019/config/apps/none/none 2>&1 || true)
 echo "a private query, answered, refused and failed: $private"
 [ "$private" = "200 400 200 404 502 502 " ] || fail "the private requests' answers aren't 200 400 200 404 502 502"
 compose logs --no-color > "$LOG" 2>&1
 if grep "$PRIVATE" "$LOG" >&2; then fail "a log line holds a query's value"; fi
 grep '^lottery-' "$LOG" | grep '"refused"' | grep -q '"where": "income"' || fail "the lottery logged no refusal of the income"
 grep '^gateway-' "$LOG" | grep -q "the service didn't answer" || fail "the gateway logged no failed request"
-grep '^proxy-' "$LOG" | grep -q '"uri":"/api/lottery/games/powerball/value?REDACTED"' || fail "Caddy logged no failed request"
+failed=$(grep '^proxy-' "$LOG" | grep -c '"uri":"/api/lottery/games/powerball/value?REDACTED"' || true)
+[ "$failed" -eq 1 ] || fail "Caddy logged the one failed request $failed times"
+# The proxy's health check asks its admin endpoint every 2 s, and none of it is
+# logged, so failures stay in the log for longer. What the endpoint refuses is.
+proxy_health=$(docker inspect -f '{{.State.Health.Status}}' "$(compose ps -q proxy)")
+[ "$proxy_health" = healthy ] || fail "the proxy is $proxy_health, so its log says nothing about its health check"
+checks=$(grep '^proxy-' "$LOG" | grep -c '"uri":"/config/"' || true)
+echo "proxy: $checks log lines from its health check"
+[ "$checks" -eq 0 ] || fail "the proxy's log holds its own health check"
+grep '^proxy-' "$LOG" | grep '"logger":"admin.api"' | grep -q '"level":"error"' ||
+  fail "Caddy logged no error for the request its admin endpoint refused ($refused)"
 
 compose logs --no-color gateway > "$LOG"
 refreshes=$(grep -c '"refreshed a session"' "$LOG" || true)
