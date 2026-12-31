@@ -2,7 +2,8 @@
 # built by Vite, its build-time routes pre-rendered, and served as static
 # files by Caddy's stock image. Build context: this folder, with each contract
 # it calls as a named context, contract-<service> (ADR 0012's pattern):
-# contract-whoami=contracts/whoami, contract-pages=contracts/pages. Stages:
+# contract-whoami=contracts/whoami, and the same for pages, quakes and
+# lottery. Stages:
 #   deps     every package, from the lockfile
 #   gen      each contract's TypeScript types (ADR 0008's settings), never
 #            committed: the build always generates them
@@ -27,16 +28,17 @@ FROM deps AS gen
 COPY --from=contract-whoami contract.json /contracts/whoami.json
 COPY --from=contract-pages contract.json /contracts/pages.json
 COPY --from=contract-quakes contract.json /contracts/quakes.json
-RUN mkdir -p /gen && for c in whoami pages quakes; do \
+COPY --from=contract-lottery contract.json /contracts/lottery.json
+RUN mkdir -p /gen && for c in whoami pages quakes lottery; do \
       json2ts --input /contracts/$c.json --output /gen/$c.ts --unreachableDefinitions --additionalProperties false \
       || exit 1; done
 
 FROM deps AS test
 COPY . .
 COPY --from=gen /gen/ src/contract/
-COPY --from=gen /contracts/pages.json /contracts/quakes.json /contracts/
+COPY --from=gen /contracts/pages.json /contracts/quakes.json /contracts/lottery.json /contracts/
 RUN tsc -p tsconfig.json && tsc -p render && tsc -p test && node check-reserved.ts /contracts/pages.json \
- && CONTRACT=/contracts/pages.json QUAKES_CONTRACT=/contracts/quakes.json node --test --test-reporter=spec render/ test/
+ && CONTRACT=/contracts/pages.json QUAKES_CONTRACT=/contracts/quakes.json LOTTERY_CONTRACT=/contracts/lottery.json node --test --test-reporter=spec render/ test/
 
 # After the type check, so no image is built from code that fails it.
 FROM test AS build
