@@ -27,7 +27,7 @@ FROM tools AS gen
 COPY --from=contract contract.json /contract/contract.json
 RUN mkdir -p /gen/lottery && datamodel-codegen --input /contract/contract.json --input-file-type jsonschema \
       --output-model-type msgspec.Struct --target-python-version 3.14 --disable-timestamp \
-      --use-standard-collections --use-union-operator --output /gen/lottery/contract.py
+      --use-standard-collections --use-union-operator --set-default-enum-member --output /gen/lottery/contract.py
 
 FROM scratch AS gen-out
 COPY --from=gen /gen/ /

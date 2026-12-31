@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "lottery calculator",
-  "description": "The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in whole US dollars. Schemas stay open: readers ignore fields they don't know.",
+  "description": "The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, and what a play returns on average under them. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
   "$defs": {
     "GameId": {
       "description": "A game's ID, as in its path: lowercase letters, digits and hyphens.",
@@ -111,6 +111,244 @@
         "tiers": { "type": "array", "items": { "$ref": "#/$defs/Tier" }, "minItems": 1, "maxItems": 12, "description": "By rank, the jackpot first." },
         "options": { "type": "array", "items": { "$ref": "#/$defs/Option" }, "maxItems": 100, "description": "The multipliers these rules offer, by ID." },
         "annuity": { "$ref": "#/$defs/Annuity" }
+      }
+    },
+    "Filing": {
+      "description": "A federal tax filing status.",
+      "type": "string",
+      "enum": ["single", "joint"]
+    },
+    "BoughtOption": {
+      "description": "An option bought with a play, at its own price. A game offers one at most, and only under some of its rules: any other is refused.",
+      "type": "string",
+      "enum": ["power-play", "megaplier"]
+    },
+    "CashFrom": {
+      "description": "Where the jackpot's cash value comes from. given: the request. computed: the yearly payments' present value at the rate.",
+      "type": "string",
+      "enum": ["given", "computed"]
+    },
+    "TicketsFrom": {
+      "description": "Where the number of other tickets in the draw comes from. given: the request. estimated: a model of past sales, at the jackpot. none: neither, since these rules have no model, so the number is 0.",
+      "type": "string",
+      "enum": ["given", "estimated", "none"]
+    },
+    "Jackpot": {
+      "description": "An advertised jackpot, in dollars: the sum of its yearly payments, before tax.",
+      "type": "integer",
+      "minimum": 1000000,
+      "maximum": 10000000000
+    },
+    "Cash": {
+      "description": "The whole jackpot's cash value, in dollars, before tax: at most the jackpot, which the service checks. The yearly payments' present value at the rate by default.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000000000
+    },
+    "Rate": {
+      "description": "The interest rate that values the yearly payments today, in percent a year. The default is an assumption.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 15
+    },
+    "Tickets": {
+      "description": "The other tickets in the draw. By default, the estimate at the jackpot, or 0 under rules with no sales model.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2000000000
+    },
+    "Income": {
+      "description": "The year's other taxable income, in dollars, before the standard deduction. A prize is taxed on top of it. An answer never repeats it.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000
+    },
+    "ValueQuery": {
+      "description": "GET /games/{game}/value's query, as one object. cash is at most jackpot.",
+      "type": "object",
+      "required": ["jackpot"],
+      "properties": {
+        "on": { "type": "string", "format": "date", "description": "The rules in force on this day, today in UTC by default." },
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "cash": { "$ref": "#/$defs/Cash" },
+        "rate": { "$ref": "#/$defs/Rate", "default": 5 },
+        "tickets": { "$ref": "#/$defs/Tickets" },
+        "option": { "$ref": "#/$defs/BoughtOption" },
+        "filing": { "$ref": "#/$defs/Filing", "default": "single" },
+        "income": { "$ref": "#/$defs/Income", "default": 0 }
+      }
+    },
+    "CurveQuery": {
+      "description": "GET /games/{game}/curve's query, as one object. min_jackpot is at most max_jackpot, their defaults included.",
+      "type": "object",
+      "properties": {
+        "on": { "type": "string", "format": "date", "description": "The rules in force on this day, today in UTC by default." },
+        "min_jackpot": { "type": "integer", "minimum": 1000000, "maximum": 10000000000, "default": 20000000, "description": "The curve's first advertised jackpot, in dollars." },
+        "max_jackpot": { "type": "integer", "minimum": 1000000, "maximum": 10000000000, "default": 2000000000, "description": "Its last." },
+        "points": { "type": "integer", "minimum": 2, "maximum": 100, "default": 50, "description": "How many jackpots, in even steps from the first to the last." },
+        "rate": { "$ref": "#/$defs/Rate", "default": 5 },
+        "tickets": { "$ref": "#/$defs/Tickets" },
+        "option": { "$ref": "#/$defs/BoughtOption" },
+        "filing": { "$ref": "#/$defs/Filing", "default": "single" },
+        "income": { "$ref": "#/$defs/Income", "default": 0 }
+      }
+    },
+    "PayoutQuery": {
+      "description": "GET /games/{game}/payout's query, as one object. cash is at most jackpot.",
+      "type": "object",
+      "required": ["jackpot"],
+      "properties": {
+        "on": { "type": "string", "format": "date", "description": "The rules in force on this day, today in UTC by default." },
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "cash": { "$ref": "#/$defs/Cash" },
+        "rate": { "$ref": "#/$defs/Rate", "default": 5 },
+        "winners": { "type": "integer", "minimum": 1, "maximum": 100, "default": 1, "description": "How many plays share the jackpot equally." },
+        "filing": { "$ref": "#/$defs/Filing", "default": "single" },
+        "income": { "$ref": "#/$defs/Income", "default": 0 }
+      }
+    },
+    "Return": {
+      "description": "What a play gives back on average, before and after federal tax: from the whole play, and for each dollar of its price. In dollars, to a millionth.",
+      "type": "object",
+      "required": ["before_tax", "after_tax", "per_dollar_before_tax", "per_dollar_after_tax"],
+      "properties": {
+        "before_tax": { "type": "number", "minimum": 0 },
+        "after_tax": { "type": "number", "minimum": 0 },
+        "per_dollar_before_tax": { "type": "number", "minimum": 0 },
+        "per_dollar_after_tax": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ValueTier": {
+      "description": "A prize tier, as in the game's rules, and its part of a play's return.",
+      "type": "object",
+      "required": ["rank", "white", "special", "odds", "returns"],
+      "properties": {
+        "rank": { "type": "integer", "minimum": 1, "maximum": 12, "description": "1 is the jackpot." },
+        "white": { "type": "integer", "minimum": 0, "maximum": 5, "description": "How many of the 5 white numbers match." },
+        "special": { "type": "boolean", "description": "Whether the special number matches." },
+        "odds": { "type": "number", "minimum": 1, "description": "1 play in this many wins this tier, computed from the matrix." },
+        "prize": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "In dollars, before any multiplier. Absent for the jackpot, which has no fixed amount." },
+        "returns": { "$ref": "#/$defs/Return" }
+      }
+    },
+    "Value": {
+      "description": "What a play returns on average at one advertised jackpot, tier by tier, and what the answer assumes. From GET /games/{game}/value.",
+      "type": "object",
+      "required": ["game", "name", "first_draw", "prizes_apply", "jackpot", "cash", "cash_from", "price", "tax_year", "filing", "tickets", "tickets_from", "other_winners", "shared_chance", "tiers", "set_prizes", "total"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "first_draw": { "type": "string", "format": "date", "description": "The first draw under the rules used." },
+        "prizes_apply": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Where the tiers' prizes hold, to show beside them: outside California.", "examples": ["outside California"] },
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "cash": { "type": "number", "minimum": 0, "description": "The whole jackpot's cash value, in dollars, to the cent, before tax." },
+        "cash_from": { "$ref": "#/$defs/CashFrom" },
+        "rate": { "type": "number", "minimum": 0, "maximum": 15, "description": "The interest rate the cash value was computed at, in percent a year. Absent for a given one, which needs none." },
+        "price": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "All that's paid for the play, in dollars, a bought option included." },
+        "option": { "$ref": "#/$defs/BoughtOption" },
+        "tax_year": { "type": "integer", "minimum": 1900, "maximum": 9999, "description": "The year whose federal tax brackets were used." },
+        "filing": { "$ref": "#/$defs/Filing" },
+        "tickets": { "type": "integer", "minimum": 0, "maximum": 2000000000, "description": "The other tickets in the draw." },
+        "tickets_from": { "$ref": "#/$defs/TicketsFrom" },
+        "tickets_low": { "type": "integer", "minimum": 0, "maximum": 2000000000, "description": "The low end of an estimate, as tickets_high is its high end: of the draws it was fitted to, 8 in 10 sold a number this close to their own. Absent when the tickets aren't an estimate, as are the next four." },
+        "tickets_high": { "type": "integer", "minimum": 0, "maximum": 2000000000 },
+        "fitted_from": { "type": "string", "format": "date", "description": "The first draw the estimate was fitted to." },
+        "fitted_to": { "type": "string", "format": "date", "description": "And the last." },
+        "fitted_jackpot_max": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "The largest advertised jackpot among those draws. Past it, the estimate has no data." },
+        "other_winners": { "type": "number", "minimum": 0, "description": "How many of the other tickets to expect to win the jackpot, to 6 significant digits." },
+        "shared_chance": { "type": "number", "minimum": 0, "maximum": 1, "description": "The chance that the jackpot is shared, if this play wins it, to 6 significant digits." },
+        "tiers": { "type": "array", "items": { "$ref": "#/$defs/ValueTier" }, "minItems": 1, "maxItems": 12, "description": "By rank, the jackpot first. Its return counts the sharing." },
+        "set_prizes": { "$ref": "#/$defs/Return", "description": "Every tier's below the jackpot, together." },
+        "total": { "$ref": "#/$defs/Return", "description": "The jackpot's and the set prizes', together." }
+      }
+    },
+    "CurvePoint": {
+      "description": "A play's average return at one advertised jackpot, for each dollar of its price. In dollars, to a millionth.",
+      "type": "object",
+      "required": ["jackpot", "tickets", "shared_chance", "per_dollar_before_tax", "per_dollar_after_tax"],
+      "properties": {
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "tickets": { "type": "integer", "minimum": 0, "maximum": 2000000000, "description": "The other tickets in the draw: an estimate's grow with the jackpot." },
+        "shared_chance": { "type": "number", "minimum": 0, "maximum": 1, "description": "The chance that the jackpot is shared, if this play wins it, to 6 significant digits." },
+        "per_dollar_before_tax": { "type": "number", "minimum": 0 },
+        "per_dollar_after_tax": { "type": "number", "minimum": 0 }
+      }
+    },
+    "Curve": {
+      "description": "What a play returns on average over the advertised jackpot, the jackpots at which it would return its price, and what the answer assumes. From GET /games/{game}/curve.",
+      "type": "object",
+      "required": ["game", "name", "first_draw", "prizes_apply", "rate", "price", "tax_year", "filing", "tickets_from", "points"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "first_draw": { "type": "string", "format": "date", "description": "The first draw under the rules used." },
+        "prizes_apply": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Where the set prizes hold, to show beside the curve: outside California.", "examples": ["outside California"] },
+        "rate": { "type": "number", "minimum": 0, "maximum": 15, "description": "The interest rate every jackpot's cash value was computed at, in percent a year." },
+        "price": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "All that's paid for the play, in dollars, a bought option included." },
+        "option": { "$ref": "#/$defs/BoughtOption" },
+        "tax_year": { "type": "integer", "minimum": 1900, "maximum": 9999, "description": "The year whose federal tax brackets were used." },
+        "filing": { "$ref": "#/$defs/Filing" },
+        "tickets_from": { "$ref": "#/$defs/TicketsFrom" },
+        "fitted_from": { "type": "string", "format": "date", "description": "The first draw the estimate was fitted to. Absent when the tickets aren't an estimate, as are the next two." },
+        "fitted_to": { "type": "string", "format": "date", "description": "And the last." },
+        "fitted_jackpot_max": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "The largest advertised jackpot among those draws. Past it, the estimate has no data." },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/CurvePoint" }, "minItems": 2, "maxItems": 100, "description": "By jackpot, from min_jackpot to max_jackpot." },
+        "break_even_before_tax": { "type": "integer", "minimum": 1000000, "maximum": 10000000000, "description": "The smallest advertised jackpot in the range at which a play returns its price before tax, to $100,000. Absent when none does. With estimated tickets, only jackpots whose estimate is under 2,000,000,000 count." },
+        "break_even_after_tax": { "type": "integer", "minimum": 1000000, "maximum": 10000000000, "description": "The same, after tax." }
+      }
+    },
+    "Payment": {
+      "description": "One of the yearly payments, to one winner, in dollars.",
+      "type": "object",
+      "required": ["number", "gross", "tax", "net"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1, "maximum": 999, "description": "1 is paid with the prize, and each later one a year after the one before." },
+        "gross": { "type": "integer", "minimum": 0, "maximum": 10000000000 },
+        "tax": { "type": "number", "minimum": 0, "description": "The federal tax it adds to its year's, to the cent." },
+        "net": { "type": "number", "minimum": 0, "description": "What's left, to the cent." }
+      }
+    },
+    "LumpSum": {
+      "description": "The jackpot taken as cash, by one winner, in dollars, to the cent.",
+      "type": "object",
+      "required": ["gross", "tax", "net"],
+      "properties": {
+        "gross": { "type": "number", "minimum": 0, "description": "One winner's share of the cash value." },
+        "tax": { "type": "number", "minimum": 0, "description": "The federal tax it adds to the year's." },
+        "net": { "type": "number", "minimum": 0, "description": "What's left." }
+      }
+    },
+    "YearlyPayments": {
+      "description": "The jackpot taken as yearly payments, by one winner, in dollars, to the cent.",
+      "type": "object",
+      "required": ["gross", "tax", "net", "present_value", "net_present_value", "payments"],
+      "properties": {
+        "gross": { "type": "integer", "minimum": 0, "maximum": 10000000000, "description": "One winner's share of the advertised jackpot: every payment, together." },
+        "tax": { "type": "number", "minimum": 0, "description": "Every payment's federal tax, together, each at the same year's brackets and other income." },
+        "net": { "type": "number", "minimum": 0, "description": "What's left, over all the years." },
+        "present_value": { "type": "number", "minimum": 0, "description": "What the payments are worth today at the rate, before tax." },
+        "net_present_value": { "type": "number", "minimum": 0, "description": "And after it: to compare with the cash's net." },
+        "payments": { "type": "array", "items": { "$ref": "#/$defs/Payment" }, "minItems": 1, "maxItems": 999, "description": "The first one first." }
+      }
+    },
+    "Payout": {
+      "description": "A jackpot taken as cash, against the same one taken as yearly payments, for one winner, and what the answer assumes. From GET /games/{game}/payout.",
+      "type": "object",
+      "required": ["game", "name", "first_draw", "jackpot", "cash", "cash_from", "winners", "rate", "tax_year", "filing", "lump_sum", "annuity"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "first_draw": { "type": "string", "format": "date", "description": "The first draw under the rules used." },
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "cash": { "type": "number", "minimum": 0, "description": "The whole jackpot's cash value, in dollars, to the cent, before tax." },
+        "cash_from": { "$ref": "#/$defs/CashFrom" },
+        "winners": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many plays share the jackpot equally." },
+        "rate": { "type": "number", "minimum": 0, "maximum": 15, "description": "The interest rate the payments are valued at today, in percent a year." },
+        "tax_year": { "type": "integer", "minimum": 1900, "maximum": 9999, "description": "The year whose federal tax brackets were used, for the cash and for every payment." },
+        "filing": { "$ref": "#/$defs/Filing" },
+        "lump_sum": { "$ref": "#/$defs/LumpSum" },
+        "annuity": { "$ref": "#/$defs/YearlyPayments" },
+        "equal_rate": { "type": "number", "minimum": 0, "maximum": 30, "description": "The rate at which the two are worth the same after tax, in percent a year, to 4 decimals: above it the cash is worth more. Absent for a computed cash value, which would only give the rate back, and when it isn't between 0 and 30." }
       }
     },
     "Error": {

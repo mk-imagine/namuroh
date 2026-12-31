@@ -9,21 +9,24 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from msgspec import UNSET
+from msgspec import UNSET, Struct, UnsetType
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
 from namuroh import web
-from namuroh.check import Contract
+from namuroh.check import BadRequest, Contract
 
-from . import contract, odds
+from . import annuity, contract, odds, tax, value
 from .rules import Option, Rules, Tier, Version
 
 CONTRACT_FILE = Path(__file__).with_name("contract.json")
 # The answers change only with the rules.
 CACHED = {"Cache-Control": "public, max-age=300"}
+# But a cache keeps an answer beside its request's address, and a visitor's
+# other income is in that address (ADR 0026, section 2).
+NOT_CACHED = {"Cache-Control": "no-store"}
 # California pays every tier below the jackpot from a pool, so the rules'
 # national fixed prizes hold elsewhere (ADR 0025, sections 1 and 3).
 PRIZES_APPLY = "outside California"
@@ -77,6 +80,128 @@ def game(v: Version) -> contract.Game:
                                  round_to=v.annuity_round))
 
 
+# An answer's precision. An amount is to the cent, as money is. An average is
+# to a millionth of a dollar: the smallest tier returns little more than a
+# tenth of a cent for each dollar. A chance is to 6 significant digits, so a
+# small one isn't 0. More digits would say nothing: the jackpot and the
+# tickets are estimates.
+
+
+def cents(amount: float) -> float:
+    return round(amount, 2)
+
+
+def average(amount: float) -> float:
+    return round(amount, 6)
+
+
+def chance(x: float) -> float:
+    return float(f"{x:.6g}")
+
+
+def returns(a: value.Amount, price: int) -> contract.Return:
+    each = a.per(price)
+    return contract.Return(
+        before_tax=average(a.before_tax), after_tax=average(a.after_tax),
+        per_dollar_before_tax=average(each.before_tax), per_dollar_after_tax=average(each.after_tax))
+
+
+def value_tier(v: Version, t: Tier, a: value.Amount, price: int) -> contract.ValueTier:
+    shown = tier(v, t)
+    return contract.ValueTier(
+        rank=shown.rank, white=shown.white, special=shown.special, odds=shown.odds, prize=shown.prize,
+        returns=returns(a, price))
+
+
+def cash_from(cash: int | UnsetType) -> contract.CashFrom:
+    return contract.CashFrom.computed if cash is UNSET else contract.CashFrom.given
+
+
+def value_answer(play: value.Play, q: contract.ValueQuery) -> contract.Value:
+    v = play.version
+    got = value.value(play, q.jackpot, None if q.cash is UNSET else q.cash)
+    drawn, estimate = got.others, got.others.estimate
+    return contract.Value(
+        game=v.game_id, name=v.name, first_draw=v.first_draw.isoformat(), prizes_apply=PRIZES_APPLY,
+        jackpot=got.jackpot, cash=cents(got.cash), cash_from=cash_from(q.cash),
+        rate=play.rate_percent if q.cash is UNSET else UNSET, price=got.price, option=q.option,
+        tax_year=got.tax_year, filing=defaulted(q.filing),
+        tickets=drawn.tickets, tickets_from=contract.TicketsFrom(drawn.tickets_from),
+        tickets_low=UNSET if estimate is None else estimate.low,
+        tickets_high=UNSET if estimate is None else estimate.high,
+        fitted_from=UNSET if estimate is None else estimate.fitted_from.isoformat(),
+        fitted_to=UNSET if estimate is None else estimate.fitted_to.isoformat(),
+        fitted_jackpot_max=UNSET if estimate is None else estimate.fitted_jackpot_max,
+        other_winners=chance(drawn.other_winners), shared_chance=chance(drawn.shared_chance),
+        tiers=[value_tier(v, v.tiers[0], got.jackpot_value, got.price),
+               *(value_tier(v, t.tier, t.value, got.price) for t in got.tiers)],
+        set_prizes=returns(got.set_prizes, got.price), total=returns(got.total, got.price))
+
+
+def curve_answer(play: value.Play, q: contract.CurveQuery, low: int, high: int) -> contract.Curve:
+    v = play.version
+    got = value.curve(play, low, high, defaulted(q.points))
+    model = v.sales if play.tickets is None else None
+    return contract.Curve(
+        game=v.game_id, name=v.name, first_draw=v.first_draw.isoformat(), prizes_apply=PRIZES_APPLY,
+        rate=play.rate_percent, price=got.price, option=q.option, tax_year=got.tax_year, filing=defaulted(q.filing),
+        tickets_from=contract.TicketsFrom(got.points[0].others.tickets_from),
+        fitted_from=UNSET if model is None else model.fitted_from.isoformat(),
+        fitted_to=UNSET if model is None else model.fitted_to.isoformat(),
+        fitted_jackpot_max=UNSET if got.fitted_jackpot_max is None else got.fitted_jackpot_max,
+        points=[contract.CurvePoint(
+            jackpot=p.jackpot, tickets=p.others.tickets, shared_chance=chance(p.others.shared_chance),
+            per_dollar_before_tax=average(p.per_dollar.before_tax),
+            per_dollar_after_tax=average(p.per_dollar.after_tax)) for p in got.points],
+        break_even_before_tax=UNSET if got.break_even_before_tax is None else got.break_even_before_tax,
+        break_even_after_tax=UNSET if got.break_even_after_tax is None else got.break_even_after_tax)
+
+
+def payout_answer(v: Version, taxes: tax.Taxes, q: contract.PayoutQuery) -> contract.Payout:
+    rate = float(defaulted(q.rate))
+    cash = annuity.cash_value(v, q.jackpot, rate) if q.cash is UNSET else q.cash
+    got = annuity.payout(v, taxes, q.jackpot, None if q.cash is UNSET else q.cash, rate, defaulted(q.winners))
+    # Each net is its gross less its tax as both are shown, so the three agree
+    # to the cent.
+    gross, owed, owed_yearly = cents(got.cash), cents(got.cash_tax), cents(sum(p.tax for p in got.payments))
+    return contract.Payout(
+        game=v.game_id, name=v.name, first_draw=v.first_draw.isoformat(), jackpot=q.jackpot, cash=cents(cash),
+        cash_from=cash_from(q.cash), winners=got.winners, rate=rate, tax_year=got.tax_year, filing=defaulted(q.filing),
+        lump_sum=contract.LumpSum(gross=gross, tax=owed, net=cents(gross - owed)),
+        annuity=contract.YearlyPayments(
+            gross=got.share, tax=owed_yearly, net=cents(got.share - owed_yearly),
+            present_value=cents(got.present_value), net_present_value=cents(got.net_present_value),
+            payments=[contract.Payment(number=p.number, gross=p.gross, tax=cents(p.tax),
+                                       net=cents(p.gross - cents(p.tax))) for p in got.payments]),
+        equal_rate=UNSET if got.equal_rate is None else round(got.equal_rate, 4))
+
+
+# The parameters.
+
+
+def defaulted[T](given: T | UnsetType) -> T:
+    """A parameter whose schema has a default, which the generated type fills
+    in, but whose annotation still allows none."""
+    if given is UNSET:
+        raise TypeError("the contract gives this parameter no default")
+    return given
+
+
+def in_order(low: str, least: int | UnsetType, high: str, most: int) -> None:
+    """x-namuroh-at-most (ADR 0008), for the values in effect. No schema can
+    compare two parameters."""
+    if least is not UNSET and least > most:
+        raise BadRequest(low, f"at most {high}", f"{low}: the value is above {high}")
+
+
+def cached(income: int | UnsetType) -> dict[str, str]:
+    return NOT_CACHED if defaulted(income) else CACHED
+
+
+def no_rules() -> Response:
+    return web.error(404, "no such game, or no rules entered for that day")
+
+
 class Api:
     def __init__(self, rules: Callable[[], Rules], today: Callable[[], str] = today) -> None:
         self.rules = rules
@@ -88,15 +213,62 @@ class Api:
         return web.answer(contract.Games(games=[summary(v) for v in in_force]), headers=CACHED)
 
     async def get_game(self, request: Request) -> Response:
-        game_id = self.contract.param("game", "GameId", request.path_params["game"])
-        q = self.contract.query(contract.GameQuery, request.scope["query_string"])
-        version = self.rules().in_force(game_id, self.today() if q.on is UNSET else q.on)
+        game_id, q = self.asked(request, contract.GameQuery)
+        version = self.in_force(game_id, q.on)
+        return no_rules() if version is None else web.answer(game(version), headers=CACHED)
+
+    # The three calculations run on the event loop: the contract's limits
+    # bound them, under ADR 0025's 20 ms (README.md, "The calculations").
+
+    async def get_value(self, request: Request) -> Response:
+        game_id, q = self.asked(request, contract.ValueQuery)
+        in_order("cash", q.cash, "jackpot", q.jackpot)
+        version = self.in_force(game_id, q.on)
         if version is None:
-            return web.error(404, "no such game, or no rules entered for that day")
-        return web.answer(game(version), headers=CACHED)
+            return no_rules()
+        return web.answer(value_answer(self.play(version, q), q), headers=cached(q.income))
+
+    async def get_curve(self, request: Request) -> Response:
+        game_id, q = self.asked(request, contract.CurveQuery)
+        low, high = defaulted(q.min_jackpot), defaulted(q.max_jackpot)
+        in_order("min_jackpot", low, "max_jackpot", high)
+        version = self.in_force(game_id, q.on)
+        if version is None:
+            return no_rules()
+        return web.answer(curve_answer(self.play(version, q), q, low, high), headers=cached(q.income))
+
+    async def get_payout(self, request: Request) -> Response:
+        game_id, q = self.asked(request, contract.PayoutQuery)
+        in_order("cash", q.cash, "jackpot", q.jackpot)
+        version = self.in_force(game_id, q.on)
+        if version is None:
+            return no_rules()
+        return web.answer(payout_answer(version, self.taxes(q), q), headers=cached(q.income))
+
+    def asked[S: Struct](self, request: Request, shape: type[S]) -> tuple[str, S]:
+        """The game's ID and the query, each checked against the contract."""
+        game_id = self.contract.param("game", "GameId", request.path_params["game"])
+        return game_id, self.contract.query(shape, request.scope["query_string"])
+
+    def in_force(self, game_id: str, on: str | UnsetType) -> Version | None:
+        return self.rules().in_force(game_id, self.today() if on is UNSET else on)
+
+    def taxes(self, q: contract.ValueQuery | contract.CurveQuery | contract.PayoutQuery) -> tax.Taxes:
+        return tax.Taxes(tax.newest(self.rules().tax_years, defaulted(q.filing)), defaulted(q.income))
+
+    def play(self, version: Version, q: contract.ValueQuery | contract.CurveQuery) -> value.Play:
+        try:
+            chosen = value.chosen(version, None if q.option is UNSET else q.option)
+        except value.NoSuchOption:
+            raise BadRequest("option", "offered", "option: the rules in force don't offer it") from None
+        return value.Play(version, chosen, self.taxes(q), float(defaulted(q.rate)),
+                          None if q.tickets is UNSET else q.tickets)
 
     def application(self) -> Starlette:
         return web.application([
             Route("/games", web.guarded(self.list_games), methods=["GET"]),
             Route("/games/{game}", web.guarded(self.get_game), methods=["GET"]),
+            Route("/games/{game}/value", web.guarded(self.get_value), methods=["GET"]),
+            Route("/games/{game}/curve", web.guarded(self.get_curve), methods=["GET"]),
+            Route("/games/{game}/payout", web.guarded(self.get_payout), methods=["GET"]),
         ])

@@ -1,4 +1,4 @@
-"""The two reads (lottery.app) over the tests' rows, checked against the
+"""The rules' two reads (lottery.app) over the tests' rows, checked against the
 contract itself."""
 
 import json

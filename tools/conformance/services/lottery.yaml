@@ -1,8 +1,8 @@
 # The lottery calculator under the conformance suite (#37), added to the root
 # compose.yaml by tools/conformance/run.sh. Paths are from the repository's
-# root. Its two operations, GET /games and GET /games/{game}, are public, so
-# the service checks no token and the suite signs none; run.sh starts the
-# stand-in issuer for every service all the same. It answers from the rules
+# root. Its five operations, GET /games and those under /games/{game}, are
+# public, so the service checks no token and the suite signs none; run.sh
+# starts the stand-in issuer for every service all the same. It answers from the rules
 # the migrations enter, which it reads before it listens.
 services:
   issuer:

@@ -46,8 +46,10 @@ ROWS: dict[str, list[tuple[Any, ...]]] = {
         (4, "multiplier", 2, 15, "N"), (4, "multiplier", 3, 10, "N"), (4, "multiplier", 4, 4, "N"),
         (4, "multiplier", 5, 2, "N"), (4, "multiplier", 10, 1, "N"),
     ],
-    "tax_years": [(2026, "single", 1_600_000, "The tables, 2026", READ_ON)],
-    "tax_brackets": [(2026, "single", 1_200_000, 12.0), (2026, "single", 0, 10.0)],
+    "tax_years": [(2026, "single", 1_600_000, "The tables, 2026", READ_ON),
+                  (2026, "joint", 3_200_000, "The tables, 2026", READ_ON)],
+    "tax_brackets": [(2026, "single", 1_200_000, 12.0), (2026, "single", 0, 10.0),
+                     (2026, "joint", 2_400_000, 12.0), (2026, "joint", 0, 10.0)],
     "sales_models": [
         (2, datetime(2026, 12, 1), datetime(2021, 8, 23), 100, 9_000_000, 1.5, 0.5, 2.0, 200_000_000_000,
          "The draws, to December", READ_ON),
