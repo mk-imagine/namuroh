@@ -142,7 +142,7 @@ A demonstration of why playing the lottery is a net loss: each game's expected r
      *Decided 2026-12-22 (ADR 0025):* with New York dropped, the stopgap is the source of draws too, behind its switch, off by default, and recorded as against the site's terms. Its JSON's shape hasn't been read: its slice starts with a spike that reads it, one request per endpoint, and ADR 0021's egress allow list comes before the switch is first on. Signed-in tickets are checked against California's draws and payouts. No request is planned to the Powerball or Mega Millions groups, or to New York.
 - **Slices** (ADR 0025):
   1. the service with hand-entered rules and the math, as public reads;
-  2. the `/lottery` screen;
+  2. the `/lottery` screen (ADR 0026);
   3. California's stopgap behind its switch, with its alarms, starting with the spike of its JSON;
   4. signed-in tickets checked against California's draws.
 - **Stored** with the time each value was fetched and its source.
