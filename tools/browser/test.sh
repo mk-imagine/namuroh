@@ -8,10 +8,11 @@
 # restarted, when sessions must survive (#33). Between them, this script
 # checks the published volume and the renderer's network, and rewrites one
 # file as an older release's would be. Afterward, the gateway's log must show
-# one refresh for the 20 requests at once (#32). The stack's proxy allows the
-# browser's sign-ins more than production's limit (compose.yaml here); the
-# limit is checked against a fresh proxy with production's (#213). Needs only
-# Docker.
+# one refresh for the 20 requests at once (#32), and no service's log may hold
+# a value from a query, which can be a visitor's other income (ADR 0025). The
+# stack's proxy allows the browser's sign-ins more than production's limit
+# (compose.yaml here); the limit is checked against a fresh proxy with
+# production's (#213). Needs only Docker.
 set -eu
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -47,7 +48,7 @@ compose --profile deploy run --rm -T keycloak-owner >/dev/null 2>&1
 compose up -d --wait keycloak
 compose --profile deploy run --rm -T keycloak-config >/dev/null 2>&1
 compose up -d whoami pages
-compose up -d --wait quakes-feed quakes
+compose up -d --wait quakes-feed quakes lottery
 compose up -d --wait app proxy
 compose --profile deploy run --rm -T proxy-ca >/dev/null
 compose up -d --wait redis gateway app-render
@@ -210,6 +211,34 @@ if [ "$(printf '%s\n' "$robots" | tail -n 1)" != 200 ] || ! printf '%s\n' "$robo
   echo "FAIL: auth.namuroh.test/robots.txt doesn't disallow everything" >&2
   status=1
 fi
+
+# No log line holds a query's value (ADR 0025): on the lottery's API it can
+# be a visitor's other income. Every request below holds one number, in its
+# address and its Referer: answered, refused, and failed at each layer that
+# logs a failure, the gateway with the lottery down and Caddy with the
+# gateway down. Then no service's log may hold the number, and each failure
+# must have been logged, or this proves nothing.
+PRIVATE=8642097
+ask() {
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  docker run --rm --network "${RUN_ID}_default" -e PRIVATE="$PRIVATE" --entrypoint sh "$RUN_ID" -c '
+    for path in "$@"; do
+      curl -sk -H "Referer: https://namuroh.test/lottery?income=$PRIVATE" -o /dev/null -w "%{http_code} " "https://namuroh.test$path"
+    done' sh "$@"
+}
+value="/api/lottery/games/powerball/value?jackpot=1000000000&income="
+private="$(ask "$value$PRIVATE" "$value-$PRIVATE" "/about?income=$PRIVATE" "/no-such-page?income=$PRIVATE")"
+compose stop lottery >/dev/null 2>&1
+private="$private$(ask "$value$PRIVATE")"
+compose stop gateway >/dev/null 2>&1
+private="$private$(ask "$value$PRIVATE")"
+echo "a private query, answered, refused and failed: $private"
+[ "$private" = "200 400 200 404 502 502 " ] || fail "the private requests' answers aren't 200 400 200 404 502 502"
+compose logs --no-color > "$LOG" 2>&1
+if grep "$PRIVATE" "$LOG" >&2; then fail "a log line holds a query's value"; fi
+grep '^lottery-' "$LOG" | grep '"refused"' | grep -q '"where": "income"' || fail "the lottery logged no refusal of the income"
+grep '^gateway-' "$LOG" | grep -q "the service didn't answer" || fail "the gateway logged no failed request"
+grep '^proxy-' "$LOG" | grep -q '"uri":"/api/lottery/games/powerball/value?REDACTED"' || fail "Caddy logged no failed request"
 
 compose logs --no-color gateway > "$LOG"
 refreshes=$(grep -c '"refreshed a session"' "$LOG" || true)
