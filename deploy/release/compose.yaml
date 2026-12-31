@@ -220,6 +220,34 @@ services:
       timeout: 5s
       retries: 30
 
+  # The lottery calculator (Stage 4, ADR 0025): the games' rules, entered by
+  # migration, read before it listens and every 10 minutes after, and what a
+  # play returns under them. Its five GETs are public through the gateway
+  # (PUBLIC_READS), and it serves nothing else. It fetches nothing.
+  lottery:
+    <<: *locked
+    image: ${IMAGE_LOTTERY:?}
+    restart: unless-stopped
+    environment:
+      DB_DSN: ${DB_DSN:?}
+      DB_USER: svc_lottery_app
+      DB_PASSWORD_FILE: /run/secrets/db-svc-lottery-runtime
+      DB_SCHEMA: svc_lottery
+    secrets: [db-svc-lottery-runtime]
+    # Five times the most it was seen to use (services/lottery/README.md), so
+    # a fault in one public service can't take the others' memory.
+    mem_limit: 256m
+    healthcheck:
+      # Its loopback-only liveness listener, unlogged (namuroh/liveness.py).
+      # Each check starts an interpreter, so once it's up, every 30 s; until
+      # then, every second (ADR 0008).
+      test: ["CMD", "python", "-P", "-m", "namuroh.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
   # The renderer (ADR 0019): the app's render target, released with the app
   # from the same commit; the only writer of the published volume. No data,
   # no token, no port: on the internal render network with the pages service
@@ -322,10 +350,12 @@ services:
       CLIENT_SECRET_FILE: /run/secrets/keycloak-client-gateway
       REDIS_URL: redis://gateway@redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis-gateway
-      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
-      # Forwarded with no token, signed in or not: published pages, and the
-      # quakes list.
-      PUBLIC_READS: pages=/published/*,quakes=/recent
+      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080,lottery=lottery@http://lottery:8080
+      # Forwarded with no token, signed in or not: published pages, the
+      # quakes list, and the lottery's five reads. Each of those is named:
+      # /games/*/* would make public any route later added under a game
+      # (ADR 0025).
+      PUBLIC_READS: pages=/published/*,quakes=/recent,lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout
     secrets: [keycloak-client-gateway, redis-gateway]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

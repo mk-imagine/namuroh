@@ -17,6 +17,8 @@ GOOD = {
         "whoami": svc(image="whoami"),
         "redis": svc(image="redis", tmpfs=["/tmp"]),
         "keycloak": svc(image="keycloak", tmpfs=["/tmp", "/opt/keycloak/data"]),
+        "gateway": svc(image="gateway", environment={
+            "PUBLIC_URL": "https://namuroh.com", "SERVICES": "a=a@http://a:8080", "PUBLIC_READS": "a=/x,a=/x/*"}),
     }},
     LOCAL: {"services": {
         "db": {"image": "oracle"},
@@ -24,6 +26,8 @@ GOOD = {
         "redis": svc(build={"context": "services/redis"}, tmpfs=["/tmp"]),
         # A list's order doesn't matter.
         "keycloak": svc(build={"context": "services/keycloak"}, tmpfs=["/opt/keycloak/data", "/tmp"]),
+        "gateway": svc(build={"context": "services/gateway"}, environment={
+            "PUBLIC_URL": "https://namuroh.test", "SERVICES": "a=a@http://a:8080", "PUBLIC_READS": "a=/x,a=/x/*"}),
         "quakes-feed": svc(build={"context": "tools/migrate"}),
     }},
 }
@@ -81,6 +85,9 @@ class Hardening(unittest.TestCase):
             "another tmpfs locally": lambda c: loc(c, "redis").update(tmpfs=["/tmp", "/var/tmp"]),
             "no tmpfs in production": lambda c: rel(c, "keycloak").pop("tmpfs"),
             "a tmpfs only locally": lambda c: loc(c, "whoami").update(tmpfs=["/tmp"]),
+            "a wider public read in production": lambda c: rel(c, "gateway")["environment"].update(PUBLIC_READS="a=/x,a=/x/*,a=/x/*/*"),
+            "no public reads in production": lambda c: rel(c, "gateway")["environment"].pop("PUBLIC_READS"),
+            "a service only locally": lambda c: loc(c, "gateway")["environment"].update(SERVICES="a=a@http://a:8080,b=b@http://b:8080"),
         }
         for why, mutate in cases.items():
             with self.subTest(why):
