@@ -148,7 +148,7 @@ def test_what_the_notice_leaves_out_stands_once(browser: Browser):  # noqa: F811
     whole = " ".join(page.inner_text("#lottery").split())
     for place, fact in (
         ("#lottery-tiers caption", "In California, every prize but the jackpot comes from a pool, so it differs."),
-        ("#lottery-assume", "2026's federal income tax only"),
+        ("#lottery-assume", "2027's federal income tax only"),
         ("#lottery-assume", "California doesn't tax California Lottery prizes."),
         ("#lottery-assume li:last-child", "This site isn't affiliated with any lottery, and the lotteries' official rules and results control."),
     ):
