@@ -24,6 +24,13 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+# Named, bash runs with pipefail; GitHub's own default is `bash -e` without it.
+# A failed script piped into tee then passed: a run whose record was refused by
+# the registry ended green, with nothing published.
+defaults:
+  run:
+    shell: bash
+
 env:
   REGISTRY: ghcr.io/mk-imagine
 
