@@ -53,6 +53,14 @@ class Compare(unittest.TestCase):
         drill.compare(self.source(), copy)
         self.assertTrue(any(not ok and "-SVC_WHOAMI|CREATE TABLE" in what for ok, what in drill.checks))
 
+    def test_a_grant_that_comes_back_as_another_fails_naming_both(self):
+        read, select = (f"SVC_LOTTERY_APP|SVC_LOTTERY.TIERS|{p}" for p in ("READ", "SELECT"))
+        drill.compare(dict(self.source(), **{"object grants": [read]}),
+                      dict(self.source(), **{"object grants": [select]}))
+        failed = [what for ok, what in drill.checks if not ok]
+        self.assertEqual(len(failed), 1)
+        self.assertIn(f"-{read}, +{select}", failed[0])
+
     def test_a_key_only_one_side_has_fails(self):
         copy = self.source()
         del copy["quotas"]

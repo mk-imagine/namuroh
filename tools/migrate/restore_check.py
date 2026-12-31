@@ -12,8 +12,8 @@ apply-check.sh after the real migrations, in the runner's image:
    service's, quake watch's and the lottery's runtime users sign in:
    whoami's adds and reads a note, pages' reads and writes a page, quake
    watch's reads and writes quakes and feed_state (each rolled back), the
-   lottery's reads its rules and can't write them, and none can touch its
-   schema's migration history (#224);
+   lottery's reads its rules and can't write or lock them, and none can
+   touch its schema's migration history (#224);
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
 drill.py). Destructive: only for apply-check.sh's throwaway database.
@@ -227,7 +227,7 @@ except oracledb.DatabaseError as e:
     check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 # The lottery's runtime user: its object grants came back with the schema
-# (svc_lottery/008 to 014, 016). They only read, so a write lacks the
+# (svc_lottery/024 to 031), as READ, so a write or a lock lacks the
 # privilege.
 try:
     with oracledb.connect(user="svc_lottery_app", password=ENV["MIG_SVC_LOTTERY_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
@@ -238,7 +238,9 @@ try:
             for what, sql in (("insert into", "insert into svc_lottery.tiers (version_id, white, special, rank)"
                                               " values (0, 5, 1, 1)"),
                               ("update", "update svc_lottery.tiers set rank = 1"),
-                              ("delete from", "delete from svc_lottery.tiers")):
+                              ("delete from", "delete from svc_lottery.tiers"),
+                              ("lock", "lock table svc_lottery.tiers in exclusive mode nowait"),
+                              ("select for update from", "select * from svc_lottery.tiers for update nowait")):
                 try:
                     cur.execute(sql)
                     check(False, f"the lottery's runtime user can't {what} tiers in the copy: it could")

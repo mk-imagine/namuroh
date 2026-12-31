@@ -197,10 +197,10 @@ with admin() as conn:
               and all(v.split(":")[0] != "0" for v in held.values())
               and {"SVC_LOTTERY", "SVC_LOTTERY_APP"} <= {u.split("|")[0] for u in stored["users"]},
               f"its fingerprint holds the lottery's schema, eight tables with rows and its history, and both its users: {held}")
-        # Its runtime user reads those eight alone (svc_lottery/008 to 014,
-        # 016), by object grants, and no schema privilege (#224).
+        # Its runtime user reads those eight alone, by object grants of READ,
+        # not SELECT (svc_lottery/024 to 039), and no schema privilege (#224).
         grants = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_LOTTERY_APP|"))
-        check(grants == [f"SVC_LOTTERY_APP|{t}|SELECT" for t in lottery],
+        check(grants == [f"SVC_LOTTERY_APP|{t}|READ" for t in lottery],
               f"its fingerprint holds the lottery's runtime user's object grants: {grants}")
         schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_LOTTERY_APP|")]
         check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")

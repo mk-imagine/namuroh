@@ -92,19 +92,42 @@ async def read(cfg: Config = CONFIG) -> Rules:
 # What the runtime user may do.
 
 
-def test_it_may_select_the_eight_tables_and_nothing_else() -> None:
+def test_it_may_read_the_eight_tables_and_nothing_else() -> None:
+    """READ alone (svc_lottery/024 to 039): SELECT would let it take locks too."""
     with connect() as c, c.cursor() as cur:
         cur.execute("select owner, table_name, privilege, grantable from user_tab_privs_recd")
-        assert set(cur.fetchall()) == {("SVC_LOTTERY", t, "SELECT", "NO") for t in TABLES}
+        assert set(cur.fetchall()) == {("SVC_LOTTERY", t, "READ", "NO") for t in TABLES}
         cur.execute("select privilege from session_privs")
         assert cur.fetchall() == [("CREATE SESSION",)]
         cur.execute("select count(*) from session_roles")
         assert cur.fetchone() == (0,)
         cur.execute("select count(*) from session_schema_privs")
         assert cur.fetchone() == (0,)
-        with pytest.raises(oracledb.DatabaseError) as e:
-            cur.execute("select count(*) from svc_lottery.schema_migrations")
-        assert db.code(e.value) in REFUSED
+        # Its schema's migration history: no grant on it, so it isn't there.
+        for statement in ("select count(*) from svc_lottery.schema_migrations",
+                          "insert into svc_lottery.schema_migrations (filename, sha256) values ('999_ahead.sql', 'x')",
+                          "update svc_lottery.schema_migrations set sha256 = 'x'",
+                          "delete from svc_lottery.schema_migrations",
+                          "lock table svc_lottery.schema_migrations in exclusive mode nowait"):
+            with pytest.raises(oracledb.DatabaseError) as e:
+                cur.execute(statement)
+            assert db.code(e.value) == "ORA-00942", f"{statement}: {e.value}"
+
+
+@pytest.mark.parametrize("table", sorted(TABLES))
+def test_it_queries_a_table_and_locks_none_of_it(table: str) -> None:
+    with connect() as c, c.cursor() as cur:
+        cur.execute(f"select count(*) from svc_lottery.{table}")
+        row = cur.fetchone()
+        assert row is not None and row[0] > 0
+        # Refused for the privilege, ORA-41900, not for a lock another holds.
+        for statement, lacks in ((f"lock table svc_lottery.{table} in exclusive mode nowait", "LOCK"),
+                                 (f"lock table svc_lottery.{table} in row share mode nowait", "LOCK"),
+                                 (f"select * from svc_lottery.{table} for update nowait", "SELECT")):
+            with pytest.raises(oracledb.DatabaseError) as e:
+                cur.execute(statement)
+            assert db.code(e.value) == "ORA-41900", f"{statement}: {e.value}"
+            assert f"missing {lacks} privilege" in str(e.value), f"{statement}: {e.value}"
 
 
 @pytest.mark.parametrize("table", sorted(TABLES))
