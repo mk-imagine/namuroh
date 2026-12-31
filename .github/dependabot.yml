@@ -20,6 +20,7 @@ updates:
       - /services/gateway
       - /services/keycloak
       - /services/keycloak-config
+      - /services/lottery
       - /services/pages
       - /services/proxy
       - /services/quakes
@@ -131,6 +132,24 @@ updates:
       prefix: deps
     groups:
       pip-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The lottery calculator's own entry, apart from the tools': a service's
+  # packages go to production, so its PR is reviewed and reverted alone.
+  # requirements-dev.txt holds the test stages' tools, constrained by
+  # requirements.txt; gen/ is the type generator's.
+  - package-ecosystem: pip
+    directories:
+      - /services/lottery
+      - /services/lottery/gen
+    schedule:
+      interval: monthly
+      time: "06:00"
+      timezone: America/Los_Angeles
+    commit-message:
+      prefix: deps
+    groups:
+      pip-lottery-minor-and-patch:
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

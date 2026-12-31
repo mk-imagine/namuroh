@@ -227,14 +227,14 @@ except oracledb.DatabaseError as e:
     check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 # The lottery's runtime user: its object grants came back with the schema
-# (svc_lottery/008 to 014). They only read, so a write lacks the privilege.
-# A count, which needs no rows: the rules come with later migrations.
+# (svc_lottery/008 to 014, 016). They only read, so a write lacks the
+# privilege.
 try:
     with oracledb.connect(user="svc_lottery_app", password=ENV["MIG_SVC_LOTTERY_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
         with c.cursor() as cur:
             cur.execute("select count(*) from svc_lottery.rule_versions")
-            check(True, "the lottery's runtime user signs in to the copy and reads rule_versions"
-                        f" ({cur.fetchone()[0]} rows)")
+            versions = cur.fetchone()[0]
+            check(versions > 0, f"the lottery's runtime user signs in to the copy and reads rule_versions ({versions} rows)")
             for what, sql in (("insert into", "insert into svc_lottery.tiers (version_id, white, special, rank)"
                                               " values (0, 5, 1, 1)"),
                               ("update", "update svc_lottery.tiers set rank = 1"),

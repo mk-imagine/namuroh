@@ -9,7 +9,8 @@ v2 of namuroh.com: a personal site, and services in several languages behind one
 - **Phase 2 is under way** ([the plan](docs/PHASE_2_PLAN.md)):
   - **Done:** the decisions and spikes before it; the single-page app, with sign-in and an admin area; TypeScript's first service, its content edited in the admin area and pre-rendered when published.
   - **Under way:** Rust's first service, quake watch: its scheduled fetch of outside data and its public list are built ([ADRs 0021](docs/adr/0021-outbound-fetches.md), [0022](docs/adr/0022-quake-watch-service.md)); its screen and signed-in places come next.
-  - **Next:** Python's first two services; the blog last.
+  - **Also under way:** Python's first service, the lottery calculator: its rules and odds are built and run in the local stack and CI, not in production yet ([ADR 0025](docs/adr/0025-lottery-calculator.md)).
+  - **Next:** Python's second service; the blog last.
 - **Work** is tracked in GitHub issues, by milestone (`Phase 2`, `Later`).
 
 ## Documents
@@ -49,7 +50,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | Rust | the gateway, and a service that needs a small, fast binary and a scheduled job of its own ([ADR 0021](docs/adr/0021-outbound-fetches.md)) |
 | Go | the platform's reference service, which the drill and the conformance suite check against |
 | TypeScript | the browser app, its renderer, and a service |
-| Python | the tooling: the migration runner, the conformance suite, the contract checks, the browser tests, the restore drill; planned: services |
+| Python | a service, not released yet; and the tooling: the migration runner, the conformance suite, the contract checks, the browser tests, the restore drill |
 | SQL and PL/SQL | the migrations, and the backup job inside the database |
 | Bash | the deployer, the release scripts, the VM's setup |
 | HCL | the infrastructure, as Terraform |
@@ -101,7 +102,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | Oracle Database Free, in a container | the same release, locally and in CI, created and thrown away per run |
 | go-ora (Go) | Go's pure-Go driver ([ADR 0002](docs/adr/0002-database-access-per-language.md)) |
 | node-oracledb, thin mode (TypeScript) | Node's driver, with no Oracle client libraries |
-| python-oracledb, thin mode (Python) | the migration runner's and the drill's driver; planned: Python services' |
+| python-oracledb, thin mode (Python) | Python services' driver, on its asyncio API; the migration runner's and the drill's too |
 | Oracle's `oracledb` crate (Rust) | Rust services' pure-Rust driver, a beta pinned exactly |
 | The migration runner (`tools/migrate/`) | the repository's own: forward-only SQL, one statement per file, each schema's history checksummed, one run at a time ([ADR 0003](docs/adr/0003-migrations.md)) |
 | The session budget check | CI adds up every database user's session cap against the database's limit ([ADR 0010](docs/adr/0010-connection-budget.md)) |
@@ -206,7 +207,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | json-schema-to-typescript | TypeScript's types from the contract |
 | Ajv, with ajv-formats | TypeScript services check each request against the contract at runtime |
 | typify, and the `jsonschema` crate | Rust's types from the contract, and Rust services' runtime checks |
-| *Planned:* datamodel-code-generator, emitting msgspec | Python's types |
+| datamodel-code-generator, emitting msgspec, and jsonschema-rs | Python's types from the contract, and Python services' runtime checks |
 
 ### Planned elsewhere
 

@@ -1,0 +1,89 @@
+# lottery
+
+The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the rules of Powerball and Mega Millions, by the date they took effect, entered by migration from the official group rules. Its API is `contracts/lottery/` (ADR 0008). This is slice 1's first half: the rules and their odds. The expected value comes next, on the same cache.
+
+**For demonstration and entertainment only: not financial, tax or legal advice.** Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. The contract's description says so too.
+
+**In no release yet:** it runs in the local stack and in CI. The gateway has no route to it, and production's compose file doesn't name it.
+
+- `GET /games`: each game's rules in force today, in UTC, by name: the first draw under them, a play's price, the matrix (5 white numbers of `white_max`, and one special one of `special_max`), the draw days, and the source with the day it was read.
+- `GET /games/{game}`: one game's rules in full, such as `/games/powerball`. `on=2016-01-01` gives those in force on that day, today's by default. It adds:
+  - each prize tier, with its odds, computed from the matrix, and its prize. The jackpot's has none. `prizes_apply` says where the prizes hold: "outside California", which pays every tier below the jackpot from a pool;
+  - the multipliers offered (Power Play, the Megaplier, Mega Millions' own), with their odds, and whether California sells each: `yes`, `no` or `not confirmed`;
+  - the annuity's terms.
+
+  404 for a game it doesn't have, or a day before its first entered version; 400 for a query or path that breaks the contract.
+- **Both are public:** the service checks no token. HEAD too. `Cache-Control: public, max-age=300`; an error is `no-store`.
+- Every other path, unknown ones and a final slash included, and every other method, answers 401 with `WWW-Authenticate: Bearer`, so a caller learns nothing about which exist.
+
+Money is in whole US dollars. A field that doesn't apply is left out, never null.
+
+## The rules (ADR 0025, section 2)
+
+All eight tables are read together, in one read-only transaction, before the service listens and every 10 minutes after (`lottery/rules.py`). No request takes a database session.
+
+- **At start,** the read is tried again for up to 60 s. If it still fails, the service exits 1, for its restart policy to start it again. A service that listens has its rules.
+- **A later read that fails,** or that brings rows the service can't answer from (no version, a version with no jackpot tier, a tax year with no brackets or none from $0, an amount that isn't whole dollars), changes nothing: the last good copy stays, and the log says why.
+- **A new version** lands by migration and is served within 10 minutes, ahead of its first draw.
+- The tax tables and the sales models are read with the rules, for the calculations; no route shows them yet.
+
+### The sources and their terms
+
+The figures are facts restated, never text or charts copied. Each version's own `source` and `read_on` come with its answer, and its migration (`migrations/svc_lottery/`) says which rule each figure is from.
+
+| Figures | Source | Read | Its terms |
+|---|---|---|---|
+| Powerball's rules, from 2015-10-07 and 2021-08-23 | The Powerball Group Rules (Multi-State Lottery Association), in Florida's and Ohio's copies | 2026-12-30 | Florida's site bars reproduction without consent; Ohio's, the state's code, permits it. Facts restated, nothing copied |
+| Mega Millions' rules, from 2017-10-31 and 2025-04-08 | The Mega Millions Group Rules (Multi-State Lottery Association), in Louisiana's and Kentucky's copies; the Virginia Lottery's and Washington's for what those leave out | 2026-12-30 | Louisiana's and Kentucky's sites allow personal, non-commercial use; Virginia's has no clause on it; Washington's, the state's code, permits it. Facts restated, nothing copied |
+| 2026's federal tax brackets and standard deductions | Rev. Proc. 2025-32, Internal Revenue Service | 2026-12-30 | A US government work, in the public domain |
+| The sales models: tickets sold at a jackpot | Fitted by hand, once a year, to the sales [LottoReport](https://www.lottoreport.com/salescomparison.htm) lists for each draw (`spikes/lottery-sales/`) | 2026-12-29 | None found, and no robots.txt. A hobby site, which names no source for its figures. Only the fitted numbers are kept, never its tables |
+
+The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches nothing:** every figure is entered by hand.
+
+## Files
+
+- `namuroh/`: what every Python service shares (ADR 0008): requests checked against the contract at runtime, the error shape and the refusals, the settings, a pool and its retry, the log, the probe, the event loop's watch. Its `__init__.py` says which file holds what. It moves to `libs/python/` when a second service needs it.
+- `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `odds.py`, `config.py`.
+- `lottery/contract.py`: the types generated from the contract by datamodel-code-generator, committed for editors and review; `tools/contracts/check.sh --write` regenerates it, and builds generate their own.
+- `tests/`, `test-db/`: the unit tests and the database tests. Changing them changes no release image.
+- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, may read those eight tables and nothing else (#224). Its profile is `svc_app_3`.
+
+## Configuration
+
+| Variable | Holds |
+|---|---|
+| `DB_DSN` | A full connect descriptor: plain TCP locally, TLS in the cloud |
+| `DB_USER`, `DB_PASSWORD` | The runtime user, `svc_lottery_app`. `DB_PASSWORD_FILE` instead names a file, as production hands it over (ADR 0013) |
+| `DB_SCHEMA` | `svc_lottery` |
+| `DB_POOL_MAX` | Both pools' maximum together, 3 by default: the runtime user's profile cap (`svc_app_3`); at least 2 |
+| `DB_IDLE_TIMEOUT` | Seconds of no use before a session is closed, 60 |
+| `DB_REQUEST_WAIT` | Seconds a caller waits for a session, 5, then 503 |
+
+A setting that's missing or wrong stops it at once, with exit code 2. It listens on 8080. `python -P -m namuroh.healthcheck`, Compose's check, asks the liveness listener on `127.0.0.1:8081`, inside the container alone: 200 while the API listens, and no log line. Each check starts an interpreter, so it runs every second until the service is up, then every 30 s.
+
+It writes no file, so it runs read-only with no tmpfs. The log is one JSON object a line on stdout, uvicorn's and asyncio's lines included, and nothing on stderr. A refused request is logged by its parameter and the rule it broke, never by what was sent.
+
+## The pools (ADR 0010)
+
+python-oracledb, in thin mode (ADR 0002), on its asyncio API: two pools as the one runtime user, whose maximums add up to `DB_POOL_MAX`. One session is for background work, here the rules' refresh; the rest are for requests, which take none yet. Each has a minimum of 0 and closes an idle session after `DB_IDLE_TIMEOUT`, so between refreshes the service holds none. A refused session (`ORA-02391` at the cap, a listener's refusal) or a failing network is retried with backoff for about 3 s; a wrong password, a locked or expired account, or no `create session` isn't.
+
+## Build and tests
+
+```sh
+docker build --build-context contract=contracts/lottery services/lottery                 # the image
+docker build --target test --build-context contract=contracts/lottery services/lottery   # mypy --strict and the unit tests
+services/lottery/test-db.sh                                                              # the database tests
+tools/conformance/run.sh lottery                                                         # the conformance suite
+```
+
+- **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; the two reads over fixture rows, checked against the contract; the odds against those the games' rules print; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; and the process, from its first read to SIGTERM.
+- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; and each entered version's answer against its rules' own odds, prizes and share of sales.
+
+The lock files are made in a container:
+
+```sh
+docker run --rm -v "$PWD/services/lottery:/w" -w /w python:3.15-slim-trixie sh -c 'pip install -q pip-tools &&
+  C="pip-compile -q --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url" &&
+  $C -o requirements.txt requirements.in && $C -o requirements-dev.txt requirements-dev.in &&
+  $C -o gen/requirements.txt gen/requirements.in'
+```

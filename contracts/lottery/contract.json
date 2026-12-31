@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lottery calculator",
+  "description": "The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in whole US dollars. Schemas stay open: readers ignore fields they don't know.",
+  "$defs": {
+    "GameId": {
+      "description": "A game's ID, as in its path: lowercase letters, digits and hyphens.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "maxLength": 32,
+      "examples": ["powerball"]
+    },
+    "GameQuery": {
+      "description": "GET /games/{game}'s query, as one object: the service reads each parameter as the type its schema gives, then checks the whole against this schema. openapi.yaml refers to each property.",
+      "type": "object",
+      "properties": {
+        "on": { "type": "string", "format": "date", "description": "The rules in force on this day, today in UTC by default.", "examples": ["2026-12-19"] }
+      }
+    },
+    "DrawDay": {
+      "description": "A day of the week.",
+      "type": "string",
+      "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    },
+    "Summary": {
+      "description": "A game, and the main figures of one version of its rules.",
+      "type": "object",
+      "required": ["game", "name", "first_draw", "price", "white_max", "special_max", "draw_days", "source", "read_on"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "first_draw": { "type": "string", "format": "date", "description": "The first draw under these rules. They hold until the next version's." },
+        "price": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "A play's price, in dollars." },
+        "white_max": { "type": "integer", "minimum": 5, "maximum": 999, "description": "A play picks 5 white numbers, 1 to this." },
+        "special_max": { "type": "integer", "minimum": 1, "maximum": 999, "description": "And one special number, 1 to this: the Powerball, or the Mega Ball." },
+        "draw_days": { "type": "array", "items": { "$ref": "#/$defs/DrawDay" }, "minItems": 1, "maxItems": 7, "description": "The days with a draw, Monday first." },
+        "source": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "The document these rules were read from, its issuer and its address." },
+        "read_on": { "type": "string", "format": "date", "description": "The day the source was read." }
+      }
+    },
+    "Games": {
+      "description": "Each game under the rules in force today, in UTC, ordered by name. From GET /games.",
+      "type": "object",
+      "required": ["games"],
+      "properties": {
+        "games": { "type": "array", "items": { "$ref": "#/$defs/Summary" }, "maxItems": 100 }
+      }
+    },
+    "Tier": {
+      "description": "A prize tier: what a play matches, its odds and its national fixed prize.",
+      "type": "object",
+      "required": ["rank", "white", "special", "odds"],
+      "properties": {
+        "rank": { "type": "integer", "minimum": 1, "maximum": 12, "description": "1 is the jackpot." },
+        "white": { "type": "integer", "minimum": 0, "maximum": 5, "description": "How many of the 5 white numbers match." },
+        "special": { "type": "boolean", "description": "Whether the special number matches." },
+        "odds": { "type": "number", "minimum": 1, "description": "1 play in this many wins this tier, computed from the matrix." },
+        "prize": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "In dollars, before any multiplier. Absent for the jackpot, which has no fixed amount." }
+      }
+    },
+    "OptionValue": {
+      "description": "One of an option's multipliers, and its weight: its chance is its weight over the sum of the weights in play.",
+      "type": "object",
+      "required": ["multiplier", "weight", "conditional"],
+      "properties": {
+        "multiplier": { "type": "integer", "minimum": 1, "maximum": 999 },
+        "weight": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+        "conditional": { "type": "boolean", "description": "True for a multiplier in play only while the advertised jackpot is at most the option's ten_x_max_jackpot." }
+      }
+    },
+    "Option": {
+      "description": "A multiplier of the set prizes: bought with the play, or part of it. The jackpot is never multiplied.",
+      "type": "object",
+      "required": ["option", "price", "assigned", "included", "sold_in_california", "values"],
+      "properties": {
+        "option": { "type": "string", "pattern": "^[a-z0-9-]+$", "maxLength": 32, "description": "Its ID, such as power-play.", "examples": ["power-play"] },
+        "price": { "type": "integer", "minimum": 0, "maximum": 10000000000, "description": "What it adds to a play's price, in dollars: 0 when the play includes it." },
+        "assigned": { "type": "string", "enum": ["draw", "play"], "description": "draw: one multiplier is drawn for everyone. play: each play is assigned its own when it's bought." },
+        "included": { "type": "boolean", "description": "Whether every play has it, at no further price." },
+        "sold_in_california": { "type": "string", "enum": ["yes", "no", "not confirmed"], "description": "Whether the California Lottery sells it. not confirmed: no official source read says so." },
+        "match5_prize": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "What 5 white numbers without the special one pay with this option, at any multiplier. Absent when that prize is multiplied as the others are." },
+        "ten_x_max_jackpot": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "The largest advertised jackpot at which the conditional multiplier is in play. Absent when none depends on the jackpot." },
+        "values": { "type": "array", "items": { "$ref": "#/$defs/OptionValue" }, "minItems": 1, "maxItems": 100, "description": "Its multipliers, smallest first." }
+      }
+    },
+    "Annuity": {
+      "description": "How the advertised jackpot is paid over time, when it isn't taken as cash.",
+      "type": "object",
+      "required": ["payments", "rise_percent", "round_to"],
+      "properties": {
+        "payments": { "type": "integer", "minimum": 1, "maximum": 999, "description": "How many yearly payments." },
+        "rise_percent": { "type": "number", "minimum": 0, "maximum": 999.99, "description": "Each payment is this percent above the one before." },
+        "round_to": { "type": "integer", "minimum": 1, "maximum": 999999999, "description": "Each payment is rounded down to a multiple of this many dollars." }
+      }
+    },
+    "Game": {
+      "description": "One version of a game's rules, whole. From GET /games/{game}. The prizes are the national fixed amounts: California pays every tier below the jackpot from a pool, so its prizes differ.",
+      "type": "object",
+      "required": ["game", "name", "first_draw", "price", "white_max", "special_max", "draw_days", "source", "read_on", "prizes_apply", "tiers", "options", "annuity"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "first_draw": { "type": "string", "format": "date", "description": "The first draw under these rules. They hold until the next version's." },
+        "price": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "A play's price, in dollars." },
+        "white_max": { "type": "integer", "minimum": 5, "maximum": 999, "description": "A play picks 5 white numbers, 1 to this." },
+        "special_max": { "type": "integer", "minimum": 1, "maximum": 999, "description": "And one special number, 1 to this: the Powerball, or the Mega Ball." },
+        "draw_days": { "type": "array", "items": { "$ref": "#/$defs/DrawDay" }, "minItems": 1, "maxItems": 7, "description": "The days with a draw, Monday first." },
+        "source": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "The document these rules were read from, its issuer and its address." },
+        "read_on": { "type": "string", "format": "date", "description": "The day the source was read." },
+        "prizes_apply": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Where the tiers' prizes hold, to show beside them: outside California.", "examples": ["outside California"] },
+        "tiers": { "type": "array", "items": { "$ref": "#/$defs/Tier" }, "minItems": 1, "maxItems": 12, "description": "By rank, the jackpot first." },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/Option" }, "maxItems": 100, "description": "The multipliers these rules offer, by ID." },
+        "annuity": { "$ref": "#/$defs/Annuity" }
+      }
+    },
+    "Error": {
+      "description": "Why a request was refused.",
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "type": "string" } }
+    }
+  }
+}

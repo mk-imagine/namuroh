@@ -1,5 +1,5 @@
-"""The lottery's constraints (ADR 0025, section 2), against a real database:
-Oracle Free, started by test.sh.
+"""The lottery's constraints and its rows (ADR 0025, sections 1 and 2), against
+a real database: Oracle Free, started by test.sh.
 
 Its rules are entered by hand, by migrations, so the database refuses a wrong
 row. The repository's own migrations make the schema here, through the runner,
@@ -8,6 +8,10 @@ take a right row and to refuse each kind of wrong one, by its name; a column
 that may be null, and one that may not, are each tried with a null, since a
 check accepts one. The rows' game, version and tax year are the tests' own, so
 the rules the migrations enter don't meet them.
+
+A row can keep every constraint and still hold a typing slip. So the last
+tests recompute, from the rows the migrations entered, what the official rules
+print of their own figures: odds, shares of sales, taxes.
 """
 
 import os
@@ -16,8 +20,11 @@ import secrets
 import shutil
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from fractions import Fraction
+from math import comb
 from pathlib import Path
+from types import SimpleNamespace
 
 import oracledb
 import pytest
@@ -45,6 +52,10 @@ RIGHT = {
     "tax_years": {"tax_year": YEAR, "filing": "single", "standard_cents": 1_610_000, "source": "a test's",
                   "read_on": date(2026, 12, 20)},
     "tax_brackets": {"tax_year": YEAR, "filing": "single", "lower_cents": 1_240_000, "rate_pct": 12},
+    "sales_models": {"version_id": VERSION, "fitted_to": date(2026, 12, 26), "fitted_from": date(2025, 1, 1),
+                     "draws": 310, "base_tickets": 7_700_000, "growth": 1.766, "low_factor": 0.76,
+                     "high_factor": 1.39, "largest_jackpot_cents": 180_000_000_000, "source": "a test's",
+                     "read_on": date(2026, 12, 29)},
 }
 NULLABLE = {("tiers", "prize_cents"), ("options", "match5_cents"), ("options", "ten_x_max_cents")}
 
@@ -65,6 +76,10 @@ ALSO_RIGHT = [
     ("tax_years", {"filing": "joint", "standard_cents": 1}),
     ("tax_brackets", {"lower_cents": 0, "rate_pct": 0.5}),  # the first bracket
     ("tax_brackets", {"rate_pct": 100}),
+    # Fitted to one draw, and read on its day.
+    ("sales_models", {"fitted_from": date(2026, 12, 26), "read_on": date(2026, 12, 26), "draws": 1}),
+    ("sales_models", {"base_tickets": 1, "growth": 0.001, "low_factor": 0.01, "largest_jackpot_cents": 1}),
+    ("sales_models", {"low_factor": 1, "high_factor": 1}),
 ]
 
 A_TIME = datetime(2015, 10, 7, 0, 0, 1)
@@ -116,6 +131,20 @@ WRONG = [
     ("tax_brackets", {"lower_cents": -1}, "TAX_BRACKETS_LOWER_RANGE"),
     ("tax_brackets", {"rate_pct": 0}, "TAX_BRACKETS_RATE_RANGE"),
     ("tax_brackets", {"rate_pct": 100.01}, "TAX_BRACKETS_RATE_RANGE"),
+    # The days in their order, or its checks would refuse these too.
+    ("sales_models", {"fitted_from": datetime(2025, 1, 1, 0, 0, 1)}, "SALES_MODELS_FITTED_FROM_WHOLE_DAY"),
+    ("sales_models", {"fitted_to": datetime(2026, 12, 26, 0, 0, 1)}, "SALES_MODELS_FITTED_TO_WHOLE_DAY"),
+    ("sales_models", {"read_on": datetime(2026, 12, 29, 0, 0, 1)}, "SALES_MODELS_READ_ON_WHOLE_DAY"),
+    ("sales_models", {"fitted_from": date(2026, 12, 27)}, "SALES_MODELS_FITTED_ORDER"),
+    ("sales_models", {"read_on": date(2026, 12, 25)}, "SALES_MODELS_READ_AFTER"),
+    ("sales_models", {"draws": 0}, "SALES_MODELS_DRAWS_RANGE"),
+    ("sales_models", {"base_tickets": 0}, "SALES_MODELS_BASE_RANGE"),
+    ("sales_models", {"growth": 0}, "SALES_MODELS_GROWTH_RANGE"),
+    ("sales_models", {"growth": -1.766}, "SALES_MODELS_GROWTH_RANGE"),
+    ("sales_models", {"low_factor": 0}, "SALES_MODELS_LOW_RANGE"),
+    ("sales_models", {"low_factor": 1.01}, "SALES_MODELS_LOW_RANGE"),
+    ("sales_models", {"high_factor": 0.99}, "SALES_MODELS_HIGH_RANGE"),
+    ("sales_models", {"largest_jackpot_cents": 0}, "SALES_MODELS_LARGEST_RANGE"),
 ]
 # A row whose parent isn't there.
 ORPHANS = [
@@ -124,6 +153,7 @@ ORPHANS = [
     ("options", {"version_id": 999_999_998}, "OPTIONS_VERSION"),
     ("option_values", {"option_id": "megaplier"}, "OPTION_VALUES_OPTION"),
     ("tax_brackets", {"filing": "joint"}, "TAX_BRACKETS_TAX_YEAR"),
+    ("sales_models", {"version_id": 999_999_998}, "SALES_MODELS_VERSION"),
 ]
 # A second row under a key already taken, the rest of it different.
 REPEATS = [
@@ -136,6 +166,7 @@ REPEATS = [
     ("option_values", {"weight": 2}, "OPTION_VALUES_PK"),
     ("tax_years", {"standard_cents": 1}, "TAX_YEARS_PK"),
     ("tax_brackets", {"rate_pct": 10}, "TAX_BRACKETS_PK"),
+    ("sales_models", {"growth": 1.5}, "SALES_MODELS_PK"),
 ]
 
 
@@ -282,3 +313,225 @@ def test_every_constraint_is_tried_above(owner):
     assert not [name for name, generated, _ in rows if generated != "USER NAME"]
     tried = {name for cases in (WRONG, ORPHANS, REPEATS) for _, _, name in cases} | {"RULE_VERSIONS_BOUNDS"}
     assert {name for name, _, _ in rows} == tried
+
+
+# The rows the migrations enter, against what their sources print. Odds and
+# shares are strings, as printed, so the last digit says how exact each is: the
+# documents round, some up and some down, so a unit of that digit is allowed.
+
+# The tiers as every document lists them, from the jackpot down.
+MATCHES = [(5, 1), (5, 0), (4, 1), (4, 0), (3, 1), (3, 0), (2, 1), (1, 1), (0, 1)]
+MONDAY, TUESDAY, WEDNESDAY, FRIDAY, SATURDAY = 0, 1, 2, 4, 5
+# Powerball Group Rules, 2022: Rules 36.3 and 37; Rule F, with the 10X; E(1).
+POWERBALL = {
+    "odds": ["292201338.0000", "11688053.5200", "913129.1813", "36525.1673", "14494.1140", "579.7646", "701.3281",
+             "91.9775", "38.3239"],
+    "overall": "24.8671",
+    "prizes": [1_000_000, 50_000, 100, 100, 7, 7, 4, 4],
+    "shares": ["4.2779", "2.7378", "0.1369", "0.3450", "0.6037", "0.4990", "2.1744", "5.2187"],
+    "option": ("power-play", 1, "Y", 2_000_000, 150_000_000),
+    "chances": {2: 24, 3: 13, 4: 3, 5: 2, 10: 1}, "of": 43,
+}
+# By version: its game, first draw and draw days, and its rules' figures.
+PRINTED = {
+    1: {"game": "powerball", "first_draw": date(2015, 10, 7), "days": {WEDNESDAY, SATURDAY}, **POWERBALL},
+    2: {"game": "powerball", "first_draw": date(2021, 8, 23), "days": {MONDAY, WEDNESDAY, SATURDAY}, **POWERBALL},
+    # M2G2 Rules, 2020: Rules 36.3 and 37, Rules B to F.
+    3: {"game": "mega-millions", "first_draw": date(2017, 10, 31), "days": {TUESDAY, FRIDAY},
+        "odds": ["302575350", "12607306", "931001", "38792", "14547", "606", "693", "89", "37"],
+        "overall": "24",
+        "prizes": [1_000_000, 10_000, 500, 200, 10, 10, 4, 2],
+        "shares": ["3.9659", "0.5371", "0.6445", "0.6875", "0.8249", "0.7218", "2.2376", "2.7298"],
+        "option": ("megaplier", 1, "Y", None, None),
+        "chances": {2: 5, 3: 6, 4: 3, 5: 1}, "of": 15},
+    # M2G2 Rules, 2025: Rules 37 and 38. The eighth tier's odds are
+    # Washington's (WSR 25-03-131): Kentucky's copy has 86.8066, a misprint.
+    4: {"game": "mega-millions", "first_draw": date(2025, 4, 8), "days": {TUESDAY, FRIDAY},
+        "odds": ["290472336.0000", "12629232.0000", "893761.0338", "38859.1754", "13965.0162", "607.1746", "665.0008",
+                 "85.8066", "35.1666"],
+        "overall": "23.0737",
+        "prizes": [1_000_000, 10_000, 500, 200, 10, 10, 7, 5],
+        "shares": ["4.7509", "0.6713", "0.7720", "0.8593", "0.9882", "0.9023", "4.8947", "8.5308"],
+        "option": ("multiplier", 0, "N", None, None),
+        "chances": {2: 15, 3: 10, 4: 4, 5: 2, 10: 1}, "of": 32},
+}
+# Rev. Proc. 2025-32: the deduction (4.14), and each bracket (4.01) as its
+# rate, the income it starts at, and the tax on that income.
+TAX_2026 = {
+    "single": ("16100", [(10, "0", "0"), (12, "12400", "1240"), (22, "50400", "5800"), (24, "105700", "17966"),
+                         (32, "201775", "41024"), (35, "256225", "58448"), (37, "640600", "192979.25")]),
+    "joint": ("32200", [(10, "0", "0"), (12, "24800", "2480"), (22, "100800", "11600"), (24, "211400", "35932"),
+                        (32, "403550", "82048"), (35, "512450", "116896"), (37, "768700", "206583.50")]),
+}
+# spikes/lottery-sales/README.md, "The models"; the base is entered to three
+# figures. By version: from, to, draws, base, growth, the factors, the largest
+# jackpot in dollars, and how many of the draws between were left out.
+FITTED = {
+    2: (date(2025, 1, 1), date(2026, 12, 26), 310, 7_700_267, 1.766, 0.76, 1.39, 1_800_000_000, 1),
+    4: (date(2025, 4, 8), date(2026, 12, 25), 180, 4_186_713, 1.325, 0.88, 1.17, 980_000_000, 0),
+}
+
+
+def as_printed(value: Fraction, printed: str) -> bool:
+    """Whether a value is the printed figure, to a unit of its last digit."""
+    return abs(value - Fraction(printed)) < Fraction(1, 10 ** len(printed.partition(".")[2]))
+
+
+@pytest.fixture(scope="module")
+def entered(owner):
+    """Every row the migrations entered, by table."""
+    with owner.cursor() as cur:
+        tables = {}
+        for table in RIGHT:
+            cur.execute(f"select * from {table}")
+            names = [c.name.lower() for c in cur.description]
+            tables[table] = [SimpleNamespace(**dict(zip(names, row))) for row in cur.fetchall()]
+    owner.rollback()
+    return SimpleNamespace(**tables)
+
+
+@pytest.fixture(params=PRINTED, ids=lambda v: f"{PRINTED[v]['game']}-{PRINTED[v]['first_draw']}")
+def version(request, entered):
+    """One version: its row, its tiers from the jackpot down, its option and
+    its multipliers, and what its rules print."""
+    of = {t: [r for r in getattr(entered, t) if r.version_id == request.param]
+          for t in ("rule_versions", "tiers", "options", "option_values")}
+    assert len(of["rule_versions"]) == len(of["options"]) == 1
+    return SimpleNamespace(rules=of["rule_versions"][0], tiers=sorted(of["tiers"], key=lambda t: t.rank),
+                           option=of["options"][0], values=of["option_values"], printed=PRINTED[request.param])
+
+
+def chance(rules, tier) -> Fraction:
+    """A play's chance of the tier, from the matrix (ADR 0025, section 3)."""
+    whites = Fraction(comb(5, tier.white) * comb(rules.white_max - 5, 5 - tier.white), comb(rules.white_max, 5))
+    return whites * Fraction(1 if tier.special else rules.special_max - 1, rules.special_max)
+
+
+def mean_multiplier(values) -> Fraction:
+    return Fraction(sum(v.multiplier * v.weight for v in values), sum(v.weight for v in values))
+
+
+def test_the_games_and_versions_are_the_ones_checked_here(entered):
+    """A version a later migration enters needs its rules' figures here too."""
+    assert {g.game_id: g.name for g in entered.games} == {"powerball": "Powerball", "mega-millions": "Mega Millions"}
+    assert {v.version_id for v in entered.rule_versions} == set(PRINTED)
+    assert {t.tax_year for t in entered.tax_years} == {2026}
+    assert {m.version_id for m in entered.sales_models} == set(FITTED)
+
+
+def test_a_versions_days_and_annuity(version):
+    rules, printed = version.rules, version.printed
+    assert (rules.game_id, rules.first_draw.date()) == (printed["game"], printed["first_draw"])
+    assert {day for day, drawn in enumerate(rules.draw_days) if drawn == "Y"} == printed["days"]
+    assert (rules.annuity_payments, rules.annuity_rise_pct, rules.annuity_round) == (30, 5, 1000)
+
+
+def test_a_versions_odds_are_the_ones_its_rules_print(version):
+    assert [(t.rank, (t.white, t.special)) for t in version.tiers] == list(enumerate(MATCHES, 1))
+    chances = [chance(version.rules, t) for t in version.tiers]
+    for match, p, printed in zip(MATCHES, chances, version.printed["odds"], strict=True):
+        assert as_printed(1 / p, printed), f"{match}: 1 in {float(1 / p):.4f}, printed {printed}"
+    assert as_printed(1 / sum(chances), version.printed["overall"]), float(1 / sum(chances))
+
+
+def test_a_versions_set_prizes_return_the_share_of_sales_its_rules_print(version):
+    """Tier by tier, so a slip in any prize or the price shows. A multiplier
+    the price includes is in the printed shares, at its mean. A share has too
+    few digits to show a slip in the last ones of $1,000,000, so the prizes
+    are compared too."""
+    assert [t.prize_cents for t in version.tiers] == [None, *(100 * p for p in version.printed["prizes"])]
+    times = mean_multiplier(version.values) if version.option.price_cents == 0 else 1
+    shares = [100 * chance(version.rules, t) * t.prize_cents * times / version.rules.price_cents
+              for t in version.tiers if t.rank > 1]
+    for match, share, printed in zip(MATCHES[1:], shares, version.printed["shares"], strict=True):
+        assert as_printed(share, printed), f"{match}: {float(share):.4f}% of sales, printed {printed}%"
+
+
+@pytest.mark.parametrize("version, total", [(1, "15.99"), (2, "15.99"), (3, "12.35"), (4, "22.37")],
+                         indirect=["version"])
+def test_the_set_prizes_together_return_the_rules_share(version, total):
+    """ADR 0025's own check. The 2017 rules' shares add up to 12.3491%."""
+    times = mean_multiplier(version.values) if version.option.price_cents == 0 else 1
+    share = 100 * sum(chance(version.rules, t) * t.prize_cents for t in version.tiers if t.rank > 1) * times
+    assert f"{float(share / version.rules.price_cents):.2f}" == total
+
+
+def test_an_option_is_as_its_rules_say(version):
+    option, name = version.option, version.printed["option"]
+    dollars = [None if cents is None else Fraction(cents, 100) for cents in
+               (option.price_cents, option.match5_cents, option.ten_x_max_cents)]
+    assert (option.option_id, dollars[0], option.drawn, *dollars[1:]) == name
+    assert {v.multiplier: v.weight for v in version.values} == version.printed["chances"]
+    assert sum(v.weight for v in version.values) == version.printed["of"]
+    # Power Play's 10X alone waits on the jackpot; without it, 42 are left.
+    assert {v.multiplier for v in version.values if v.conditional == "Y"} == ({10} if name[0] == "power-play" else set())
+
+
+@pytest.mark.parametrize("version", [1, 2], indirect=True)
+@pytest.mark.parametrize("ten_x, printed", [(True, "49.969"), (False, "45.934")])
+def test_power_play_returns_what_its_rules_print(version, ten_x, printed):
+    """Rule E(1): what it adds to the set prizes, as a share of its own
+    price, with the 10X in play and without. It holds the weights, the fixed
+    Match 5 and the option's price together."""
+    times = mean_multiplier([v for v in version.values if ten_x or v.conditional == "N"])
+    added = sum(chance(version.rules, t)
+                * ((version.option.match5_cents if (t.white, t.special) == (5, 0) else t.prize_cents * times)
+                   - t.prize_cents)
+                for t in version.tiers if t.rank > 1)
+    assert as_printed(100 * added / version.option.price_cents, printed)
+
+
+@pytest.mark.parametrize("game, on, version_id", [
+    ("powerball", date(2015, 10, 6), None),
+    ("powerball", date(2015, 10, 7), 1),
+    ("powerball", date(2021, 8, 22), 1),
+    ("powerball", date(2021, 8, 23), 2),
+    ("powerball", date(2026, 12, 30), 2),
+    ("mega-millions", date(2017, 10, 30), None),
+    ("mega-millions", date(2017, 10, 31), 3),
+    ("mega-millions", date(2025, 4, 7), 3),
+    ("mega-millions", date(2025, 4, 8), 4),
+    ("mega-millions", date(2026, 12, 30), 4),
+])
+def test_the_version_in_force_is_the_latest_begun(cur, game, on, version_id):
+    cur.execute("""select version_id from rule_versions where game_id = :g and first_draw <= :d
+                    order by first_draw desc fetch first 1 row only""", g=game, d=on)
+    assert cur.fetchone() == (version_id and (version_id,))
+
+
+@pytest.mark.parametrize("filing", TAX_2026)
+def test_2026s_tax_is_the_one_the_irs_prints(entered, filing):
+    """Each bracket's start, and the tax on it worked out from the brackets
+    below: contiguous from 0, every rate counts in the next one's figure."""
+    deduction, printed = TAX_2026[filing]
+    assert [Fraction(t.standard_cents, 100) for t in entered.tax_years if t.filing == filing] == [Fraction(deduction)]
+    brackets = sorted((Fraction(b.lower_cents, 100), Fraction(str(b.rate_pct)))
+                      for b in entered.tax_brackets if (b.tax_year, b.filing) == (2026, filing))
+    tax, so_far = Fraction(0), []
+    for i, (lower, rate) in enumerate(brackets):
+        if i:
+            below, its_rate = brackets[i - 1]
+            tax += (lower - below) * its_rate / 100
+        so_far.append((rate, lower, tax))
+    assert so_far == [(rate, Fraction(lower), Fraction(owed)) for rate, lower, owed in printed]
+
+
+@pytest.mark.parametrize("version_id", FITTED)
+def test_a_sales_model_is_the_one_fitted(entered, version_id):
+    since, to, draws, base, growth, low, high, largest, left_out = FITTED[version_id]
+    [m] = [m for m in entered.sales_models if m.version_id == version_id]
+    assert (m.fitted_from.date(), m.fitted_to.date(), m.draws) == (since, to, draws)
+    assert (m.base_tickets, m.growth, m.low_factor, m.high_factor) == (int(float(f"{base:.3g}")), growth, low, high)
+    assert m.largest_jackpot_cents == 100 * largest
+    # Fitted within its version, to the draws its days allow.
+    [rules] = [v for v in entered.rule_versions if v.version_id == version_id]
+    assert m.fitted_from >= rules.first_draw
+    days = [m.fitted_from + timedelta(n) for n in range((m.fitted_to - m.fitted_from).days + 1)]
+    drawn = [d for d in days if rules.draw_days[d.weekday()] == "Y"]
+    assert (drawn[0], drawn[-1], len(drawn)) == (m.fitted_from, m.fitted_to, m.draws + left_out)
+
+
+def test_every_source_has_its_address_and_its_day(entered):
+    for row in (*entered.rule_versions, *entered.tax_years, *entered.sales_models):
+        assert "https://" in row.source, row
+        assert date(2026, 12, 1) <= row.read_on.date() <= date.today(), row

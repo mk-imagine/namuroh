@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "GameId": { "type": "string", "pattern": "^[a-z0-9-]+$", "maxLength": 32 },
+    "Price": { "type": "number", "minimum": 0, "maximum": 100 },
+    "GameQuery": {
+      "type": "object",
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "max_price": { "$ref": "#/$defs/Price" },
+        "sold": { "type": "boolean" },
+        "on": { "type": "string", "format": "date" }
+      }
+    },
+    "NewPick": {
+      "type": "object",
+      "required": ["game_id", "label", "quantity", "amount"],
+      "properties": {
+        "game_id": { "$ref": "#/$defs/GameId" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "amount": { "type": "number", "minimum": 0.5, "maximum": 1000 }
+      }
+    }
+  }
+}
