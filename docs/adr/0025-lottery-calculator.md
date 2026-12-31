@@ -1,7 +1,7 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201). **Revised again 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 adds a card for each game (#201). **Revised again 2026-12-31** (accepted 2027-01-01): 2027's tax tables, and what they change here (#201). **Revised again 2026-12-31** (accepted 2027-01-01): from slice 3's spike and build plan: `feed_state` and `jackpots`, their grants, and what the drill does with them (#201).
-**Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201). **Revised again 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 adds a card for each game (#201). **Revised again 2026-12-31** (accepted 2027-01-01): 2027's tax tables, and what they change here (#201). **Revised again 2026-12-31** (accepted 2027-01-01): from slice 3's spike and build plan: `feed_state` and `jackpots`, their grants, and what the drill does with them (#201). **Revised again 2026-12-31** (accepted 2027-01-01): from the same: what California's JSON holds; the public read `/current`; a daily run at a fixed hour, counted from the last try; what stops the job, and that a jackpot not in yet doesn't; `feed-status` and `feed-clear`; and slice 3's order, the cards before past draws and payouts (#201).
+**Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON was read on 2026-12-31, 8 requests in all; what it holds is in 5 and in the service's README.
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
 - ADR 0009: the drill checks the lottery's runtime user.
@@ -139,7 +139,7 @@ Draws are stored only for dates an entered version covers: Powerball from 2015-1
 - a jackpot: its cash value above 0 and at most the jackpot, and read before its draw's sales closed (revision 2026-12-31, #201);
 - a ticket's multiplier, if any, is one of the version's values: a composite foreign key `(version_id, option_id, multiplier)` to `option_values`, with `option_id` and `multiplier` both set or both absent.
 
-The upper bound, that a draw falls before the next version's first draw, isn't a check constraint: a check can't read another row. The service picks the version in force on a date. Its database test checks that every stored draw and ticket has the latest version whose `first_draw` is on or before its date.
+The upper bound, that a draw falls before the next version's first draw, isn't a check constraint: a check can't read another row. The service picks the version in force on a date. Its database test checks that every stored jackpot, draw and ticket has the latest version whose `first_draw` is on or before its date.
 
 **Strings:**
 - `game_id` and `option_id` are checked by `regexp_like` against the contract's pattern, and also by `instr(x, chr(10)) = 0`: Oracle's `$` matches before a final newline, which the contract's pattern refuses (the Python spike measured it).
@@ -275,19 +275,25 @@ The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most
 - **The answer's sales fields** (revision 2026-12-29, #201): `tickets`; `tickets_from`, one of `given`, `estimated` or `none`; `other_winners`; and `shared_chance`. An estimate adds `tickets_low`, `tickets_high` and `fitted_jackpot_max`, left out otherwise.
 - **An unknown game answers 404** with the error shape, **and so does an `on` before the game's first entered version** (revision 2026-12-28, #201). **An option the version doesn't have answers 400,** as do `cash` above `jackpot` and `min_jackpot` above `max_jackpot`. The order holds for the values in effect, defaults included: a `max_jackpot` alone below the default `min_jackpot` is refused too. **Every other path answers 401,** as ADR 0020's services do.
 - **`Cache-Control: public, max-age=300`.** The answers change only with the rules. An answer to a request that gives other income is `no-store`, so no cache keeps the income with the address (revision 2026-12-31, #201).
-- **`PUBLIC_READS`** gains `lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout`, five exact patterns. Not `lottery=/games/*/*`, which would make public any later route under a game. Slice 3 adds `lottery=/games/*/draws`.
+- **`PUBLIC_READS`** gains `lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout`, five exact patterns. Not `lottery=/games/*/*`, which would make public any later route under a game. Slice 3 adds `lottery=/current`, and `lottery=/games/*/draws` with the past draws (revision 2026-12-31, #201).
 - **No token check in slice 1,** as quake watch's first slice: nothing served needs one.
 
 **Later slices' routes:**
 
 | Path | Who | Slice |
 |---|---|---|
+| `GET /current`: each game with a current jackpot, and what a play returns at it (revision 2026-12-31, #201) | anyone | 3 |
 | `GET /games/{game}/draws?since&limit`, with California's payouts | anyone | 3 |
 | `GET /tickets?since&limit`, with each ticket's result and the expected value of the same play | the ticket's owner | 4 |
 | `POST /tickets/powerball`, `POST /tickets/mega-millions` | signed in | 4 |
 | `DELETE /tickets/{id}`, `DELETE /tickets` (all of the user's) | the ticket's owner | 4 |
 
-- **California's current jackpot,** with its source and "as of", is in the answers while the switch is on. Where in the contract is designed with slice 3, after the spike.
+- **California's current jackpot** is in `GET /current` (revision 2026-12-31, #201): the source, once, and for each game the jackpot, its cash value, the draw's date, when its sales close, when it was read ("as of"), and what a play returns at it: in all, from the jackpot, and from the smaller prizes. The function `/value` uses computes it, at `/value`'s defaults and under the rules in force on the draw's day; a test holds the two equal.
+  - It's not under `/games/`, where `/games/{game}` would take the name.
+  - With the switch off, or before the first good read, `games` is empty. With old data, or once stopped, it gives the last good jackpot with its "as of".
+  - A game is left out while the rules in force on its draw's day have no sales model, until one is entered. A change of rules always starts that way, since there are no sales to fit yet. `/value` then counts no other tickets and says so (`tickets_from` is `none`); this answer has no such field, so its return would be too high with nothing to say it. The service logs it once.
+  - Whether the stopgap has stopped isn't in the answer; it's the alarm's (6).
+  - It's answered from memory, with no database session. While the service hasn't read its own table yet, it answers 503, not an empty list that caches would keep.
 - **Writes:** one route per game, each with its own body. No union of bodies (`oneOf`), which ADR 0008 lists as untried. Each body holds `draw_date`, `whites` (5 distinct integers, in the version's range), `special`, and for Mega Millions `multiplier`, from the ticket, where its version assigns one. No Power Play: a ticket is checked against California's draws, and California doesn't sell it.
 - **The service checks the draw:** the date is a draw day of the version in force, from that version's first draw to 400 days ahead. The numbers are within its bounds; the database checks them again.
 - **The price is the version's,** with its option, never typed: the plan's "the price paid", without a free figure to check.
@@ -297,7 +303,11 @@ The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most
 
 **What it reads:** the JSON that calottery.com's own pages load (`/api/DrawGameApi/...`), which robots.txt doesn't exclude (checked 2026-12-17, #196). It never parses a page. From it: each draw's winning numbers, California's payouts per tier for each draw, the current jackpots, and California-only games, as the plan decided on 2026-12-17.
 
-**The JSON's shape hasn't been read.** Nothing was fetched from calottery.com for this ADR. Which endpoints hold what, their fields and formats, their sizes, whether they send `Last-Modified` or an `ETag`, and how far back past draws go are all unknown, and nothing here assumes them. **Slice 3's first step is a minimal spike that reads it,** by the stopgap's own rules: one request per endpoint, with the honest user agent, stopping at the first refusal or block. It reads robots.txt again first. Its results go in the service's README and ADR 0021's row, with the date. `feed.schema.json`, slice 3's tables and the fetch are designed from them, not before.
+**The JSON's shape was read on 2026-12-31** (revision 2026-12-31, #201), by the stopgap's own rules: 8 requests, 5 s apart, no refusal and no block. robots.txt was read again first, and excludes nothing under `/api/`.
+- One endpoint gives a game's next draw and its past ones, a page at a time: `/api/DrawGameApi/DrawGamePastDrawResults/{game}/{page}/{size}`.
+- It sends no `ETag` and no `Last-Modified`, so there's never a 304.
+- The next draw has the jackpot, its cash value, its date and when its sales close, in Pacific time with no zone.
+- The details, and the traps, are in `feed.schema.json` and the service's README.
 
 **Against the site's terms.** calottery.com's terms of service forbid automated use of its site for any purpose (§12, §16). The stopgap is recorded as against them, as decided on 2026-12-17, until permission or a feed is answered.
 
@@ -307,15 +317,18 @@ The two orders are declared on their operations by ADR 0008's `x-namuroh-at-most
 - **Only production reaches calottery.com.** The address is a setting with no default, as quake watch's `FEED_URL`. The local stack and CI point it at `lottery-feed`, a stand-in, as quake watch's `quakes-feed`, and switch the job on against it.
 
 **How:** once a day, as a job in the service on its own pool of one session, under ADR 0021 as written, except where the stopgap's rule below is stricter.
+- **At 10:00 UTC,** 2 or 3 am Pacific, after the evening's draws (revision 2026-12-31, #201). A run is due when the last 10:00 UTC is later than the last try, which is stored before the first request. So no restart, crash or failed run asks twice in a day.
+- **Two games at first,** Powerball and Mega Millions, one request each: those whose rules are entered. Each other game joins when a person has entered its rules from the California Lottery Regulations (revision 2026-12-31, #201).
 - **Only one instance runs it,** under `SELECT … FOR UPDATE NOWAIT` on its `feed_state` row.
-- **The fetch:** Python's `urllib` on a thread, with ADR 0021's limits: connect 5 s; a deadline of 30 s checked between reads; a size cap per endpoint, set from the sizes the spike sees; gzip; `If-None-Match` and `If-Modified-Since` if California sends their headers; and `User-Agent: namuroh-lottery/<version> (+https://namuroh.com)`. *Considered:* httpx, four more packages, whose timeouts are also per read, not a deadline.
-- **Validation, then the write.** Each answer is checked against `feed.schema.json`, then each draw against the version in force on its date: the numbers' range and the draw day. An answer that breaks either is refused whole, and nothing is written. A new matrix that no migration has entered fails here, by design.
-- **The write:** in one transaction, the rows upserted by their own keys (a draw by `(game_id, draw_date)`), then the state row. No draw is ever deleted. ADR 0021's cleanup has nothing to remove here.
+- **The fetch:** Python's own `http.client` on a thread, with ADR 0021's limits: connect 5 s; a deadline of 30 s for the whole attempt, past which its connection is closed; a size cap of 256 KiB, about 20 times the largest answer the spike read; gzip; and `User-Agent: namuroh-lottery/<version> (+https://namuroh.com)`. *Considered:* httpx, four more packages, whose timeouts are also per read, not a deadline.
+- **Validation, then the write.** Each answer is checked against `feed.schema.json`, then each draw against the version in force on its date: the last draw's numbers, checked even before draws are stored, and the next draw's day. Its jackpot must be at least $1 million, `/value`'s least, and its cash value at most the jackpot (revision 2026-12-31, #201). An answer that breaks either is refused whole, and nothing is written. A new matrix that no migration has entered fails here, by design.
+- **The write:** in one transaction, the rows upserted by their own keys (a jackpot by `(game_id, draw_date)`), then the state row. No jackpot or draw is ever deleted. An answer the tables' own checks refuse is a failed validation too. A write that can't be made now is kept and made later, and nothing is asked meanwhile (revision 2026-12-31, #201). ADR 0021's cleanup has nothing to remove here.
 
 **When it stops:** at the first refusal, block or failed validation, keeping the last good data and raising an alarm (6).
-- **A refusal or a block:** any 4xx answer, a 403 or a 429 among them, which isn't retried, though ADR 0021 retries a 429. A challenge page, or anything else in place of the JSON, fails validation.
+- **A refusal or a block:** any 4xx answer, a 403 or a 429 among them, which isn't retried, though ADR 0021 retries a 429. A challenge page, or anything else in place of the JSON, fails validation. A redirect isn't followed, and stops it as a block does (revision 2026-12-31, #201).
 - **A failed validation** stops it at the first, where ADR 0021 alarms at the third in a row.
-- **It stays stopped** across restarts and deploys, until a person looks and clears it.
+- **It stays stopped** across restarts and deploys, until a person looks and clears it, with a command in the service, `feed-clear`. No restart is needed (revision 2026-12-31, #201).
+- **A jackpot that isn't in yet isn't a failure** (revision 2026-12-31, #201): null, 0, or for a draw whose sales have closed. Nothing is written for that game, the last good row stays, and the staleness alarm covers it if it lasts.
 - A network error, a timeout or a 5xx is retried within the run as ADR 0021 says, and isn't a stop. The staleness alarm covers it.
 
 **Before the switch is first turned on in production,** what ADR 0021 asks, delivered by slice 3:
@@ -335,16 +348,16 @@ A corrected draw, or a payout stored after its draw, recomputes that draw's resu
 
 ### 6. The alarms (slice 3; the last in slice 4)
 
-`backup-age.sh`, hourly, runs `docker exec <lottery> python -P -m lottery feed-status`, as for quake watch (ADR 0022). It costs no session, and the answer comes from memory over the loopback listener. It prints `AGE_HOURS STOPPED UNMATCHED`:
+`backup-age.sh`, hourly, runs `docker exec <lottery> python -P -m lottery feed-status`, as for quake watch (ADR 0022). It costs no session, and the answer comes from memory over the loopback listener. It prints `FEED AGE_HOURS STOPPED`, such as `on 13.4 0`; slice 4 adds `UNMATCHED` (revision 2026-12-31, #201):
 
 | Alarm | Query | Fires when |
 |---|---|---|
-| `lottery_stale` | `lottery_age_hours[2h].max() > 36` | With the switch on, no good fetch (or 304) for 36 hours (ADR 0021's limit) |
+| `lottery_stale` | `lottery_age_hours[2h].max() > 36` | With the switch on, no run that read every game's jackpot for 36 hours (ADR 0021's limit) |
 | `lottery_stopped` | `lottery_stopped[2h].max() > 0` | The stopgap stopped, at a refusal, a block or a failed validation (5) |
 | `lottery_unmatched` (slice 4) | `lottery_unmatched[2h].max() > 0` for 2 hours | Tickets whose draw is stored but has no result, an hour after the draw was written |
 | `lottery_silent` | `lottery_age_hours[2h].groupBy(source).absent(3d)`, pending 1 hour | No post for about 3 hours |
 
-With the switch off, the stale and stopped alarms stay quiet, and `lottery_silent` still watches the service. How `feed-status` reports the switch is settled with slice 3.
+With the switch off it prints `off 0 0`, so the stale and stopped alarms stay quiet, and `lottery_silent` still watches the service (revision 2026-12-31, #201).
 
 ### 7. The notice
 
@@ -378,7 +391,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 
 | Place | Slice 1 | Later |
 |---|---|---|
-| `contracts/lottery/` | `contract.json`, `openapi.yaml` | `draws` (3); tickets (4) |
+| `contracts/lottery/` | `contract.json`, `openapi.yaml` | `current`, then `draws` (3); tickets (4) |
 | `services/lottery/` | the service, its `requirements.in` and lock, `gen/` with the generator's lock, the helper package `namuroh/` (ADR 0008), README with the sources, their terms and the dates read | `feed.schema.json`, and the spike's results in the README (3) |
 | `migrations/_admin/044`–`047` | the two users and their grants | |
 | `migrations/svc_lottery/` | games, rule versions, tiers, options, tax tables, their grants, and the rows | `feed_state` and `jackpots`, then draws and California's payouts (3); tickets, counts, results (4) |
@@ -390,7 +403,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 | `.github/workflows/ci.yaml` | a `lottery` job (test stage, database test, image, conformance), its path filter, and `ci`'s `needs` | `app`'s filter gains `contracts/lottery/` (2) |
 | `tools/conformance/services/lottery.yaml` | the service under the suite | |
 | `tools/conformance/suite/` | required query parameters sent on every call, and the pairs of `x-namuroh-at-most` (ADR 0008) | |
-| `tools/browser/test_app.py` | the five public reads through the gateway, as quake watch's | |
+| `tools/browser/test_app.py` | the five public reads through the gateway, as quake watch's | `/current` (3) |
 | `tools/stack.sh` | starts the lottery | |
 | `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `read` on the eight tables | each later table and its grants (3, 4) |
 | `tools/migrate/restore_check.py` | the restore test signs in as `SVC_LOTTERY_APP` | it writes the tables its job writes (3) |
@@ -421,10 +434,8 @@ In the shell, with scripts off, in every embed, and above the numbers:
    Its layout, its chart and what the screen asks for are in ADR 0026 (revision 2026-12-30, ADR 0026).
 3. **California's stopgap behind its switch, with its alarms, starting with the spike of its JSON.**
    - First the spike: one request per endpoint, with the honest user agent, and robots.txt read again; its results in the service's README and ADR 0021's row;
-   - then `feed.schema.json`, `draws`, `feed_state` and the tables for payouts, jackpots and California-only games; the job and its switch, off by default; `GET /games/{game}/draws`, public;
-   - a card for each game at the top of the screen, with what a ticket gives back at the current jackpot (ADR 0026, 11) (revision 2026-12-31, #201); today's jackpot beside the curve; the screen's last draw, with its source and "as of";
-   - `lottery-feed`; the stale, stopped and silent alarms;
-   - the egress allow list, before the switch is first turned on in production.
+   - then, in this order (revision 2026-12-31, #201): `feed_state` and `jackpots`; the job with `feed.schema.json`, its switch, off by default, `GET /current`, public, and `lottery-feed`; the stale, stopped and silent alarms; the egress allow list, after a spike of its own; a card for each game with a current jackpot, at the top of the screen, with what a ticket gives back at it (ADR 0026, 11); and the switch on in production, only once all of these are out;
+   - after the cards: `draws` and `GET /games/{game}/draws`, public; the tables for California's payouts and its own games; today's jackpot beside the curve, and the screen's last draw, with its source and "as of".
 4. **Signed-in tickets checked against California's draws.**
    - ADR 0007's check and its tests; the Keycloak audience and group;
    - `tickets`, `ticket_counts`, `ticket_results`; the ticket routes;
@@ -446,21 +457,22 @@ In the shell, with scripts off, in every embed, and above the numbers:
 
 - **ADR 0006, item 4, and ADR 0020, decision 1:** in both compose files:
   - `SERVICES` gains `lottery=lottery@http://lottery:8080`;
-  - `PUBLIC_READS` gains slice 1's five patterns, and slice 3's `lottery=/games/*/draws`.
+  - `PUBLIC_READS` gains slice 1's five patterns, and slice 3's `lottery=/current`, then `lottery=/games/*/draws` (revision 2026-12-31, #201).
 - **ADR 0009:** the restore drill signs in as the copy's `SVC_LOTTERY_APP`:
   - it reads `rule_versions`, and from slice 3 updates `feed_state` and adds a jackpot within a rolled-back transaction (revision 2026-12-31, #201);
   - it's refused a write to `tiers` and to `schema_migrations`, and from slice 3 a delete of a jackpot.
 
   The fingerprint covers the schema with no change (`_admin/038`). As for quake watch, the first drill after the deploy needs a nightly dump taken after it.
-- **ADR 0010:** the lottery calculator's 3 sessions, 2 for requests and 1 for the job, in two pools (as the Python revision says). With it, the services built cap at 10 of Phase 2's planned 12.
+- **ADR 0010:** the lottery calculator's 3 sessions, 2 for requests and 1 for the job, in two pools (as the Python revision says). With it, the services built cap at 10 of Phase 2's planned 12. Slice 3's job measured the two pools together: at most 3 sessions (revision 2026-12-31, #201).
 - **ADR 0021:**
   - **New York's row in the terms table: considered and dropped.** Its terms' clause against automated access was left unconfirmed, with no request sent, so nothing is fetched from data.ny.gov.
-  - **California's row:** the stopgap, behind its switch, off by default, recorded as against the terms (§12, §16). Its JSON's shape, and robots.txt again, are recorded by slice 3's spike, with the date.
+  - **California's row:** the stopgap, behind its switch, off by default, recorded as against the terms (§12, §16). Its JSON's shape, and robots.txt again, were recorded by slice 3's spike, 2026-12-31.
+  - **A fixed hour for a daily job,** counted from its last try (revision 2026-12-31, #201).
   - **The lottery's 36 hours:** no good fetch in 36 hours, while the switch is on.
   - **The stopgap stops at its first refusal, block or failed validation:** stricter than ADR 0021's retry of a 429 and its alarm at the third failed validation.
   - **The egress allow list comes before the switch is first turned on,** though the stopgap is the second outside source, not the third.
   - **The lottery deletes no draws.**
-- **ADR 0022:** `backup-age.sh` checks the lottery's data as it does quake watch's, with three values in place of two: the age, the stop, and the unmatched tickets.
+- **ADR 0022:** `backup-age.sh` checks the lottery's data as it does quake watch's, with the switch, the age and the stop in place of its two values, and from slice 4 the unmatched tickets (revision 2026-12-31, #201).
 
 ## Evidence
 
@@ -509,7 +521,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
   - **What the rate does to that best** (revision 2026-12-30, ADR 0026): $1.17 at 2%, $1.02 at 3%, 89 cents at 4%, 79 at 5%, 75 at 5.5% and 71 at 6%. On 2026-12-30 the published cash values were 42.0% of Powerball's advertised jackpot ($61.3 of $146 million) and 41.2% of Mega Millions' ($45.3 of $110 million), which are rates of 5.5% and 5.7%.
   - **Mega Millions' return** (revision 2026-12-30, ADR 0026), at 5%, single, no other income: with estimated sales, 40 cents a dollar after tax at $1 billion and 56 at $2 billion. It never pays back, before or after tax, at any jackpot the routes take: the most is 88 cents before tax and 62 after, near $2.8 billion.
 - **2027's tax tables** (revision 2026-12-31, #201), read that day in Rev. Proc. 2026-35 and in the IRS's news release IR-2026-133, which agree: every bracket starts 3.2% higher than 2026's, and the standard deductions are 3.1% higher. Every return, break-even and rate above is the same at the precision shown; a $1 billion jackpot's cash owes $1,613 less, single.
-- **Not established:** California's JSON: its endpoints, fields, formats, sizes and headers. Nothing was read from calottery.com; slice 3's spike reads them.
+- **Not established:** how far back California's past draws go; what its JSON says between a draw and the next jackpot; and whether a page of one draw, which the job asks for, is answered as the page of two the spike read (revision 2026-12-31, #201).
 
 ## Consequences
 
@@ -525,8 +537,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 
 ## Open
 
-- **California's JSON:** its shape, read by slice 3's spike.
-- **Whether California's published payouts feed the expected value,** once their shape is known. Until then, it uses the national amounts.
+- **Whether California's published payouts feed the expected value.** Until then, it uses the national amounts.
 - **The stopgap's stored data once the switch is off for good:** whether its rows, and the ticket results drawn from them, are kept or removed.
 - **Permission or a feed from California** (the plan's correct fix): on the day permission is refused or a feed is granted, the switch goes off.
 - **LottoReport's consent:** it states no terms. The service stores only numbers fitted to its figures, and credits it; whether to ask as well is open (revision 2026-12-29, #201).
