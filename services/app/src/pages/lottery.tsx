@@ -36,7 +36,7 @@ import "../lottery/lottery.css";
 // in an effect, so the first render matches the file.
 export const title = "Lottery calculator";
 export const description =
-  "What a dollar spent on Powerball or Mega Millions gives back on average, after tax, and why a bigger jackpot helps less than it seems. For demonstration and entertainment purposes only.";
+  "What a dollar spent on Powerball or Mega Millions gives back on average, after tax, and why a bigger jackpot helps less than it seems. For entertainment, educational and demonstration purposes only.";
 
 const TYPING_MS = 400;
 const SLOW_MS = 5_000;
@@ -236,8 +236,10 @@ export function Lottery() {
   );
 }
 
-// ADR 0025, section 7's notice, whole, above the numbers, with the helpline
-// as its last paragraph: in the file, with scripts off, and in an embed.
+// ADR 0025, section 7's notice, above the numbers, with the helpline as its
+// last paragraph: in the file, with scripts off, and in an embed. What else a
+// visitor should know stands where it applies: the prize table's caption, the
+// option's hint, and what the numbers assume.
 function Notice() {
   return (
     <div class="notice-disclaimer" id="lottery-notice">

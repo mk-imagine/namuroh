@@ -33,15 +33,19 @@ export function Assume({ answers, withIncome, year, busy }: { answers: Answers; 
           <strong>Picks aren't random.</strong> Some numbers are picked more than others, so real jackpots are shared more often than this says.
         </li>
         <li>
-          <strong>The tax</strong> is {v.tax_year}'s federal income tax, for{" "}
+          <strong>The tax</strong> is {v.tax_year}'s federal income tax only, for{" "}
           {v.filing === "joint" ? "a married couple filing jointly" : "one person filing alone"},{" "}
-          {withIncome ? "on top of the other income you gave" : "with no other income"}. Losing tickets aren't deducted.
+          {withIncome ? "on top of the other income you gave" : "with no other income"}. California doesn't tax California Lottery prizes.
+          Losing tickets aren't deducted.
           {past && (
             <span id="lottery-tax-over"> {v.tax_year} is over, and {year}'s tax isn't entered here yet.</span>
           )}
         </li>
         <li>
           <strong>The rules</strong> are {v.name}'s since {dayText(v.first_draw)}, from its official group rules, read {dayText(rules.read_on)}.
+        </li>
+        <li>
+          <strong>This site</strong> isn't affiliated with any lottery, and the lotteries' official rules and results control.
         </li>
       </ul>
     </section>

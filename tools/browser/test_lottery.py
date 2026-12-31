@@ -33,13 +33,7 @@ REQUESTS = {
 
 # ADR 0025, section 7, and ADR 0026, section 5: decided word for word, so
 # they're written out here again, not read from the app.
-NOTICE = (
-    "For demonstration and entertainment purposes only. Not financial, tax or legal advice. Not affiliated with, "
-    "endorsed by or connected to any lottery; their official rules and results control. Prizes shown are the national "
-    "fixed amounts: California pays prize tiers 2–9 from a pool, so its prizes differ, and doesn't sell Power Play. "
-    "Taxes are estimates of 2026 federal income tax only; California doesn't tax California Lottery prizes. Ticket "
-    "numbers and saved choices are not considered secure in any way."
-)
+NOTICE = "For entertainment, educational and demonstration purposes only. This is not financial advice."
 HELPLINE = (
     "If gambling is a problem for you or someone you know, free and confidential help is available: call "
     "1-800-GAMBLER, or text SUPPORT to 53342 (California's Office of Problem Gambling)."
@@ -125,8 +119,8 @@ def test_with_scripts_off(browser: Browser):  # noqa: F811
     assert page.inner_text("h1") == "Why a lottery ticket loses money"
     notice = page.locator("#lottery-notice")
     assert notice.is_visible()
-    assert " ".join(notice.locator("p").first.text_content().split()) == f"Notice {NOTICE}"
-    assert " ".join(page.text_content("#lottery-helpline").split()) == HELPLINE
+    said = [" ".join(p.split()) for p in notice.locator("p").all_text_contents()]
+    assert said == [f"Notice {NOTICE}", HELPLINE], said
     assert page.get_attribute("#lottery-helpline a", "href") == "tel:+18004262537"
     assert page.inner_text("#lottery-helpline a") == "1-800-GAMBLER"
     assert "JavaScript, which is off" in page.inner_text("#lottery-noscript") and page.is_visible("#lottery-noscript")
@@ -143,6 +137,23 @@ def test_with_scripts_off(browser: Browser):  # noqa: F811
     assert order == ["lottery-title", "lottery-notice", "lottery-answer", "lottery-form", "lottery-curve", "lottery-tiers",
                      "lottery-payout", "lottery-assume"], order
     assert asked == []
+    page.context.close()
+
+
+def test_what_the_notice_leaves_out_stands_once(browser: Browser):  # noqa: F811
+    """ADR 0025, section 7: the notice is short, and each fact it leaves out
+    stands where it applies, with scripts off too, and nowhere else."""
+    page, _, _ = visit(browser, java_script_enabled=False)
+    page.goto(f"{SITE}/lottery")
+    whole = " ".join(page.inner_text("#lottery").split())
+    for place, fact in (
+        ("#lottery-tiers caption", "In California, every prize but the jackpot comes from a pool, so it differs."),
+        ("#lottery-assume", "2026's federal income tax only"),
+        ("#lottery-assume", "California doesn't tax California Lottery prizes."),
+        ("#lottery-assume li:last-child", "This site isn't affiliated with any lottery, and the lotteries' official rules and results control."),
+    ):
+        assert fact in " ".join(page.inner_text(place).split()), f"{place} doesn't say: {fact}"
+        assert whole.count(fact) == 1, f"said {whole.count(fact)} times: {fact}"
     page.context.close()
 
 

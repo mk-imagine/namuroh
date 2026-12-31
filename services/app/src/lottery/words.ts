@@ -7,8 +7,7 @@ import { at } from "./plot.ts";
 
 // ADR 0025, section 7, word for word; and ADR 0026, section 5, whose number
 // and wording are the Office of Problem Gambling's (services/lottery/README.md).
-export const NOTICE =
-  "For demonstration and entertainment purposes only. Not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery; their official rules and results control. Prizes shown are the national fixed amounts: California pays prize tiers 2–9 from a pool, so its prizes differ, and doesn't sell Power Play. Taxes are estimates of 2026 federal income tax only; California doesn't tax California Lottery prizes. Ticket numbers and saved choices are not considered secure in any way.";
+export const NOTICE = "For entertainment, educational and demonstration purposes only. This is not financial advice.";
 export const HELPLINE = {
   before: "If gambling is a problem for you or someone you know, free and confidential help is available: call ",
   number: "1-800-GAMBLER",
