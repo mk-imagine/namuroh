@@ -5,7 +5,7 @@
 #   lint          exhaustruct on the contract types whoami builds (ADR 0008)
 #   test-db       the database tests' binary, run by test-db.sh
 #   build, the last (default) stage: the service
-FROM golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS tools
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tools
 RUN --mount=type=cache,target=/root/go/pkg/mod go install github.com/atombender/go-jsonschema@v0.24.1
 # exhaustruct 4.0.0, with two workarounds:
 # - it pins golang.org/x/tools 0.35.0, which can't read Go 1.27's package data
