@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The California Lottery's draw game answer, the part the lottery calculator reads",
+  "description": "Checked before anything is written: an answer that breaks it is refused whole, and stops the stopgap (ADR 0025, section 5). Open, like the contracts: fields not named here are ignored. Written from the seven answers the spike read on 2026-12-31. A jackpot or a cash value that is null or 0 is not a break: the next draw's isn't in yet, or the game has none.",
+  "type": "object",
+  "required": ["DrawGameId", "Name", "NextDraw", "MostRecentDraw"],
+  "properties": {
+    "DrawGameId": { "type": "integer", "minimum": 1, "maximum": 999 },
+    "Name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "NextDraw": {
+      "type": "object",
+      "required": ["DrawNumber", "DrawDate", "DrawCloseDateTime", "JackpotAmount", "EstimatedCashValue"],
+      "properties": {
+        "DrawNumber": { "type": "integer", "minimum": 0, "maximum": 999999999 },
+        "DrawDate": {
+          "description": "The draw's day, in California, with a time that means nothing and no zone. 0001-01-01 when there is no next draw.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+        },
+        "DrawCloseDateTime": {
+          "description": "When California stops selling tickets for the draw, in Pacific time, with no zone. Null when there is no next draw.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$"
+        },
+        "JackpotAmount": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000000000 },
+        "EstimatedCashValue": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000000000 }
+      }
+    },
+    "MostRecentDraw": {
+      "description": "Checked against the rules in force, so new rules that no migration has entered are caught, and not stored. Its numbers are an object keyed from 0 or 1, not an array, each number a string. Empty is allowed: the results may not be in yet.",
+      "type": "object",
+      "required": ["DrawDate", "WinningNumbers"],
+      "properties": {
+        "DrawDate": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T[0-9]{2}:[0-9]{2}:[0-9]{2}$" },
+        "WinningNumbers": {
+          "type": "object",
+          "maxProperties": 10,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["Number", "IsSpecial"],
+            "properties": {
+              "Number": { "type": "string", "pattern": "^[0-9]{1,3}$" },
+              "IsSpecial": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

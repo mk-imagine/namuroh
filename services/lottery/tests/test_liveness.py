@@ -34,5 +34,20 @@ def test_the_probe_follows_the_api(capfd: pytest.CaptureFixture[str]) -> None:
     assert capfd.readouterr() == ("", "")
 
 
+def test_a_path_of_the_services_own() -> None:
+    line: str | None = None
+    server = liveness.start(lambda: False, ("127.0.0.1", 0), {"/feed": lambda: line})
+    address = ("127.0.0.1", int(server.server_address[1]))
+    try:
+        assert get(address[1], "/feed") == 503 and liveness.ask("/feed", address) is None
+        line = "on 13.4 0"
+        assert liveness.ask("/feed", address) == line   # whether or not the API listens
+        assert get(address[1], "/") == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert liveness.ask("/feed", address) is None
+
+
 def test_the_probe_is_on_the_loopback_alone() -> None:
     assert liveness.ADDRESS[0] == "127.0.0.1"

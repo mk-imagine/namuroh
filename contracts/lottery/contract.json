@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "lottery calculator",
-  "description": "The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, and what a play returns on average under them. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
+  "description": "The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, what a play returns on average under them, and the current jackpots. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
   "$defs": {
     "GameId": {
       "description": "A game's ID, as in its path: lowercase letters, digits and hyphens.",
@@ -260,6 +260,36 @@
         "tiers": { "type": "array", "items": { "$ref": "#/$defs/ValueTier" }, "minItems": 1, "maxItems": 12, "description": "By rank, the jackpot first. Its return counts the sharing." },
         "set_prizes": { "$ref": "#/$defs/Return", "description": "Every tier's below the jackpot, together." },
         "total": { "$ref": "#/$defs/Return", "description": "The jackpot's and the set prizes', together." }
+      }
+    },
+    "CurrentGame": {
+      "description": "A game's coming draw: its advertised jackpot, and what a play returns on average at it, as GET /games/{game}/value computes it for that jackpot and cash value, with every other parameter at its default: no option, and one person filing single with no other income.",
+      "type": "object",
+      "required": ["game", "name", "price", "prizes_apply", "tax_year", "tickets", "jackpot", "cash", "draw_date", "closes_at", "as_of", "small", "jackpot_part", "total"],
+      "properties": {
+        "game": { "$ref": "#/$defs/GameId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "price": { "type": "integer", "minimum": 1, "maximum": 10000000000, "description": "A play's price, in dollars." },
+        "prizes_apply": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Where the set prizes used hold, to show beside them: outside California.", "examples": ["outside California"] },
+        "tax_year": { "type": "integer", "minimum": 1900, "maximum": 9999, "description": "The year whose federal tax brackets were used." },
+        "tickets": { "type": "integer", "minimum": 0, "maximum": 2000000000, "description": "The other tickets in the draw, estimated from past sales at the jackpot." },
+        "jackpot": { "$ref": "#/$defs/Jackpot" },
+        "cash": { "$ref": "#/$defs/Cash", "description": "The whole jackpot's cash value, in dollars, before tax, as the source gives it." },
+        "draw_date": { "type": "string", "format": "date", "description": "The draw's day, in California." },
+        "closes_at": { "type": "string", "format": "date-time", "description": "When California stops selling tickets for the draw. Once it's past, the next jackpot isn't in yet." },
+        "as_of": { "type": "string", "format": "date-time", "description": "When the jackpot was read from the source, which is asked once a day. It's old when this is more than 36 hours ago." },
+        "small": { "$ref": "#/$defs/Return", "description": "Every prize's below the jackpot, together." },
+        "jackpot_part": { "$ref": "#/$defs/Return", "description": "The jackpot's, counting the sharing." },
+        "total": { "$ref": "#/$defs/Return", "description": "Both, together." }
+      }
+    },
+    "Current": {
+      "description": "The games' current jackpots, and what a play returns at each. From GET /current.",
+      "type": "object",
+      "required": ["source", "games"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Where the jackpots come from, to show beside them.", "examples": ["California Lottery"] },
+        "games": { "type": "array", "items": { "$ref": "#/$defs/CurrentGame" }, "maxItems": 100, "description": "Ordered by name. A game is absent before its first jackpot is read, and while the rules in force on its draw's day have no sales model, as after a change of rules: with the other tickets unknown, its return would be too high. Every game is absent when the service reads no jackpots." }
       }
     },
     "CurvePoint": {

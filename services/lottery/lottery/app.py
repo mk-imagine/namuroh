@@ -15,14 +15,16 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from namuroh import web
+from namuroh import log, web
 from namuroh.check import BadRequest, Contract
 
 from . import annuity, contract, odds, tax, value
+from .clock import written
+from .db import Jackpot
 from .rules import Option, Rules, Tier, Version
 
 CONTRACT_FILE = Path(__file__).with_name("contract.json")
-# The answers change only with the rules.
+# The answers change only with the rules, and the current jackpots once a day.
 CACHED = {"Cache-Control": "public, max-age=300"}
 # But a cache keeps an answer beside its request's address, and a visitor's
 # other income is in that address (ADR 0026, section 2).
@@ -30,6 +32,8 @@ NOT_CACHED = {"Cache-Control": "no-store"}
 # California pays every tier below the jackpot from a pool, so the rules'
 # national fixed prizes hold elsewhere (ADR 0025, sections 1 and 3).
 PRIZES_APPLY = "outside California"
+# Where GET /current's jackpots come from, to show beside them.
+SOURCE = "California Lottery"
 # Whether California sells each option (ADR 0025, section 1). One that isn't
 # here hasn't been confirmed.
 SOLD_IN_CALIFORNIA = {
@@ -138,6 +142,21 @@ def value_answer(play: value.Play, q: contract.ValueQuery) -> contract.Value:
         set_prizes=returns(got.set_prizes, got.price), total=returns(got.total, got.price))
 
 
+def current_game(play: value.Play, j: Jackpot) -> contract.CurrentGame | None:
+    """A card's figures: value_answer's own, at the draw's jackpot and cash
+    value. None under rules with no sales model: with no other tickets the
+    return is too high, and a card has no tickets_from to say so."""
+    v = play.version
+    got = value.value(play, j.jackpot, j.cash)
+    if got.others.tickets_from == "none":
+        return None
+    return contract.CurrentGame(
+        game=v.game_id, name=v.name, price=got.price, prizes_apply=PRIZES_APPLY, tax_year=got.tax_year,
+        tickets=got.others.tickets, jackpot=j.jackpot, cash=j.cash, draw_date=j.draw_date.isoformat(),
+        closes_at=written(j.closes_ms), as_of=written(j.fetched_ms), small=returns(got.set_prizes, got.price),
+        jackpot_part=returns(got.jackpot_value, got.price), total=returns(got.total, got.price))
+
+
 def curve_answer(play: value.Play, q: contract.CurveQuery, low: int, high: int) -> contract.Curve:
     v = play.version
     got = value.curve(play, low, high, defaulted(q.points))
@@ -202,15 +221,43 @@ def no_rules() -> Response:
     return web.error(404, "no such game, or no rules entered for that day")
 
 
+def no_jackpots() -> tuple[Jackpot, ...]:
+    return ()
+
+
 class Api:
-    def __init__(self, rules: Callable[[], Rules], today: Callable[[], str] = today) -> None:
+    def __init__(self, rules: Callable[[], Rules], jackpots: Callable[[], tuple[Jackpot, ...] | None] = no_jackpots,
+                 today: Callable[[], str] = today) -> None:
         self.rules = rules
+        self.jackpots = jackpots   # None while the table hasn't been read
         self.today = today
         self.contract = Contract(CONTRACT_FILE)
+        self.left_out: set[int] = set()   # versions logged by list_current, once each
 
     async def list_games(self, request: Request) -> Response:
         in_force = self.rules().games(self.today())
         return web.answer(contract.Games(games=[summary(v) for v in in_force]), headers=CACHED)
+
+    async def list_current(self, request: Request) -> Response:
+        """Each game's current jackpot, valued as GET /games/{game}/value
+        values it by default, under the rules in force on the draw's day."""
+        jackpots = self.jackpots()
+        if jackpots is None:   # not an empty list, which a cache would keep
+            return web.error(503, "the database is unavailable")
+        games = []
+        for j in jackpots:
+            version = self.in_force(j.game_id, j.draw_date.isoformat())
+            if version is None:
+                continue
+            shown = current_game(self.play(version, contract.ValueQuery(jackpot=j.jackpot, cash=j.cash)), j)
+            if shown is not None:
+                games.append(shown)
+            elif version.version_id not in self.left_out:
+                self.left_out.add(version.version_id)
+                log.warn("a game has no current jackpot until its rules have a sales model", game=version.game_id,
+                         first_draw=version.first_draw.isoformat())
+        games.sort(key=lambda g: g.name)
+        return web.answer(contract.Current(source=SOURCE, games=games), headers=CACHED)
 
     async def get_game(self, request: Request) -> Response:
         game_id, q = self.asked(request, contract.GameQuery)
@@ -266,6 +313,7 @@ class Api:
 
     def application(self) -> Starlette:
         return web.application([
+            Route("/current", web.guarded(self.list_current), methods=["GET"]),
             Route("/games", web.guarded(self.list_games), methods=["GET"]),
             Route("/games/{game}", web.guarded(self.get_game), methods=["GET"]),
             Route("/games/{game}/value", web.guarded(self.get_value), methods=["GET"]),

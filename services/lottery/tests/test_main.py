@@ -11,6 +11,8 @@ import textwrap
 import time
 from pathlib import Path
 
+import pytest
+
 ENV = {"DB_DSN": "127.0.0.1:1/NONE", "DB_USER": "svc_lottery_app", "DB_PASSWORD": "SECRET", "DB_SCHEMA": "svc_lottery"}
 
 
@@ -50,6 +52,18 @@ def test_a_wrong_setting_exits_2() -> None:
     assert [(x["level"], x["msg"], x["why"]) for x in lines] == [("ERROR", "configuration", "DB_SCHEMA must be set")]
 
 
+@pytest.mark.parametrize("args, code, says", [
+    (["feed-status"], 1, "the service doesn't answer"),
+    (["feed-clear"], 1, "not cleared: "),
+    (["feed-stop"], 2, "usage:"),
+    (["feed-clear", "now"], 2, "usage:"),
+])
+def test_a_command_that_cant(args: list[str], code: int, says: str) -> None:
+    p = start(["-m", "lottery", *args], ENV)
+    out, err = p.communicate(timeout=20)
+    assert p.returncode == code and says in err and "SECRET" not in out + err
+
+
 def test_no_database_is_not_listening_and_a_signal_stops_it() -> None:
     p = start(["-m", "lottery"], ENV)
     time.sleep(1.5)
@@ -65,6 +79,8 @@ SERVES = """
     import asyncio, sys
     import rows
     from lottery.__main__ import run
+    from lottery.job import Job
+    from lottery.rules import Cache
     from namuroh import log
     log.take_over()
     async def fails():
@@ -73,7 +89,8 @@ SERVES = """
         asyncio.create_task(fails())   # which no one awaits
         await asyncio.sleep({delay})
         return rows.tables({changes})
-    sys.exit(asyncio.run(run(read, within={within})))
+    cache = Cache(read)
+    sys.exit(asyncio.run(run(cache, Job(None, lambda: cache.rules, None), within={within})))
 """
 
 
@@ -102,6 +119,9 @@ def test_it_listens_once_it_has_the_rules_and_stops_on_a_signal() -> None:
         assert ask(8080, b"NOT HTTP\r\n\r\n").startswith(b"HTTP/1.1 400 ")
         got = ask(8080, b"GET /games HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
         assert got.startswith(b"HTTP/1.1 200 ")
+        # Its own command beside it, in a process of its own.
+        status = subprocess.run([sys.executable, "-P", "-m", "lottery", "feed-status"], capture_output=True, text=True)
+        assert (status.returncode, status.stdout, status.stderr) == (0, "off 0 0\n", "")
     finally:
         p.send_signal(signal.SIGTERM)
     code, lines = end(p)
