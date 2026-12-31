@@ -80,6 +80,8 @@ The figures are facts restated, never text or charts copied. Each version's own 
 
 The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches nothing:** every figure is entered by hand.
 
+The helpline in the screen's notice (ADR 0026) is from [California's Office of Problem Gambling](https://www.cdph.ca.gov/Programs/OPG/Pages/opg-landing.aspx), read 2026-12-30: "Text 'SUPPORT' to 53342 or call 1-800-GAMBLER", with "free and confidential support".
+
 ## Files
 
 - `namuroh/`: what every Python service shares (ADR 0008): requests checked against the contract at runtime, the error shape and the refusals, the settings, a pool and its retry, the log, the probe, the event loop's watch. Its `__init__.py` says which file holds what. It moves to `libs/python/` when a second service needs it.
