@@ -1,5 +1,6 @@
 """Every service is locked down (#251, ADR 0011), in production's compose
-file and in the local stack's.
+file and in the local stack's; and in production's, each takes only its own
+runtime secret (ADR 0002, ADR 0013).
 
   hardening.py RELEASE_JSON LOCAL_JSON
 
@@ -14,26 +15,36 @@ Each service in either file must set
                                             from a setuid program or a
                                             file capability
 unless EXCEPTIONS below excuses it, with the reason. A service in both
-files must set the same values for these and for tmpfs, so the local
-stack's tests run production's settings; and the gateway the same SERVICES
-and PUBLIC_READS, so what the browser test finds public is what production
-makes public. An exception for a service the file doesn't have, or for a
-setting the service sets after all, is refused too, so the list stays short
-and true. Exit 1 prints each problem on stderr. Not one of the deployer's
-own files: CI runs it, through check-release.sh. Standard library only.
+files must set the same values for these, for tmpfs and for mem_limit, so
+the local stack's tests run production's settings; and the gateway the same
+SERVICES and PUBLIC_READS, so what the browser test finds public is what
+production makes public.
+
+In production's file, service X may take db-svc-X-runtime, its runtime
+user's password, and no other secret unless SECRETS below names it, with
+the reason: a new service that signs in as its own runtime user needs no
+entry. Any other database secret, a schema owner's among them, is for a
+one-off job (profile deploy) alone, whatever SECRETS says.
+
+An exception for a service the file doesn't have, for a setting the service
+sets after all, or for a secret it doesn't take, is refused too, so both
+lists stay short and true. Exit 1 prints each problem on stderr. Not one of
+the deployer's own files: CI runs it, through check-release.sh. Standard
+library only.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 RELEASE = "deploy/release/compose.yaml"
 LOCAL = "compose.yaml"
 REQUIRED = ("read_only", "cap_drop", "security_opt")
 # Compared between the two files, for a service both run.
-SAME = (*REQUIRED, "tmpfs")
+SAME = (*REQUIRED, "tmpfs", "mem_limit")
 # And in a service's environment: what the web reaches, and what of it with
 # no session.
 SAME_ENVIRONMENT = {"gateway": ("SERVICES", "PUBLIC_READS")}
@@ -50,6 +61,21 @@ EXCEPTIONS: dict[str, dict[str, tuple[frozenset[str], str]]] = {
                " sockets throughout its own folders, and each run starts from empty anyway. Production's"
                " database is Autonomous Database, in no container."),
     },
+}
+
+# What a service in production's file takes besides its own runtime secret:
+# service -> (the secrets, * matching any run of characters, why).
+SECRETS: dict[str, tuple[tuple[str, ...], str]] = {
+    "migrate": (("db-*",),
+                "The migrations sign in as ADMIN and as each schema's owner, and set every database user's"
+                " password (ADR 0003)."),
+    "keycloak-owner": (("db-svc-keycloak-owner", "keycloak-bootstrap-admin"),
+                       "Keycloak's owner run creates and changes its tables, and its first admin (ADR 0004)."),
+    "keycloak-config": (("keycloak-bootstrap-admin", "keycloak-client-gateway"),
+                        "It signs in to Keycloak as the admin and sets the gateway's client secret (ADR 0004)."),
+    "redis": (("redis-gateway",), "The password it asks the gateway for (ADR 0006)."),
+    "gateway": (("keycloak-client-gateway", "redis-gateway"),
+                "It signs in to Keycloak as its client, and to Redis (ADR 0006)."),
 }
 
 
@@ -83,7 +109,33 @@ def compared(name: str, svc: dict) -> dict:
     return {s: same(svc.get(s)) for s in SAME} | {s: env.get(s) for s in SAME_ENVIRONMENT.get(name, ())}
 
 
-def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS) -> list[str]:
+def check_secrets(services: dict, excused: dict = SECRETS) -> list[str]:
+    """Each service in production's file takes only its own runtime secret,
+    or what SECRETS names."""
+    problems: list[str] = []
+    bad = problems.append
+    for name, svc in sorted(services.items()):
+        own = f"db-svc-{name}-runtime"
+        taken = sorted({s.get("source") for s in svc.get("secrets") or []})
+        patterns, _ = excused.get(name, ((), ""))
+        for secret in taken:
+            if secret == own:
+                continue
+            if not any(fnmatchcase(secret, p) for p in patterns):
+                bad(f"{RELEASE}: service {name} takes secret {secret}: a service takes only its own runtime"
+                    f" secret, {own}; or name it in hardening.py's SECRETS, with the reason")
+            elif secret.startswith("db-") and "deploy" not in (svc.get("profiles") or []):
+                bad(f"{RELEASE}: service {name} takes secret {secret}, which only a one-off job"
+                    " (profile deploy) may")
+        for p in patterns:
+            if not any(fnmatchcase(secret, p) for secret in taken):
+                bad(f"{RELEASE}: service {name} takes no secret {p}: remove it from hardening.py's SECRETS")
+    for name in sorted(set(excused) - set(services)):
+        bad(f"{RELEASE}: hardening.py's SECRETS names service {name}, which the file doesn't have")
+    return problems
+
+
+def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS, secrets: dict = SECRETS) -> list[str]:
     """files maps each file's name (RELEASE, LOCAL) to its rendering."""
     problems: list[str] = []
     bad = problems.append
@@ -104,6 +156,7 @@ def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS) -> list[str]:
 
     release = (files.get(RELEASE) or {}).get("services") or {}
     local = (files.get(LOCAL) or {}).get("services") or {}
+    problems += check_secrets(release, secrets)
     for svc_name in sorted(set(release) & set(local)):
         ours, theirs = compared(svc_name, local[svc_name]), compared(svc_name, release[svc_name])
         for setting in ours:
