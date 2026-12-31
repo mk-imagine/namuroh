@@ -27,7 +27,7 @@
 # it is outside the mount, so two builds can unpack the same crate together
 # and fail. The deps stage fetches the crates into its own layer instead,
 # and the tools stage into its own.
-FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS tools
+FROM rust:1.100-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS tools
 RUN rustup component add rustfmt
 WORKDIR /tools
 COPY gen/Cargo.toml gen/Cargo.lock ./
@@ -42,7 +42,7 @@ RUN mkdir -p /gen/src && quakes-gen /contract/contract.json /gen/src/contract.rs
 FROM scratch AS gen-out
 COPY --from=gen /gen/ /
 
-FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS deps
+FROM rust:1.100-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS deps
 RUN rustup component add clippy rustfmt
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
