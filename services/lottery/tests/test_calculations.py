@@ -1,4 +1,4 @@
-"""The three calculations' routes (lottery.app) over 2026's figures: each
+"""The three calculations' routes (lottery.app) over figures.py's: each
 answer valid against the contract, ADR 0025's own results through them, what
 an answer assumes, and that no query value, other income above all, reaches a
 log line or a refusal."""
@@ -49,7 +49,8 @@ def test_the_value_of_a_play() -> None:
     # is missing from it but other income.
     assert got == {
         "game": "powerball", "name": "Powerball", "first_draw": "2021-08-23", "prizes_apply": "outside California",
-        "jackpot": 1_000_000_000, "cash_from": "computed", "rate": 5, "price": 2, "tax_year": 2026, "filing": "single",
+        "jackpot": 1_000_000_000, "cash_from": "computed", "rate": 5, "price": 2,
+        "tax_year": figures.YEAR, "filing": "single",
         "tickets": 45_000_000, "tickets_from": "estimated", "tickets_low": 34_200_000, "tickets_high": 62_600_000,
         "fitted_from": "2025-01-01", "fitted_to": "2026-12-26", "fitted_jackpot_max": 1_800_000_000}
     assert per_dollar(total) == ("0.88", "0.60")
@@ -148,7 +149,7 @@ def test_the_curve() -> None:
     assert 1_213_000_000 < even < 1_215_000_000   # ADR 0025: about $1.214 billion
     assert got == {   # no break-even after tax
         "game": "powerball", "name": "Powerball", "first_draw": "2021-08-23", "prizes_apply": "outside California",
-        "rate": 5, "price": 2, "tax_year": 2026, "filing": "single", "tickets_from": "estimated",
+        "rate": 5, "price": 2, "tax_year": figures.YEAR, "filing": "single", "tickets_from": "estimated",
         "fitted_from": "2025-01-01", "fitted_to": "2026-12-26", "fitted_jackpot_max": 1_800_000_000}
     assert (len(points), points[0]["jackpot"], points[-1]["jackpot"]) == (50, 20_000_000, 2_000_000_000)
     assert per_dollar(points[-1]) == ("1.18", "0.79")
@@ -185,7 +186,7 @@ def test_a_payout_with_a_computed_cash_value() -> None:
     assert got.pop("cash") == cash["gross"] == get("value", "jackpot=1000000000")["cash"]
     assert got == {   # and no equal rate: it would only give 5% back
         "game": "powerball", "name": "Powerball", "first_draw": "2021-08-23", "jackpot": 1_000_000_000,
-        "cash_from": "computed", "winners": 1, "rate": 5, "tax_year": 2026, "filing": "single"}
+        "cash_from": "computed", "winners": 1, "rate": 5, "tax_year": figures.YEAR, "filing": "single"}
     assert yearly["present_value"] == cash["gross"] and yearly["gross"] == 1_000_000_000
     # The first is 1.505% of the jackpot, and what the rounding leaves, under
     # $30,000 (ADR 0025, section 3).
