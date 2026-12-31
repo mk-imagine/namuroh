@@ -316,8 +316,8 @@ services:
 
   # The lottery calculator (Stage 4), Python's first service (ADR 0025): the
   # games' rules, entered by migration, read before it listens and every 10
-  # minutes after. In no release yet, and the gateway has no route to it, so
-  # only the stack's own network reaches it.
+  # minutes after, and what a play returns under them. Its five GETs are
+  # public (PUBLIC_READS on the gateway), and it serves nothing else.
   lottery:
     <<: *locked
     build:
@@ -332,6 +332,9 @@ services:
       DB_PASSWORD_FILE: /run/secrets/svc_lottery_app_password
       DB_SCHEMA: svc_lottery
     secrets: [svc_lottery_app_password]
+    # Five times the most it was seen to use (services/lottery/README.md), so
+    # a fault in one public service can't take the others' memory.
+    mem_limit: 256m
     healthcheck:
       # Its loopback-only liveness listener, unlogged (namuroh/liveness.py).
       # Each check starts an interpreter, so once it's up, every 30 s; until
@@ -470,10 +473,12 @@ services:
       CLIENT_SECRET_FILE: /run/secrets/kc_gateway_secret
       REDIS_URL: redis://gateway@redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis_gateway_password
-      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080
-      # Forwarded with no token, signed in or not: published pages, and the
-      # quakes list.
-      PUBLIC_READS: pages=/published/*,quakes=/recent
+      SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080,lottery=lottery@http://lottery:8080
+      # Forwarded with no token, signed in or not: published pages, the
+      # quakes list, and the lottery's five reads. Each of those is named:
+      # /games/*/* would make public any route later added under a game
+      # (ADR 0025).
+      PUBLIC_READS: pages=/published/*,quakes=/recent,lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout
     secrets: [kc_gateway_secret, redis_gateway_password]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

@@ -1,5 +1,5 @@
 """The routes (contracts/lottery/, ADR 0025 section 4), all public: the
-gateway will forward them with no token, and the service reads none. Every
+gateway forwards them with no token, and the service reads none. Every
 other path and method answers 401 (namuroh.web). An answer is built from the
 generated types, so a changed contract fails the type check."""
 

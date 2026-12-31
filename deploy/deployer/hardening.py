@@ -15,11 +15,12 @@ Each service in either file must set
                                             file capability
 unless EXCEPTIONS below excuses it, with the reason. A service in both
 files must set the same values for these and for tmpfs, so the local
-stack's tests run production's settings. An exception for a service the
-file doesn't have, or for a setting the service sets after all, is refused
-too, so the list stays short and true. Exit 1 prints each problem on
-stderr. Not one of the deployer's own files: CI runs it, through
-check-release.sh. Standard library only.
+stack's tests run production's settings; and the gateway the same SERVICES
+and PUBLIC_READS, so what the browser test finds public is what production
+makes public. An exception for a service the file doesn't have, or for a
+setting the service sets after all, is refused too, so the list stays short
+and true. Exit 1 prints each problem on stderr. Not one of the deployer's
+own files: CI runs it, through check-release.sh. Standard library only.
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ LOCAL = "compose.yaml"
 REQUIRED = ("read_only", "cap_drop", "security_opt")
 # Compared between the two files, for a service both run.
 SAME = (*REQUIRED, "tmpfs")
+# And in a service's environment: what the web reaches, and what of it with
+# no session.
+SAME_ENVIRONMENT = {"gateway": ("SERVICES", "PUBLIC_READS")}
 NO_NEW_PRIVILEGES = "no-new-privileges:true"
 
 # Each file's services that can't take a setting: file -> service ->
@@ -73,6 +77,12 @@ def same(value):
     return sorted(value) if isinstance(value, list) else value
 
 
+def compared(name: str, svc: dict) -> dict:
+    """What a service both files run must set the same in each."""
+    env = svc.get("environment") or {}
+    return {s: same(svc.get(s)) for s in SAME} | {s: env.get(s) for s in SAME_ENVIRONMENT.get(name, ())}
+
+
 def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS) -> list[str]:
     """files maps each file's name (RELEASE, LOCAL) to its rendering."""
     problems: list[str] = []
@@ -95,11 +105,11 @@ def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS) -> list[str]:
     release = (files.get(RELEASE) or {}).get("services") or {}
     local = (files.get(LOCAL) or {}).get("services") or {}
     for svc_name in sorted(set(release) & set(local)):
-        for setting in SAME:
-            ours, theirs = same(local[svc_name].get(setting)), same(release[svc_name].get(setting))
-            if ours != theirs:
-                bad(f"service {svc_name}: {setting} is {json.dumps(theirs)} in {RELEASE} but"
-                    f" {json.dumps(ours)} in {LOCAL}: the local stack's tests must run production's settings")
+        ours, theirs = compared(svc_name, local[svc_name]), compared(svc_name, release[svc_name])
+        for setting in ours:
+            if ours[setting] != theirs[setting]:
+                bad(f"service {svc_name}: {setting} is {json.dumps(theirs[setting])} in {RELEASE} but"
+                    f" {json.dumps(ours[setting])} in {LOCAL}: the local stack's tests must run production's settings")
     return problems
 
 

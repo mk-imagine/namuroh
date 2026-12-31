@@ -13,7 +13,7 @@ info:
     prizes are the national fixed amounts: California pays every tier below
     the jackpot from a pool, so its prizes differ. The shapes are in
     contract.json (ADR 0008). Paths are as the service serves them; the
-    gateway will forward /api/lottery/{path} to them, with no token, signed
+    gateway forwards /api/lottery/{path} to them, with no token, signed
     in or not (PUBLIC_READS). Every other operation, when there is one, needs
     a token for the lottery audience (ADR 0007).
 security:

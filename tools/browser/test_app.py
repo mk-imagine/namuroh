@@ -1,9 +1,10 @@
 """The app's checks, signed out (ADR 0018, ADR 0019): pre-rendered files,
 published pages' files, hydration, headers, real 404s, the trailing-slash
 redirect, the admin shell, the split between the app and the gateway at
-Caddy, quake watch's screen (ADR 0024), the stylesheet, the seal and the
-favicons (ADR 0023), and what is compressed and what isn't (#259). Run by
-test.sh with test_browser.py's first part; its sign-ins are there.
+Caddy, the public reads, quake watch's screen (ADR 0024), the stylesheet,
+the seal and the favicons (ADR 0023), and what is compressed and what isn't
+(#259). Run by test.sh with test_browser.py's first part; its sign-ins are
+there.
 Environment: as test_browser.py's.
 """
 
@@ -298,6 +299,56 @@ def test_quakes_are_public_through_the_gateway(browser: Browser):
         r = ctx.request.fetch(f"{SITE}/api/quakes/recent", method=method, max_redirects=0,
                               headers={"Origin": SITE})
         assert r.status == 401 and r.json() == not_signed_in, (method, r.status, r.text())
+    ctx.close()
+
+
+def test_lottery_is_public_through_the_gateway(browser: Browser):
+    """The lottery's five reads are public (Stage 4, slice 1): the gateway
+    forwards each, query and all, with no session and no token. Every other
+    path of the service, and every other method, is the gateway's 401, signed
+    out: PUBLIC_READS names the five, never /games/*/* (ADR 0025)."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    api = f"{SITE}/api/lottery"
+    game = "/games/powerball"
+    reads = ("/games", game, f"{game}/value?jackpot=1000000000", f"{game}/curve", f"{game}/payout?jackpot=1000000000")
+    answers = {}
+    for path in reads:
+        r = ctx.request.get(f"{api}{path}", max_redirects=0)
+        assert r.status == 200 and r.headers["content-type"] == "application/json", (path, r.status, r.text())
+        assert r.headers["cache-control"] == "public, max-age=300", (path, r.headers)
+        assert "set-cookie" not in r.headers, (path, r.headers)
+        assert ctx.request.head(f"{api}{path}").status == 200, path
+        answers[path] = r.json()
+    games, rules, value, curve, payout = answers.values()
+    assert {g["game"] for g in games["games"]} == {"powerball", "mega-millions"}, games
+    assert [t["rank"] for t in rules["tiers"]] == list(range(1, 10)), rules
+    assert value["jackpot"] == payout["jackpot"] == 1_000_000_000, (value, payout)
+    # The query reaches the service whole.
+    r = ctx.request.get(f"{api}{game}/curve?min_jackpot=100000000&max_jackpot=900000000&points=3")
+    assert [p["jackpot"] for p in r.json()["points"]] == [100_000_000, 500_000_000, 900_000_000], r.text()
+    assert len(curve["points"]) == 50, curve
+
+    # An answer to a request with other income is for no cache to keep, and
+    # neither is a refusal: no-store reaches the browser as the service sent it.
+    for path in (f"{game}/value?jackpot=1000000000&income=50000", f"{game}/curve?income=50000",
+                 f"{game}/payout?jackpot=1000000000&income=50000"):
+        for r in (ctx.request.get(f"{api}{path}"), ctx.request.head(f"{api}{path}")):
+            assert r.status == 200 and r.headers["cache-control"] == "no-store", (path, r.status, r.headers)
+    for path, status in ((f"{game}/value?jackpot=1000000000&income=-1", 400), (f"{game}/value", 400),
+                         ("/games/no-such-game", 404), ("/games/No_Such_Game", 400)):
+        r = ctx.request.get(f"{api}{path}", max_redirects=0)
+        assert r.status == status and "error" in r.json(), (path, r.status, r.text())
+        assert r.headers["cache-control"] == "no-store", (path, r.headers)
+
+    not_signed_in = {"error": "not signed in"}
+    for path in (f"{game}/draws", f"{game}/value/x", f"{game}/value/", "/games/", f"{game}/", "/game", "/tickets",
+                 "/tickets/powerball", "/healthz", "/games/../tickets", f"{game}/value/../../../tickets"):
+        r = ctx.request.get(f"{api}{path}", max_redirects=0)
+        assert r.status == 401 and r.json() == not_signed_in, (path, r.status, r.text())
+    for path in reads:
+        for method in ("POST", "PUT", "DELETE"):
+            r = ctx.request.fetch(f"{api}{path}", method=method, max_redirects=0, headers={"Origin": SITE})
+            assert r.status == 401 and r.json() == not_signed_in, (method, path, r.status, r.text())
     ctx.close()
 
 
@@ -792,6 +843,12 @@ def test_public_reads_are_compressed():
     assert_encodings(f"{SITE}/api/quakes/recent?limit=50", 200, cases, same_body=False)
     code, headers, body = raw(f"{SITE}/api/quakes/recent?limit=50", "gzip")
     assert len(json.loads(gzip.decompress(body))["quakes"]) == 50, headers
+    # Whether a cache may keep the answer goes through unchanged, compressed or not.
+    for query, want in (("", "public, max-age=300"), ("?income=50000", "no-store")):
+        url = f"{SITE}/api/lottery/games/powerball/curve{query}"
+        assert_encodings(url, 200, cases)
+        for accept in cases:
+            assert raw(url, accept)[1]["cache-control"] == want, (url, accept)
 
 
 def test_not_compressed_on_purpose():

@@ -9,7 +9,7 @@ v2 of namuroh.com: a personal site, and services in several languages behind one
 - **Phase 2 is under way** ([the plan](docs/PHASE_2_PLAN.md)):
   - **Done:** the decisions and spikes before it; the single-page app, with sign-in and an admin area; TypeScript's first service, its content edited in the admin area and pre-rendered when published.
   - **Under way:** Rust's first service, quake watch: its scheduled fetch of outside data and its public list are built ([ADRs 0021](docs/adr/0021-outbound-fetches.md), [0022](docs/adr/0022-quake-watch-service.md)); its screen and signed-in places come next.
-  - **Also under way:** Python's first service, the lottery calculator: its rules, their odds and what a play returns on average are built and run in the local stack and CI, not in production yet ([ADR 0025](docs/adr/0025-lottery-calculator.md)).
+  - **Also under way:** Python's first service, the lottery calculator: its rules, their odds and what a play returns on average are public through the API; its screen comes next ([ADR 0025](docs/adr/0025-lottery-calculator.md)).
   - **Next:** Python's second service; the blog last.
 - **Work** is tracked in GitHub issues, by milestone (`Phase 2`, `Later`).
 
@@ -50,7 +50,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 | Rust | the gateway, and a service that needs a small, fast binary and a scheduled job of its own ([ADR 0021](docs/adr/0021-outbound-fetches.md)) |
 | Go | the platform's reference service, which the drill and the conformance suite check against |
 | TypeScript | the browser app, its renderer, and a service |
-| Python | a service, not released yet; and the tooling: the migration runner, the conformance suite, the contract checks, the browser tests, the restore drill |
+| Python | a service; and the tooling: the migration runner, the conformance suite, the contract checks, the browser tests, the restore drill |
 | SQL and PL/SQL | the migrations, and the backup job inside the database |
 | Bash | the deployer, the release scripts, the VM's setup |
 | HCL | the infrastructure, as Terraform |

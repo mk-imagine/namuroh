@@ -11,6 +11,19 @@
 	# Before handle: the site's name routes through handle blocks, which come
 	# early in Caddy's order and would otherwise skip the limits (ADR 0018).
 	order rate_limit before handle
+
+	# Caddy logs no request that goes well, but one that fails, its upstream
+	# down or the answer cut off, with its whole address and headers. A query
+	# is the visitor's own: their other income on the lottery's API (ADR
+	# 0025), or a sign-in's codes. So a logged address ends at its path, the
+	# Referer's too. Caddy leaves out cookies and Authorization by itself.
+	log {
+		format filter {
+			wrap json
+			request>uri regexp [?].* ?REDACTED
+			request>headers>Referer regexp [?].* ?REDACTED
+		}
+	}
 }
 
 # Let's Encrypt alone, matching the CAA record (ADR 0014): no fallback CA.

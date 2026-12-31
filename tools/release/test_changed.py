@@ -41,10 +41,13 @@ class Pick(unittest.TestCase):
         self.assertEqual(names(["contracts/whoami/contract.json"]), ["whoami", "app", "app-render"])
         self.assertEqual(names(["contracts/pages/contract.json"]), ["pages", "app", "app-render"])
         self.assertEqual(names(["contracts/quakes/contract.json"]), ["quakes", "app", "app-render"])
+        # The app has no screen for the lottery yet (ADR 0025, slice 2).
+        self.assertEqual(names(["contracts/lottery/contract.json"]), ["lottery"])
         # Builds read only contract.json (#234); the OpenAPI files are for
         # the contracts check and the conformance suite, in no image.
         self.assertEqual(names(["contracts/pages/openapi.yaml", "contracts/whoami/openapi.yaml",
-                                "contracts/quakes/openapi.yaml", "contracts/README.md"]), [])
+                                "contracts/quakes/openapi.yaml", "contracts/lottery/openapi.yaml",
+                                "contracts/README.md"]), [])
 
     def test_the_app_and_its_renderer_together(self):
         # One build, two images (ADR 0019): they agree on components,
@@ -64,6 +67,18 @@ class Pick(unittest.TestCase):
             self.assertEqual(names([f]), ["quakes"], f)
         for f in ["services/quakes/tests/db.rs", "services/quakes/testdata/2.5_day.sample.json",
                   "services/quakes/README.md", "services/quakes/test-db.sh"]:
+            self.assertEqual(names([f]), [], f)
+
+    def test_only_what_goes_into_the_lotterys_image(self):
+        # As quake watch's (#234): the service, its helper package, and the
+        # locks its build installs from. What the locks are made from, the
+        # test tools, the tests and the README are in no image.
+        for f in ["services/lottery/Dockerfile", "services/lottery/lottery/value.py", "services/lottery/namuroh/web.py",
+                  "services/lottery/requirements.txt", "services/lottery/gen/requirements.txt"]:
+            self.assertEqual(names([f]), ["lottery"], f)
+        for f in ["services/lottery/requirements.in", "services/lottery/gen/requirements.in",
+                  "services/lottery/requirements-dev.txt", "services/lottery/tests/test_value.py",
+                  "services/lottery/test-db/test_db.py", "services/lottery/test-db.sh", "services/lottery/README.md"]:
             self.assertEqual(names([f]), [], f)
 
     def test_only_what_goes_into_keycloaks_image(self):
@@ -101,7 +116,8 @@ class Pick(unittest.TestCase):
     def test_a_new_entry_releases_that_image_alone(self):
         # #234: adding app-render (#236), then quake watch (#244), released
         # every image, and Keycloak restarted each time with nothing changed.
-        self.assertEqual(names([changed.LIST], [i for i in IMAGES if i["name"] != "quakes"]), ["quakes"])
+        for new in ("quakes", "lottery"):
+            self.assertEqual(names([changed.LIST], [i for i in IMAGES if i["name"] != new]), [new])
 
     def test_an_entry_built_differently_releases_its_context(self):
         self.assertEqual(names([changed.LIST], edited("keycloak-config", build_contexts="keycloak=services")),

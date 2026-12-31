@@ -4,7 +4,7 @@ The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the
 
 **For demonstration and entertainment only: not financial, tax or legal advice.** Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. The contract's description says so too.
 
-**In no release yet:** it runs in the local stack and in CI. The gateway has no route to it, and production's compose file doesn't name it.
+**Reached through the gateway alone,** at `/api/lottery/`, signed in or not (`PUBLIC_READS` in both compose files names the five reads below). The checks after a deploy are in `deploy/README.md`, "The lottery calculator".
 
 - `GET /games`: each game's rules in force today, in UTC, by name: the first draw under them, a play's price, the matrix (5 white numbers of `white_max`, and one special one of `special_max`), the draw days, and the source with the day it was read.
 - `GET /games/{game}`: one game's rules in full, such as `/games/powerball`. `on=2016-01-01` gives those in force on that day, today's by default. It adds:
@@ -45,7 +45,8 @@ They are pure functions over the cached rules, so no request waits on anything:
 **Other income is private.** `income` is in the request's address, so:
 - an answer to a request with one other than 0 is `no-store`, for no cache to keep it (ADR 0026, section 2);
 - no answer repeats it, and an answer logs nothing;
-- a refusal names the parameter and the rule it broke, in the answer and in the log, never a value; a failure logs its type and place alone.
+- a refusal names the parameter and the rule it broke, in the answer and in the log, never a value; a failure logs its type and place alone;
+- the gateway and the proxy leave the query out of what they log when a request fails (`services/gateway/`, `services/proxy/`). The browser test sends one through each and searches every service's log for it.
 
 **They run on the event loop** (ADR 0008, "Python as a server"), since the contract's limits keep them under ADR 0025's 20 ms. Each route's whole cost, its checks and its JSON included, 200 requests each in the image on namurim (arm64), 2026-12-30:
 
@@ -99,6 +100,8 @@ The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches 
 | `DB_REQUEST_WAIT` | Seconds a caller waits for a session, 5, then 503 |
 
 A setting that's missing or wrong stops it at once, with exit code 2. It listens on 8080. `python -P -m namuroh.healthcheck`, Compose's check, asks the liveness listener on `127.0.0.1:8081`, inside the container alone: 200 while the API listens, and no log line. Each check starts an interpreter, so it runs every second until the service is up, then every 30 s.
+
+**Memory:** 35 MiB idle, and 52 MiB at its most, under 64 clients at once asking for the dearest curve and the other reads for 25 s (the container's own count, on namurim, 2026-12-31). Both compose files cap it at 256 MiB (`mem_limit`), five times that; past it, the kernel stops the service and its restart policy starts it again.
 
 It writes no file, so it runs read-only with no tmpfs. The log is one JSON object a line on stdout, uvicorn's and asyncio's lines included, and nothing on stderr. A refused request is logged by its parameter and the rule it broke, never by what was sent.
 
