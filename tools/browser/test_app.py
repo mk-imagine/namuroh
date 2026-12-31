@@ -4,7 +4,7 @@ redirect, the admin shell, the split between the app and the gateway at
 Caddy, the public reads, quake watch's screen (ADR 0024), the stylesheet,
 the seal and the favicons (ADR 0023), and what is compressed and what isn't
 (#259). Run by test.sh with test_browser.py's first part; its sign-ins are
-there.
+there, and the lottery calculator's screen in test_lottery.py.
 Environment: as test_browser.py's.
 """
 
@@ -655,7 +655,7 @@ def test_stylesheet_with_scripts_off(browser: Browser):
             getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim()]""")
         assert re.fullmatch(r"#[0-9a-f]{6}", token), (path, token)
         assert bg == "rgb({}, {}, {})".format(*(int(token[i:i + 2], 16) for i in (1, 3, 5))), (path, bg, token)
-    for path in ("/", "/me", "/quakes", "/about", "/no-such-page", "/admin/pages"):
+    for path in ("/", "/me", "/quakes", "/lottery", "/about", "/no-such-page", "/admin/pages"):
         r = ctx.request.get(f"{SITE}{path}")
         assert r.headers["content-type"].startswith("text/html"), (path, r.headers)
         match = inline_style.search(r.text())
@@ -715,7 +715,7 @@ def test_favicon(browser: Browser):
     ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
     page = ctx.new_page()
     hrefs = set()
-    for path in ("/", "/me", "/quakes", "/about", "/no-such-page", "/admin/pages"):
+    for path in ("/", "/me", "/quakes", "/lottery", "/about", "/no-such-page", "/admin/pages"):
         page.goto(f"{SITE}{path}")
         icons = page.eval_on_selector_all('link[rel="icon"]', "els => els.map(e => [e.getAttribute('href'), e.type])")
         assert len(icons) == 1, (path, icons)
@@ -818,7 +818,7 @@ def test_app_files_are_compressed():
     land = re.search(r"/assets/land-[\w-]+\.svg", quakes.decode()).group(0)
     icon = re.search(r"/assets/favicon-[\w-]+\.svg", home.decode()).group(0)
     built = {None: None, "identity": None, "gzip": "gzip", "br": "br", BROWSER_ENCODINGS: "br"}
-    for path in (script, sheet, land, icon, "/", "/quakes", "/me", "/admin/pages"):
+    for path in (script, sheet, land, icon, "/", "/quakes", "/lottery", "/me", "/admin/pages"):
         assert_encodings(f"{SITE}{path}", 200, built)
     assert_encodings(f"{SITE}/no-such-page", 404, built)
     published = {None: None, "identity": None, "gzip": "gzip", "zstd": None, BROWSER_ENCODINGS: "gzip"}
