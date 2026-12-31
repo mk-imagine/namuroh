@@ -6,8 +6,9 @@
 # the VM's policy allows (infra/vault.tf, vm_secret_names), NAME.version
 # being NAME's version number (#169). Then each service, in it and in the
 # local stack's compose file, rendered the same way, is locked down, the
-# two files alike (hardening.py, #251). Prints the plan: the secrets Vault
-# must hold, by name, and the order services start in. Needs Docker.
+# two files alike (hardening.py, #251), and each service in production's
+# takes only its own runtime secret. Prints the plan: the secrets Vault must
+# hold, by name, and the order services start in. Needs Docker.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -46,7 +47,7 @@ allowed = set(re.findall(r"^\s*\"([^\"]+)\",", block, re.M))
 missing = sorted({s.removesuffix(".version") for s in p["secrets"]} - allowed)
 if missing:
     sys.exit("check-release.sh: Vault'"'"'s policy (infra/vault.tf, vm_secret_names) doesn'"'"'t name " + ", ".join(missing))
-print("check-release.sh: production'"'"'s compose file passes the allowlist, every service is locked down, and Vault'"'"'s policy names its secrets")
+print("check-release.sh: production'"'"'s compose file passes the allowlist, every service is locked down and takes only its own runtime secret, and Vault'"'"'s policy names its secrets")
 print("  secrets Vault must hold:", " ".join(s for s in p["secrets"] if not s.endswith(".version")))
 print("  with their version numbers:", " ".join(s for s in p["secrets"] if s.endswith(".version")) or "none")
 print("  deploy steps:", " ".join(p["steps"]))
