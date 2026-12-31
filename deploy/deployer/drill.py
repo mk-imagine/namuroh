@@ -15,9 +15,10 @@ python-oracledb and the migrations:
       its pages and write one, uncommitted, as quake watch's and read its
       quakes and feed state and update the latter, uncommitted, and as the
       lottery's and read its rules, which it must be refused to change or
-      lock, with quake watch's and the lottery's object grants named against
-      the backup's; and last, a full migration run must find nothing to
-      apply (#52).
+      lock, and update its feed state and add a jackpot, uncommitted, with
+      quake watch's and the lottery's object grants named against the
+      backup's; and last, a full migration run must find nothing to apply
+      (#52).
   drill.py keycloak WORK   on the drill's own Docker network, beside the
       release's Keycloak running on the copy: enable the realm's `drill` user
       with a random password, add a temporary password-login client, sign
@@ -374,7 +375,7 @@ def restore(work: Path) -> None:
         compare(source, copy)
         # compare() covers every object grant; quake watch's and the lottery's
         # runtime users', by name, as they're all each has (svc_quakes/005,
-        # 006; svc_lottery/024 to 039; #224).
+        # 006; svc_lottery/024 to 045; #224).
         for user in ("SVC_QUAKES_APP", "SVC_LOTTERY_APP"):
             want, got = object_grants(source, user), object_grants(copy, user)
             check(bool(want) and got == want,
@@ -424,22 +425,38 @@ def restore(work: Path) -> None:
     try:
         with connect("SVC_LOTTERY_APP", secret(work, "db-svc-lottery-runtime"), dsn, tries=1) as conn:
             cur = conn.cursor()
-            # Its rules, however many are entered: none is a schema with no
-            # rows yet, not a failure.
+            # Its rules, however many are entered.
             cur.execute("select count(*) from svc_lottery.rule_versions")
             check(True, "the lottery's runtime user signs in to the copy and reads rule_versions"
                         f" ({cur.fetchone()[0]} rows)")
-            # And nothing more. A write to a table it only reads, or a lock
-            # on one, lacks the privilege, ORA-41900, or ORA-01031 as older
-            # versions say it. The migration history, where it has no grant at
-            # all, doesn't exist to it (#224). Rolled back, so one that gets
-            # through changes nothing.
+            # And writes what its job writes, through its object grants
+            # (svc_lottery/044, 045): the state row, locked first, and a
+            # jackpot, for the oldest version's first draw, long before any
+            # the job has kept. Uncommitted.
+            cur.execute("select tried_ms from svc_lottery.feed_state where source = 'calottery' for update nowait")
+            locked = cur.fetchall()
+            cur.execute("update svc_lottery.feed_state set failures = failures + 1 where source = 'calottery'")
+            check(len(locked) == 1 and cur.rowcount == 1, "the lottery's runtime user updates feed_state in the copy")
+            cur.execute("""insert into svc_lottery.jackpots (game_id, draw_date, version_id, white_max, special_max,
+                                                             first_draw, draw_days, jackpot_cents, cash_cents,
+                                                             closes_ms, fetched_ms)
+                           select game_id, first_draw as draw_date, version_id, white_max, special_max, first_draw,
+                                  draw_days, 2, 1, 2, 1
+                             from svc_lottery.rule_versions
+                            order by first_draw fetch first 1 row only""")
+            check(cur.rowcount == 1, "the lottery's runtime user adds a jackpot in the copy")
+            # And nothing more. A write to a table it only reads, a lock on
+            # one, or a delete of a jackpot, lacks the privilege, ORA-41900,
+            # or ORA-01031 as older versions say it. The migration history,
+            # where it has no grant at all, doesn't exist to it (#224). Rolled
+            # back, so one that gets through changes nothing.
             for what, sql, codes in (
                     ("write to tiers", "insert into svc_lottery.tiers (version_id, white, special, rank)"
                                        " values (0, 5, 1, 1)", ("ORA-41900", "ORA-01031")),
                     ("lock tiers", "lock table svc_lottery.tiers in exclusive mode nowait", ("ORA-41900", "ORA-01031")),
                     ("select tiers for update", "select * from svc_lottery.tiers for update nowait",
                      ("ORA-41900", "ORA-01031")),
+                    ("delete a jackpot", "delete from svc_lottery.jackpots", ("ORA-41900", "ORA-01031")),
                     ("read its migration history", "select count(*) from svc_lottery.schema_migrations",
                      ("ORA-00942",)),
                     ("write to its migration history", "insert into svc_lottery.schema_migrations (filename, sha256)"
@@ -448,7 +465,7 @@ def restore(work: Path) -> None:
                 check(ok, f"the lottery's runtime user can't {what} in the copy: {said}")
             conn.rollback()
     except Exception as e:
-        check(False, f"the lottery's runtime user signs in to the copy and reads: {str(e).splitlines()[0]}")
+        check(False, f"the lottery's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
     # 4. The next deploy's run: every folder recorded, nothing to apply (#52).
     again = migrate(work, dsn, "apply")
