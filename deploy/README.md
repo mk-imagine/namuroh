@@ -94,7 +94,7 @@ deploy/deployer/test.sh                                          # 257 checks
 
 Two copies of `test.sh` can run at once on one host (#254): the stand-in registry opens no debug port, and moves to another random port when its first is taken. A registry that doesn't answer stops the test before any check, with its log.
 
-`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251). It prints the plan.
+`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251), and that both give the gateway the same `SERVICES` and `PUBLIC_READS`, so what the browser test finds public is what production makes public. It prints the plan.
 
 CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf` or the local stack's `compose.yaml`.
 
@@ -349,6 +349,31 @@ curl -si 'https://namuroh.com/api/quakes/recent?limit=3'
 curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/api/quakes/places   # 401
 ```
 
+## The lottery calculator
+
+The lottery calculator reads its rules from the database before it listens (`services/lottery/README.md`). If it can't within 60 s it exits, and its restart policy starts it again. A deploy that meets this waits about 5 minutes, then fails there. By then the services before it in the deploy's order, the gateway among them, run the new release, and those after it, quake watch and whoami, still the old one. `/api/lottery/` answers 502, and nothing else changes for a visitor. Each later run tries again, and "deploys are failing" fires.
+
+**A deploy stopped there isn't the running release,** so `rollback` is the wrong tool: it goes to the release before the last good one, and the next run tries `main` again. Merge a fix, or a revert, whose release takes the service and its routes out again. Once the lottery's release has gone through, a rollback works as any other (see [Rolling back](#rolling-back)), and removes the service.
+
+After a deploy, its reads answer with no session: 200 and `Cache-Control: public, max-age=300`, or `no-store` with an `income` other than 0. Any other path of the service, signed out, is the gateway's 401.
+```sh
+api=https://namuroh.com/api/lottery/games
+for path in "" /powerball "/powerball/value?jackpot=1000000000" /powerball/curve "/powerball/payout?jackpot=1000000000" "/powerball/value?jackpot=1000000000&income=1"; do
+  curl -s -o /dev/null -w "%{http_code} %header{cache-control} $path\n" "$api$path"
+done
+curl -s -o /dev/null -w '%{http_code}\n' "$api/powerball/draws"   # 401
+```
+
+Its log says it read them, `"rules read"` with 4 versions, 2 tax tables and 2 sales models, and holds no warning. Over WireGuard:
+```sh
+ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | head; sudo docker stats --no-stream namuroh-lottery-1'
+```
+Every 10 minutes it reads them again, and it logs only a change or a failure, so a quiet log after that is a good one.
+
+**No alarm watches it yet:** its data doesn't age until its daily job (ADR 0025, slice 3), which brings them. Until then a stopped container is started again by the deployer's repair, as any service's.
+
+**After its first release,** make its package private: `tools/release/README.md`, "Adding an image".
+
 ## Keycloak's admin console
 
 The web reaches only the namuroh realm: Caddy answers 404 for Keycloak's admin console, its admin API and the master realm (#141). Keycloak publishes its port on the VM's loopback alone, `127.0.0.1:8081`, and its console's address (`KC_HOSTNAME_ADMIN`) and the master realm's `frontendUrl` (`services/keycloak/realm/production/master.json`) are both `http://localhost:8081`, so the console and its sign-in stay on that address.
@@ -488,7 +513,7 @@ Its values are letters, digits, `#`, `-` and `_`, which every use of a database 
 |---|---|
 | `db-admin` | The migrations, as ADMIN. It already exists: the database was created with it |
 | `db-svc-whoami-owner`, `db-svc-keycloak-owner`, `db-svc-pages-owner`, `db-svc-quakes-owner`, `db-svc-lottery-owner` | The migrations, which create each schema's owner with it; and Keycloak's owner run |
-| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime`, `db-svc-quakes-runtime`, `db-svc-lottery-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak, the pages service and quake watch. The lottery's schema comes before its service (ADR 0025), so only the migrations and the drill take its secrets yet |
+| `db-svc-whoami-runtime`, `db-svc-keycloak-runtime`, `db-svc-pages-runtime`, `db-svc-quakes-runtime`, `db-svc-lottery-runtime` | The migrations, which create each runtime user with it; whoami, Keycloak, the pages service, quake watch and the lottery calculator |
 | `keycloak-bootstrap-admin` | Keycloak's owner run, which creates that admin the first time; keycloak-config, which signs in with it |
 | `keycloak-client-gateway` | keycloak-config, which sets the gateway client's secret; the gateway |
 | `redis-gateway` | Redis and the gateway |

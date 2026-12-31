@@ -24,7 +24,7 @@ The run ends with a **release record** (#92): `ghcr.io/mk-imagine/namuroh-releas
 ## Adding an image
 
 1. Add its entry to `images.json`, and its service to both compose files. Its paths are the files its build reads: `test_changed.py` lists any that are missing or extra. The new entry releases that image alone (`changed.py`).
-2. **After its first release, make its package private.** A package that the release workflow creates takes the repository's visibility, and the repository is public, so a new image starts out public. The existing images are private, and production pulls them all with its `read:packages` token. On GitHub: the owner's **Packages**, then `namuroh-<name>`, then **Package settings**, then **Change visibility**, then **Private**. `namuroh-app-render` started out public on 2026-12-18 and was made private the same day.
+2. **After its first release, make its package private.** A package that the release workflow creates takes the repository's visibility, and the repository is public, so a new image starts out public. The existing images are private, and production pulls them all with its `read:packages` token. On GitHub: the owner's **Packages**, then `namuroh-<name>`, then **Package settings**, then **Change visibility**, then **Private**. `namuroh-app-render` started out public on 2026-12-18 and was made private the same day, though GitHub's documentation warns that a public package can't be made private again. Until it's done, anyone can pull the image, which holds no secret and nothing the repository doesn't. A deploy doesn't wait for it: production's token reads the package either way.
 
 ## Setting it up, on the Mac (once)
 
