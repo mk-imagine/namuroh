@@ -352,9 +352,6 @@ def test_lottery_is_public_through_the_gateway(browser: Browser):
     ctx.close()
 
 
-NOTICE = "For demonstration and entertainment purposes only, not for safety decisions."
-
-
 def recent_params(url: str) -> dict:
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
 
@@ -379,21 +376,35 @@ def listed(page: Page, request) -> tuple[list[str], dict]:
 
 def test_quakes_with_scripts_off(browser: Browser):
     """ADR 0024: /quakes is pre-rendered. With scripts off, the file alone
-    shows the notice and says the list needs JavaScript, with USGS's own
-    list; the filters and the empty list are hidden, by (scripting: none)."""
+    says the list needs JavaScript, with USGS's own list; the filters and
+    the empty list are hidden, by (scripting: none)."""
     ctx = browser.new_context(ignore_https_errors=True, java_script_enabled=False)
     page = ctx.new_page()
     r = page.goto(f"{SITE}/quakes")
     assert r.status == 200, r.status
     assert page.title() == "Quake watch · namuroh"
-    assert NOTICE in page.get_attribute('meta[name="description"]', "content")
-    assert page.is_visible("#quakes-notice") and NOTICE in page.inner_text("#quakes-notice")
     assert page.is_visible("#quakes-noscript"), "the scripts-off note is hidden"
     assert "JavaScript, which is off" in page.inner_text("#quakes-noscript")
     assert page.get_attribute("#quakes-noscript a", "href") == "https://earthquake.usgs.gov/earthquakes/map/"
     for hidden in ("#quakes-filters", "#quakes-results", "#quakes-map"):
         assert not page.is_visible(hidden), f"{hidden} shows with scripts off"
     assert page.get_attribute("#nav-quakes", "aria-current") == "page"
+    ctx.close()
+
+
+def test_quakes_has_no_notice(browser: Browser):
+    """ADR 0024, revised 2026-12-31: quake watch carries no notice, in its file,
+    its description or its live screen, and keeps the credit USGS asks for."""
+    ctx = browser.new_context(ignore_https_errors=True)
+    page = ctx.new_page()
+    file = page.goto(f"{SITE}/quakes").text()
+    page.wait_for_selector("#quake-list > li.quake")
+    assert page.get_attribute('meta[name="description"]', "content") == (
+        "Recent earthquakes worldwide, from the U.S. Geological Survey's public feed.")
+    for where, html in (("the file", file), ("the live screen", page.inner_html("#quakes"))):
+        found = re.search(r"notice-disclaimer|>\s*Notice\s*<|purposes only|safety decisions|local authorities", html)
+        assert found is None, f"{where} has a notice: {found and found.group(0)}"
+    assert "Data: U.S. Geological Survey" in page.inner_text(".quakes-credit")
     ctx.close()
 
 

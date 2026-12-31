@@ -2,15 +2,14 @@
    duration or font is named here (ADR 0023). No style attribute anywhere:
    the map's geometry is SVG attributes (cx, cy, r, x, y, width, height),
    which the CSP doesn't govern, and its colors are these classes. The
-   notice and the stale warning are notice.css's; the wide frame is
-   layout.css's. */
+   stale warning is notice.css's; the wide frame is layout.css's. */
 @layer components {
   #quakes > * + * { margin-block-start: var(--space-5); }
 
   .quakes-head { max-inline-size: var(--measure); }
   .quakes-head > * + * { margin-block-start: var(--space-3); }
 
-  /* Scripts off: plain text under the notice, not another box. */
+  /* Scripts off: plain text, not a box. */
   .quakes-noscript { max-inline-size: var(--measure); }
 
   /* Filters: three selects, applied as they change. */
