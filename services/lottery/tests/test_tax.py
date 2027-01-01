@@ -1,5 +1,5 @@
-"""Federal tax on a prize (ADR 0025, section 3), at 2026's brackets, against
-a separate exact sum over the brackets."""
+"""Federal tax on a prize (ADR 0025, section 3), at the newest year's
+brackets, against a separate exact sum over the brackets."""
 
 from dataclasses import replace
 from fractions import Fraction
@@ -19,16 +19,16 @@ def exact(filing: str, income: int) -> Fraction:
                 for start, end, rate in zip(starts, ends, figures.RATES, strict=True)), Fraction(0))
 
 
-@pytest.mark.parametrize("filing, below_the_top", [("single", 192_979.25), ("joint", 206_583.50)])
+@pytest.mark.parametrize("filing, below_the_top", [("single", 199_237.75), ("joint", 213_290.50)])
 def test_the_tax_below_the_top_bracket(filing: str, below_the_top: float) -> None:
-    """Added up by hand, bracket by bracket."""
+    """As Rev. Proc. 2026-35 prints it, beside its last bracket."""
     top = figures.STANDARD[filing] + figures.STARTS[filing][-1]
     assert figures.taxes(filing).owed(top) == pytest.approx(below_the_top, abs=1e-6)
     assert figures.taxes(filing).owed(top + 1_000_000) == pytest.approx(below_the_top + 370_000, abs=1e-6)
 
 
 @pytest.mark.parametrize("filing", ["single", "joint"])
-@pytest.mark.parametrize("income", [0, 16_100, 60_000, 250_000, 656_700, 10_000_000])
+@pytest.mark.parametrize("income", [0, 16_600, 60_000, 250_000, 677_975, 10_000_000])
 @pytest.mark.parametrize("prize", [4, 100, 50_000, 1_000_000, 451_550_961, 10_000_000_000])
 def test_a_prize_is_taxed_on_top_of_the_other_income(filing: str, income: int, prize: int) -> None:
     taxes = figures.taxes(filing, income)
@@ -57,16 +57,16 @@ def test_it_never_falls_and_takes_less_than_the_top_rate() -> None:
 
 
 def test_a_small_prize_with_no_other_income_is_under_the_deduction() -> None:
-    assert figures.taxes().on(16_100) == 0
-    assert figures.taxes().on(16_101) == pytest.approx(0.10)
+    assert figures.taxes().on(16_600) == 0
+    assert figures.taxes().on(16_601) == pytest.approx(0.10)
     assert figures.taxes(income=1_000_000).on(4) == pytest.approx(1.48)
 
 
 def test_the_newest_year_of_the_filing_status_is_used() -> None:
     single = tax.newest(figures.RULES.tax_years, "single")
-    later = replace(single, tax_year=2027, standard=17_000)
+    later = replace(single, tax_year=figures.YEAR + 1, standard=17_000)
     for years in ([single, later], [later, single]):
         assert tax.newest(years, "single") is later
-    assert tax.newest([*figures.RULES.tax_years, later], "joint").standard == 32_200
+    assert tax.newest([*figures.RULES.tax_years, later], "joint").standard == 33_200
     with pytest.raises(LookupError):
         tax.newest([single], "joint")

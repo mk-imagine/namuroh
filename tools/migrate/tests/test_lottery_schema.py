@@ -384,13 +384,18 @@ PRINTED = {
         "option": ("multiplier", 0, "N", None, None),
         "chances": {2: 15, 3: 10, 4: 4, 5: 2, 10: 1}, "of": 32},
 }
-# Rev. Proc. 2025-32: the deduction (4.14), and each bracket (4.01) as its
-# rate, the income it starts at, and the tax on that income.
-TAX_2026 = {
-    "single": ("16100", [(10, "0", "0"), (12, "12400", "1240"), (22, "50400", "5800"), (24, "105700", "17966"),
-                         (32, "201775", "41024"), (35, "256225", "58448"), (37, "640600", "192979.25")]),
-    "joint": ("32200", [(10, "0", "0"), (12, "24800", "2480"), (22, "100800", "11600"), (24, "211400", "35932"),
-                        (32, "403550", "82048"), (35, "512450", "116896"), (37, "768700", "206583.50")]),
+# By year and filing: the deduction, and each bracket as its rate, the income it
+# starts at, and the tax on that income. From Rev. Proc. 2025-32 (4.14 and
+# 4.01), and Rev. Proc. 2026-35 (3.15 and 3.01).
+TAX = {
+    (2026, "single"): ("16100", [(10, "0", "0"), (12, "12400", "1240"), (22, "50400", "5800"), (24, "105700", "17966"),
+                                 (32, "201775", "41024"), (35, "256225", "58448"), (37, "640600", "192979.25")]),
+    (2026, "joint"): ("32200", [(10, "0", "0"), (12, "24800", "2480"), (22, "100800", "11600"), (24, "211400", "35932"),
+                                (32, "403550", "82048"), (35, "512450", "116896"), (37, "768700", "206583.50")]),
+    (2027, "single"): ("16600", [(10, "0", "0"), (12, "12800", "1280"), (22, "52025", "5987"), (24, "109125", "18549"),
+                                 (32, "208325", "42357"), (35, "264550", "60349"), (37, "661375", "199237.75")]),
+    (2027, "joint"): ("33200", [(10, "0", "0"), (12, "25600", "2560"), (22, "104050", "11974"), (24, "218250", "37098"),
+                                (32, "416650", "84714"), (35, "529100", "120698"), (37, "793650", "213290.50")]),
 }
 # spikes/lottery-sales/README.md, "The models"; the base is entered to three
 # figures. By version: from, to, draws, base, growth, the factors, the largest
@@ -444,7 +449,7 @@ def test_the_games_and_versions_are_the_ones_checked_here(entered):
     """A version a later migration enters needs its rules' figures here too."""
     assert {g.game_id: g.name for g in entered.games} == {"powerball": "Powerball", "mega-millions": "Mega Millions"}
     assert {v.version_id for v in entered.rule_versions} == set(PRINTED)
-    assert {t.tax_year for t in entered.tax_years} == {2026}
+    assert {(t.tax_year, t.filing) for t in entered.tax_years} == set(TAX)
     assert {m.version_id for m in entered.sales_models} == set(FITTED)
 
 
@@ -528,14 +533,15 @@ def test_the_version_in_force_is_the_latest_begun(cur, game, on, version_id):
     assert cur.fetchone() == (version_id and (version_id,))
 
 
-@pytest.mark.parametrize("filing", TAX_2026)
-def test_2026s_tax_is_the_one_the_irs_prints(entered, filing):
+@pytest.mark.parametrize("year, filing", TAX)
+def test_a_years_tax_is_the_one_the_irs_prints(entered, year, filing):
     """Each bracket's start, and the tax on it worked out from the brackets
     below: contiguous from 0, every rate counts in the next one's figure."""
-    deduction, printed = TAX_2026[filing]
-    assert [Fraction(t.standard_cents, 100) for t in entered.tax_years if t.filing == filing] == [Fraction(deduction)]
+    deduction, printed = TAX[year, filing]
+    assert [Fraction(t.standard_cents, 100) for t in entered.tax_years
+            if (t.tax_year, t.filing) == (year, filing)] == [Fraction(deduction)]
     brackets = sorted((Fraction(b.lower_cents, 100), Fraction(str(b.rate_pct)))
-                      for b in entered.tax_brackets if (b.tax_year, b.filing) == (2026, filing))
+                      for b in entered.tax_brackets if (b.tax_year, b.filing) == (year, filing))
     tax, so_far = Fraction(0), []
     for i, (lower, rate) in enumerate(brackets):
         if i:

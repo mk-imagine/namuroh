@@ -72,17 +72,17 @@ def test_each_payment_and_the_cash_are_taxed_in_their_own_year() -> None:
         assert (p.tax, p.net) == (taxes.on(p.gross), taxes.net(p.gross))
     assert (paid.winners, paid.share, paid.cash) == (1, 64_000_000, 26_800_000)
     assert (paid.cash_tax, paid.cash_net) == (taxes.on(26_800_000), taxes.net(26_800_000))
-    assert paid.tax_year == 2026
+    assert paid.tax_year == figures.YEAR
     assert paid.present_value == pytest.approx(sum(p.gross / 1.05 ** (p.number - 1) for p in paid.payments))
     assert paid.net_present_value == pytest.approx(sum(p.net / 1.05 ** (p.number - 1) for p in paid.payments))
 
 
-def test_the_first_payment_reaches_the_top_bracket_above_43_million() -> None:
-    """ADR 0025: above a jackpot of about $43 million. What the rounding adds
-    to the first payment moves it from 43.6 to 42.7."""
+def test_the_first_payment_reaches_the_top_bracket_above_44_million() -> None:
+    """ADR 0025: above a jackpot of about $44 million. What the rounding adds
+    to the first payment moves it from 45.0 to 44.2."""
     top = figures.STANDARD["single"] + figures.STARTS["single"][-1]
-    assert annuity.payments(figures.POWERBALL, 42_500_000)[0] < top
-    assert all(annuity.payments(figures.POWERBALL, a)[0] > top for a in range(43_000_000, 60_000_000, 10_000))
+    assert annuity.payments(figures.POWERBALL, 43_900_000)[0] < top
+    assert all(annuity.payments(figures.POWERBALL, a)[0] > top for a in range(44_200_000, 60_000_000, 10_000))
 
 
 def test_the_cash_value_when_none_is_given() -> None:

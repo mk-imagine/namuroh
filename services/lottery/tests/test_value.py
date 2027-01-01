@@ -371,11 +371,11 @@ def test_the_curve_names_its_models_largest_jackpot_once() -> None:
 
 
 def test_every_taxed_answer_names_its_tax_year() -> None:
-    single = replace(newest(figures.RULES.tax_years, "single"), tax_year=2027)
+    single = replace(newest(figures.RULES.tax_years, "single"), tax_year=figures.YEAR + 1)
     asked = replace(play(), taxes=Taxes(single, 0))
-    assert value.value(asked, 10**9).tax_year == 2027
-    assert value.curve(asked, 10**9, 2 * 10**9, 2).tax_year == 2027
-    assert annuity.payout(POWERBALL, asked.taxes, 10**9, None, 5).tax_year == 2027
+    assert value.value(asked, 10**9).tax_year == figures.YEAR + 1
+    assert value.curve(asked, 10**9, 2 * 10**9, 2).tax_year == figures.YEAR + 1
+    assert annuity.payout(POWERBALL, asked.taxes, 10**9, None, 5).tax_year == figures.YEAR + 1
 
 
 def test_the_curves_steps() -> None:
