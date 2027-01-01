@@ -45,9 +45,9 @@ click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
     --hash=sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4
     # via black
-datamodel-code-generator==0.111.0 \
-    --hash=sha256:657a7670805d60ef8c0bc1cf3cce7a8634ef017c6e59398283e1ef685e63ed3b \
-    --hash=sha256:8c9f65b72fadd1fa5485bb4ef566be9649958ab5fe4b453ad330be34ec1d1e1a
+datamodel-code-generator==0.118.0 \
+    --hash=sha256:786edfbb83e29781e891537d95dd6ea8d147171f54e1ab7a5532b195cade496e \
+    --hash=sha256:b4e0e4f1ffa0fc32ce48641e6938126f743059550900ab3d4ef575912c717c62
     # via -r gen/requirements.in
 genson==1.4.0 \
     --hash=sha256:03bc71bbe52defde70660cc4dcd1ea1097997da5a1cbb90a9dbd3acc7c9e1b65 \
