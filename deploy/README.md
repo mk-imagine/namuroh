@@ -12,7 +12,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/self-install.sh` | How the deployer installs them: checked, staged, self-tested, then switched by one rename |
 | `deployer/launch.sh` | What the unit runs: the deployer, and the fallback to the version before when a new one keeps failing. Installed by hand only |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
-| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, the last drill's result, Keycloak's index check, Keycloak's memory and quake watch's data's age (below). Its test: `backup-age-test.sh` |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, the last drill's result, Keycloak's index check, Keycloak's memory, quake watch's data's age and the certificates' lifetime left (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows. Then `hardening.py`, below |
@@ -96,7 +96,7 @@ Two copies of `test.sh` can run at once on one host (#254): the stand-in registr
 
 `check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251), with the same memory limits, and that both give the gateway the same `SERVICES` and `PUBLIC_READS`, so what the browser test finds public is what production makes public. It also checks that each service in production's file takes only its own runtime secret. It prints the plan.
 
-CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf` or the local stack's `compose.yaml`.
+CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf`, `infra/alerts.tf` or the local stack's `compose.yaml`.
 
 ## The deployer's own files
 
@@ -348,6 +348,37 @@ After a deploy, the public list answers with no session: three quakes, `as_of` s
 curl -si 'https://namuroh.com/api/quakes/recent?limit=3'
 curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/api/quakes/places   # 401
 ```
+
+## The certificates
+
+Caddy gets and renews the three names' certificates by itself (ADR 0014), so a renewal that fails shows nowhere until browsers refuse the site. The hourly backup check (`backup-age.sh`) asks the proxy on the VM, at `127.0.0.1:443`, by each name: `SITE_HOST`, `www.SITE_HOST` and `AUTH_HOST`. It's a TLS handshake checked against the VM's trusted CAs, as a browser's is, with no request after it, so it sees what a visitor gets. It posts one value, for the worst of the three:
+
+| Metric | What | Alarm (`infra/alerts.tf`) |
+|---|---|---|
+| `certificate_left_ratio` | The share of its lifetime left, 1 when new. 0 for a certificate that's expired, not valid for its name, from a CA the VM doesn't trust or any but Let's Encrypt, or when the proxy has none for the name | **A certificate is close to expiry:** below 0.25 |
+
+**Why a quarter.** Caddy renews at a third left, and tries a failed renewal again, up to 6 hours apart. So a quarter means days of failures, never a normal renewal: 7.5 days of them on a 90-day certificate, with 22 days left. It's a share because Let's Encrypt is shortening its lifetimes, to 64 days from 2027-02-10 and 45 from 2028-02-16: the alarm then leaves 16 days, and 11 (ADR 0014).
+
+If the proxy doesn't answer for one of the names, nothing is posted, even with the others healthy, and the check's log says why; a deploy's restart misses an hour at most. So **the certificates stopped reporting**, an absence alarm on the same metric, fires about 3 hours after the last value: the proxy is down, and the site with it.
+
+**When either fires,** in this order, over WireGuard:
+1. **Which name, and why.** The check's log has a line for each name:
+   ```sh
+   ssh namuroh 'sudo systemctl start namuroh-backup-check; sudo journalctl -u namuroh-backup-check -n 30 | grep certificate'
+   ```
+   "Of its lifetime left": the renewals fail, go on to 2. "Can't ask": the proxy is down, so `sudo docker ps -a --filter name=proxy` and its log. "None a visitor accepts" or "not Let's Encrypt": if it has expired, go on to 2; if not, the proxy serves the wrong certificate, or has none, so look at what the last deploy changed (`SITE_HOST`, `AUTH_HOST`, `TLS_MODE`, the `proxy-data` volume).
+2. **What Caddy says.** It logs each try, and what Let's Encrypt answered:
+   ```sh
+   ssh namuroh 'sudo docker logs --since 24h namuroh-proxy-1 2>&1 | grep "\"logger\":\"tls" | tail -20'
+   ```
+3. **Can the proxy reach Let's Encrypt?** A timeout or a failed lookup in that log says no. Then the cause is on the way out: the VM's firewall, or a limit on which containers may reach the internet.
+   ```sh
+   ssh namuroh 'sudo docker exec namuroh-proxy-1 wget -T 10 -qO- https://acme-v02.api.letsencrypt.org/directory'
+   ```
+   If the VM itself can't reach it either, see whether Let's Encrypt is down: <https://letsencrypt.status.io>.
+4. **Can Let's Encrypt reach the proxy?** A failed challenge in the log says no. It needs port 80 or 443 open from anywhere (`infra/network.tf`), each name's A record on the reserved IP, and the CAA record as ADR 0014 lists it: `dig +short A <name> @ns1.dyna-ns.net`, `dig +short CAA namuroh.com @ns1.dyna-ns.net`.
+5. **Does it say `rateLimited`?** Then wait until the time it gives. Don't restart the proxy to hurry it: each start tries again at once, and counts.
+6. **Once the cause is fixed,** `sudo docker restart namuroh-proxy-1` makes Caddy try at once rather than within 6 hours; the site is away for a few seconds. Then run step 1 again: the share is near 1. The alarm clears within about two hours.
 
 ## The lottery calculator
 

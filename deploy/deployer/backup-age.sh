@@ -3,8 +3,9 @@
 # in hours, posted as the metric backup_age_hours (source backup-check), for
 # the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
 # drill's and the keep-alive's ages, Keycloak's index check, Keycloak's
-# memory, and quake watch's data's age, below. systemd runs it hourly as
-# root (namuroh-backup-check.timer), beside the deployer, with its settings.
+# memory, quake watch's data's age, and the certificates' lifetime left,
+# below. systemd runs it hourly as root (namuroh-backup-check.timer), beside
+# the deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
 # principal, which may inspect the bucket (names and times) but not read a
@@ -255,6 +256,60 @@ else
   echo "backup-age: quake watch's data was last confirmed $quakes_age hours ago; $quakes_invalid invalid runs in a row"
 fi
 
+# The certificates the front door serves (ADR 0014): certificate_left_ratio,
+# the share of its lifetime a certificate has left, 1 when new and 0 when
+# expired, for the worst of the three names. A share, not days: Caddy renews
+# at a third left, and Let's Encrypt is shortening its lifetimes. It asks the
+# proxy on this VM by each name, as a browser would: a TLS handshake, checked
+# against the VM's trusted CAs, and no request after it. So it sees what a
+# visitor gets, never a file the proxy hasn't loaded.
+# - A certificate a visitor can't or shouldn't get: 0, so the alarm fires.
+#   Expired, not valid for its name, from a CA the VM doesn't trust, or from
+#   any but Let's Encrypt; or the proxy answers and has none for the name.
+# - A name that can't be asked, the proxy not answering or hanging up: nothing,
+#   saying why, even with the others healthy, since they'd hide it. So a
+#   deploy's restart never fires the alarm, and certificate_silent, an absence
+#   alarm, covers a proxy that stays so. Unless another name's is 0: that is
+#   the worst, whatever this one's.
+# PROXY_ADDR replaces the proxy's address, for tests.
+cert_left=""
+site="$(sed -n 's/^SITE_HOST=//p' "$SETTINGS_FILE" | tail -1)"
+auth="$(sed -n 's/^AUTH_HOST=//p' "$SETTINGS_FILE" | tail -1)"
+if [ -z "$site" ] || [ -z "$auth" ]; then
+  echo "backup-age: no SITE_HOST or AUTH_HOST in $SETTINGS_FILE, so no certificate to ask for" >&2
+# At most 30 s, so a proxy that hangs can't hold up the backup's age.
+elif ! timeout 30 python3 -I - "${PROXY_ADDR:-127.0.0.1:443}" "$site" "www.$site" "$auth" > "$work/certificates" <<'PY'
+import socket, ssl, sys, time
+host, port = sys.argv[1].rsplit(":", 1)
+lefts = []
+for name in sys.argv[2:]:
+    try:
+        with socket.create_connection((host, int(port)), timeout=5) as s, \
+                ssl.create_default_context().wrap_socket(s, server_hostname=name) as tls:
+            cert = tls.getpeercert()
+        start, end = (ssl.cert_time_to_seconds(cert[k]) for k in ("notBefore", "notAfter"))
+        issuer = dict(pair for part in cert["issuer"] for pair in part).get("organizationName")
+        left = (end - time.time()) / (end - start)
+        said = f"{left:.3f} of its lifetime left, until {cert['notAfter']}"
+        if issuer != "Let's Encrypt":
+            left, said = 0, f"from '{issuer}', not Let's Encrypt"
+    # An OSError too, so first. A hang-up mid-handshake isn't an answer.
+    except ssl.SSLError as e:
+        left, said = (None, f"can't ask: {e}") if isinstance(e, ssl.SSLEOFError) else (0, f"none a visitor accepts: {e}")
+    except OSError as e:
+        left, said = None, f"can't ask: {e}"
+    print(f"backup-age: {name}'s certificate: {said}", file=sys.stderr)
+    lefts.append(left)
+if None not in lefts or 0 in lefts:
+    print(f"{min(x for x in lefts if x is not None):.3f}")
+PY
+then
+  echo "backup-age: the certificates' check failed or took over 30 s" >&2
+else
+  cert_left="$(cat "$work/certificates")"
+  echo "backup-age: the worst certificate the front door serves has ${cert_left:-?} of its lifetime left"
+fi
+
 # The keep-alive's age, in hours (ADR 0001, #90): since its last pass
 # (keepalive.sh writes STATE_DIR/keepalive-passed), or, before the first,
 # since it was installed (STATE_DIR/keepalive-installed). Posted hourly
@@ -274,7 +329,8 @@ for m in "backup_age_hours $age" "drill_age_days $drill_age" "drill_last_ok $dri
     "keepalive_age_hours $keepalive_age" "keycloak_heap_live_ratio $heap_ratio" \
     "keycloak_anon_ratio $anon_ratio" "oom_kills $oom_kills" "keycloak_restarts $restarts" \
     "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs" \
-    "quakes_age_hours $quakes_age" "quakes_invalid_runs $quakes_invalid"; do
+    "quakes_age_hours $quakes_age" "quakes_invalid_runs $quakes_invalid" \
+    "certificate_left_ratio $cert_left"; do
   case "$m" in *' ') ;; *) echo "$m" >> "$work/post" ;; esac
 done
 if [ -n "${HEARTBEAT_FILE:-}" ]; then

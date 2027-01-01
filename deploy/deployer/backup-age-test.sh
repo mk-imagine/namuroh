@@ -12,7 +12,9 @@
 # the next drill, nothing before the first, 0 for anything but 0 or 1; Keycloak's index check, from a stand-in for Docker's CLI (#142);
 # Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
 # and stand-in /proc and cgroup folders; quake watch's data's age and invalid
-# runs, from that stand-in's quakes service (ADR 0021). Needs python3.
+# runs, from that stand-in's quakes service (ADR 0021); the certificates'
+# lifetime left (ADR 0014), from a stand-in front door with CAs of its own,
+# and the alarm that reads it, in infra/alerts.tf. Needs python3 and openssl.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -73,6 +75,7 @@ settings() {
 URI=https://objectstorage.us-sanjose-1.oraclecloud.com/n/axabc123/b/namuroh-backups/o/
 run() { rm -f "$WORK/beats"; DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" \
   DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" PROC_ROOT="$WORK/proc" CGROUP_ROOT="$WORK/cg" \
+  PROXY_ADDR="${proxy:-}" SSL_CERT_FILE="$WORK/tls/trusted.pem" \
   HEARTBEAT_FILE="$WORK/beats" "$HERE/backup-age.sh" > "$WORK/out" 2>&1; }
 posted() { [ "$(cat "$WORK/beats" 2>/dev/null)" = "backup_age_hours $1" ]; }
 near() { python3 -I -c 'import sys; v = float(open(sys.argv[1]).read().split()[1]); sys.exit(0 if abs(v - float(sys.argv[2])) < 0.2 else 1)' "$WORK/beats" "$1"; }
@@ -281,6 +284,137 @@ for name, value in (("quakes_age_hours", 0.3), ("quakes_invalid_runs", 0)):
     assert posted[name]["datapoints"][0]["value"] == value, posted[name]
 ' "$WORK/l/posted"
 rm "$WORK/d/quakes-id"
+
+# The certificates the front door serves (ADR 0014), from a stand-in for it.
+left() { python3 -I -c 'import sys
+left = [float(line.split()[1]) for line in open(sys.argv[1]) if line.startswith("certificate_left_ratio ")]
+sys.exit(0 if len(left) == 1 and abs(left[0] - float(sys.argv[2])) < 0.002 else 1)' "$WORK/beats" "$1"; }
+unposted() { ! grep -q '^certificate_left_ratio ' "$WORK/beats" && grep -q '^backup_age_hours ' "$WORK/beats"; }
+run; check "no SITE_HOST or AUTH_HOST: no certificate value, and the backup's age still posted" unposted
+check "  ... saying why" grep -q "no SITE_HOST or AUTH_HOST" "$WORK/out"
+printf 'SITE_HOST=namuroh.test\nAUTH_HOST=auth.namuroh.test\n' >> "$WORK/settings.env"
+# Three CAs: one named as Let's Encrypt's are, another the VM trusts, and one
+# it doesn't. serve NAME DAYS_AGO DAYS_LEFT [CA] [FOR]: the front door's
+# certificate for NAME from now on, made out to FOR.
+mkdir "$WORK/tls"; : > "$WORK/tls/index"
+cat > "$WORK/tls/cnf" <<EOF
+[ca]
+default_ca = own
+[own]
+database = $WORK/tls/index
+new_certs_dir = $WORK/tls
+rand_serial = yes
+unique_subject = no
+default_md = sha256
+policy = any
+copy_extensions = copy
+x509_extensions = leaf
+[any]
+commonName = supplied
+[leaf]
+authorityKeyIdentifier = keyid
+EOF
+key() { openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes "$@" 2>/dev/null; }
+ca() { key -x509 -days 2 -subj "/O=$2/CN=$1" -addext keyUsage=critical,keyCertSign -keyout "$WORK/tls/$1.key" -out "$WORK/tls/$1.crt"; }
+ca le "Let's Encrypt"; ca other "Another CA"; ca unknown "Let's Encrypt"
+cat "$WORK/tls/le.crt" "$WORK/tls/other.crt" > "$WORK/tls/trusted.pem"
+day() { python3 -I -c 'import sys, time; print(time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() + 86400 * float(sys.argv[1]))))' "$1"; }
+serve() {
+  key -subj "/CN=${5:-$1}" -addext "subjectAltName=DNS:${5:-$1}" -keyout "$WORK/tls/leaf.key" -out "$WORK/tls/leaf.csr"
+  openssl ca -batch -notext -config "$WORK/tls/cnf" -cert "$WORK/tls/${4:-le}.crt" -keyfile "$WORK/tls/${4:-le}.key" \
+    -startdate "$(day "-$2")" -enddate "$(day "$3")" -in "$WORK/tls/leaf.csr" -out "$WORK/tls/leaf.crt" 2> "$WORK/tls/log" || { cat "$WORK/tls/log"; exit 1; }
+  cat "$WORK/tls/leaf.key" "$WORK/tls/leaf.crt" > "$WORK/tls/$1.pem"
+}
+# It hangs up on a name with a .hangup file, leaves one with a .hang file
+# waiting, and refuses one with no certificate, as Caddy does.
+cat > "$WORK/front.py" <<'PY'
+import os, socket, ssl, sys, time
+folder = sys.argv[1]
+def pick(sock, name, _):
+    if os.path.exists(f"{folder}/{name}.hangup"):
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    if os.path.exists(f"{folder}/{name}.hang"):
+        time.sleep(6)
+    if not os.path.exists(f"{folder}/{name}.pem"):
+        return ssl.ALERT_DESCRIPTION_INTERNAL_ERROR
+    served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    served.load_cert_chain(f"{folder}/{name}.pem")
+    sock.context = served
+front = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+front.sni_callback = pick
+listener = socket.create_server(("127.0.0.1", 0))
+with open(f"{folder}/port.new", "w") as f:
+    f.write(str(listener.getsockname()[1]))
+os.rename(f"{folder}/port.new", f"{folder}/port")
+while True:
+    try:
+        front.wrap_socket(listener.accept()[0], server_side=True).close()
+    except OSError:
+        pass
+PY
+python3 -I "$WORK/front.py" "$WORK/tls" & front=$!
+# shellcheck disable=SC2064 # expand now, as above
+trap "kill $front 2>/dev/null || true; rm -rf '${WORK:?}'" EXIT
+tries=0; until [ -f "$WORK/tls/port" ] || [ "$tries" -ge 50 ]; do tries=$((tries + 1)); sleep 0.1; done
+proxy="127.0.0.1:$(cat "$WORK/tls/port")"
+healthy() { serve namuroh.test 10 80; serve www.namuroh.test 20 70; serve auth.namuroh.test 15 75; }
+healthy
+run; check "three healthy certificates: the worst one's share left, www's 70 of 90 days" left 0.778
+check "  ... each name asked" sh -c '[ "$(grep -c "namuroh.test.s certificate: 0\.[0-9]* of its lifetime left, until " "$1/out")" = 3 ]' sh "$WORK"
+# The alarm's own threshold, so neither it nor the metric's name can drift.
+under="$(sed -n 's/^ *query *= "certificate_left_ratio\[2h\]{source = \\"backup-check\\"}\.min() < \([0-9.]*\)"$/\1/p' ../../infra/alerts.tf)"
+fires() { python3 -I -c 'import sys
+left = [float(line.split()[1]) for line in open(sys.argv[1]) if line.startswith("certificate_left_ratio ")]
+sys.exit(0 if left[0] < float(sys.argv[2]) else 1)' "$WORK/beats" "$under"; }
+quiet() { [ -n "$under" ] && ! fires; }
+check "an alarm reads the value (infra/alerts.tf), and another its absence" sh -c '[ -n "$1" ] && grep -q "certificate_left_ratio\[2h\].*absent(3d)" ../../infra/alerts.tf' sh "$under"
+serve auth.namuroh.test 61 29
+run; check "29 of 90 days left, the end of a normal renewal's window: 0.322" left 0.322
+check "  ... and the alarm doesn't fire" quiet
+serve auth.namuroh.test 70 20
+run; check "20 of 90 days left, renewals failing for 10: 0.222" left 0.222
+check "  ... and the alarm fires" fires
+serve auth.namuroh.test 25 20
+run; check "20 of 45 days left: 0.444, healthy, since it's a share" left 0.444
+serve auth.namuroh.test 91 -1
+run; check "an expired certificate: 0" left 0
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: none a visitor accepts: .*expired" "$WORK/out"
+check "  ... and the alarm fires" fires
+serve auth.namuroh.test 10 80 le elsewhere.test
+run; check "a certificate for another name: 0" left 0
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: none a visitor accepts: .*not valid for 'auth.namuroh.test'" "$WORK/out"
+serve auth.namuroh.test 10 80 unknown
+run; check "a certificate from a CA the VM doesn't trust, whatever its name: 0" left 0
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: none a visitor accepts: .*unable to get local issuer certificate" "$WORK/out"
+serve auth.namuroh.test 10 80 other
+run; check "a trusted certificate that isn't Let's Encrypt's: 0" left 0
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: from 'Another CA', not Let's Encrypt" "$WORK/out"
+rm "$WORK/tls/auth.namuroh.test.pem"
+run; check "the proxy has no certificate for a name: 0" left 0
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: none a visitor accepts: .*internal error" "$WORK/out"
+healthy; touch "$WORK/tls/www.namuroh.test.hangup"
+run; check "a name the proxy hangs up on: no value, not the other two's" unposted
+check "  ... saying why" grep -q "www.namuroh.test's certificate: can't ask: " "$WORK/out"
+serve auth.namuroh.test 91 -1
+run; check "  ... but 0 when another name's has expired" left 0
+rm "$WORK/tls/www.namuroh.test.hangup"; healthy; touch "$WORK/tls/www.namuroh.test.hang"
+run; check "a name the proxy never answers: no value, and the backup's age still posted" unposted
+rm "$WORK/tls/www.namuroh.test.hang"
+proxy=nonsense
+run; check "a check that crashes: no value, and the backup's age still posted" unposted
+check "  ... saying so" grep -q "the certificates' check failed" "$WORK/out"
+proxy="127.0.0.1:$(cat "$WORK/tls/port")"
+rm -f "$WORK/l/posted"
+DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" \
+  PROXY_ADDR="$proxy" SSL_CERT_FILE="$WORK/tls/trusted.pem" "$HERE/backup-age.sh" > "$WORK/out" 2>&1 || true
+check "posted to Monitoring as a number, source backup-check" python3 -I -c '
+import json, sys
+m, = (m for m in json.load(open(sys.argv[1])) if m["name"] == "certificate_left_ratio")
+assert m["dimensions"] == {"source": "backup-check"} and abs(m["datapoints"][0]["value"] - 0.778) < 0.002, m
+' "$WORK/l/posted"
+kill "$front"; wait "$front" 2>/dev/null || true
+run; check "a proxy that doesn't answer: no value, and the backup's age still posted" unposted
+check "  ... saying why" grep -q "auth.namuroh.test's certificate: can't ask: .*refused" "$WORK/out"
 
 settings "https://example.com/not-a-bucket"
 check "a BACKUP_BUCKET_URI that isn't a bucket's: refused" sh -c '! DEPLOYER_ENV="$1/deployer.env" OCI_CLI="$1/oci" LISTINGS="$1/l" "$2/backup-age.sh" >/dev/null 2>&1' sh "$WORK" "$HERE"
