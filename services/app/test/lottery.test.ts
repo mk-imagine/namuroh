@@ -27,7 +27,7 @@ import {
   showTyped,
   textsOf,
 } from "../src/lottery/choices.ts";
-import { choicesOf, closed, inOrder, oldWords, partsOf, readAt } from "../src/lottery/current.ts";
+import { choicesOf, closed, inOrder, isAt, nowWords, oldWords, partsOf, readAt, startAt, startWords, whichWord } from "../src/lottery/current.ts";
 import {
   between,
   cents,
@@ -169,34 +169,66 @@ describe("taking in what's typed", () => {
   });
 
   it("emptied, a field goes back to its default", () => {
-    assert.deepEqual(settle(texts, ALL, 80_000), { choices: { ...ALL, jackpot: DEFAULTS.jackpot, tickets: null, cash: null }, income: 0, problems: {} });
+    assert.deepEqual(settle(texts, ALL, 80_000), { choices: { ...ALL, jackpot: DEFAULTS.jackpot, tickets: null, cash: null }, income: 0, problems: {}, texts });
     assert.equal(settle({ ...texts, income: "x" }, DEFAULTS, 80_000).income, 80_000);
   });
 
-  it("refuses a cash value above the jackpot, at the field that changed", () => {
-    const was = { ...DEFAULTS, cash: 450_000_000 };
+  it("refuses a cash value above the jackpot", () => {
     const larger = settle({ ...texts, cash: "1,001" }, DEFAULTS, 0);
     assert.deepEqual([larger.choices, Object.keys(larger.problems)], [DEFAULTS, ["cash"]]);
-    const smaller = settle({ ...texts, jackpot: "400", cash: "450" }, was, 0);
-    assert.deepEqual([smaller.choices, Object.keys(smaller.problems)], [was, ["jackpot"]]);
     assert.deepEqual(settle({ ...texts, cash: "1,000" }, DEFAULTS, 0).problems, {});
+  });
+
+  it("lets a cash value go with the jackpot it was for, whoever gave it", () => {
+    const was = { ...DEFAULTS, jackpot: 234_000_000, cash: 101_000_000 };
+    const at = (jackpot: string, cash = "101") => {
+      const r = settle({ ...texts, jackpot, cash }, was, 0);
+      return [r.choices.jackpot, r.choices.cash, r.texts.cash, Object.keys(r.problems)];
+    };
+    assert.deepEqual(at("500"), [500_000_000, null, "", []]);
+    assert.deepEqual(at("90"), [90_000_000, null, "", []], "one above the new jackpot is no problem either");
+    assert.deepEqual(at("234"), [234_000_000, 101_000_000, "101", []], "the same jackpot keeps it");
+    assert.deepEqual(at("x"), [234_000_000, 101_000_000, "101", ["jackpot"]], "a refused jackpot keeps it");
+    assert.deepEqual(at("500", "210"), [500_000_000, 210_000_000, "210", []], "one given with the new jackpot stays");
+    assert.deepEqual(at("500", "501"), [500_000_000, null, "501", ["cash"]]);
+    assert.deepEqual(at("500", "x"), [500_000_000, null, "x", ["cash"]], "a refused one is still there to correct");
   });
 });
 
 describe("the screen's address", () => {
-  it("leaves the defaults out, and reads back what it wrote", () => {
-    assert.equal(lotteryHref(DEFAULTS), "/lottery");
+  const CURRENT = { jackpot: 234_000_000, cash: 101_000_000 };
+
+  it("leaves the defaults out, but never the jackpot, and reads back what it wrote", () => {
+    assert.equal(lotteryHref(DEFAULTS), "/lottery?jackpot=1000000000");
     assert.equal(lotteryHref({ ...DEFAULTS, game: "mega-millions", jackpot: 1_500_000_000 }), "/lottery?game=mega-millions&jackpot=1500000000");
-    assert.deepEqual(readChoices(query(lotteryHref(ALL))), { choices: ALL, unknown: [] });
+    for (const c of [DEFAULTS, ALL]) {
+      assert.deepEqual(readChoices(query(lotteryHref(c)), () => CURRENT), { choices: c, unknown: [], follows: false });
+    }
+  });
+
+  it("with no jackpot follows the game's current one, with its cash value", () => {
+    const start = (game: string) => (game === "powerball" ? CURRENT : { jackpot: 87_000_000, cash: 38_500_000 });
+    assert.deepEqual(readChoices({}, start), { choices: { ...DEFAULTS, ...CURRENT }, unknown: [], follows: true });
+    assert.deepEqual(readChoices({ game: "mega-millions", rate: "3" }, start).choices, { ...DEFAULTS, game: "mega-millions", rate: 3, ...start("mega-millions") });
+    assert.deepEqual(readChoices({}), { choices: DEFAULTS, unknown: [], follows: true }, "none: the default");
+    // It's written back with neither, whatever they are, and the rest kept.
+    assert.equal(lotteryHref({ ...DEFAULTS, ...CURRENT }, true), "/lottery");
+    assert.equal(lotteryHref({ ...DEFAULTS, ...CURRENT, game: "mega-millions", rate: 3 }, true), "/lottery?game=mega-millions&rate=3");
+    // A cash value with no jackpot would go with another one tomorrow.
+    assert.deepEqual(readChoices({ cash: "90000000" }, start), { choices: { ...DEFAULTS, ...CURRENT }, unknown: ["cash"], follows: true });
   });
 
   it("falls back to the default for a value that isn't one, and says which", () => {
     const wrong = { game: "euro", jackpot: "1e9", tickets: "-1", option: "megaplier", cash: "1.5", rate: "9", filing: "both" };
-    assert.deepEqual(readChoices(wrong), { choices: DEFAULTS, unknown: ["game", "jackpot", "tickets", "option", "cash", "rate", "filing"] });
+    assert.deepEqual(readChoices(wrong), {
+      choices: DEFAULTS,
+      unknown: ["game", "jackpot", "tickets", "option", "cash", "rate", "filing"],
+      follows: true,
+    });
     for (const jackpot of ["999999", "10000000001", "01000000000", "1,000,000,000", " 1000000000", "1000000000.0"]) {
       assert.deepEqual(readChoices({ jackpot }).unknown, ["jackpot"], jackpot);
     }
-    assert.deepEqual(readChoices({ jackpot: "", rate: "5" }), { choices: DEFAULTS, unknown: [] });
+    assert.deepEqual(readChoices({ jackpot: "", rate: "5" }), { choices: DEFAULTS, unknown: [], follows: true });
     assert.deepEqual(readChoices({ game: "mega-millions", option: "power-play" }).unknown, ["option"]);
     assert.deepEqual(readChoices({ jackpot: "1000000", cash: "1000001" }).unknown, ["cash"]);
   });
@@ -366,7 +398,7 @@ describe("a card", () => {
     assert.equal(lotteryHref(choicesOf(powerball)), "/lottery?jackpot=234000000&cash=101000000");
     const address = lotteryHref(choicesOf(mega));
     assert.equal(address, "/lottery?game=mega-millions&jackpot=234000000&cash=101000000");
-    assert.deepEqual(readChoices(query(address)), { choices: choicesOf(mega), unknown: [] });
+    assert.deepEqual(readChoices(query(address)), { choices: choicesOf(mega), unknown: [], follows: false });
   });
 
   it("shows parts that add up to the total shown", () => {
@@ -393,6 +425,40 @@ describe("a card", () => {
   it("goes by the jackpot read first", () => {
     assert.equal(readAt([mega, powerball]), powerball.as_of);
     assert.equal(readAt([]), null);
+  });
+
+  it("gives the calculator its start, a game with none the default", () => {
+    assert.deepEqual(startAt([mega, powerball], "powerball"), { jackpot: 234_000_000, cash: 101_000_000 });
+    assert.deepEqual(startAt([powerball], "mega-millions"), { jackpot: DEFAULTS.jackpot, cash: null });
+    // At it only with its own game and cash value, or the answer is another.
+    const c = choicesOf(powerball);
+    assert.deepEqual([c, { ...c, cash: null }, { ...c, game: "mega-millions" }, { ...c, rate: 3 }].map((x) => isAt(powerball, x)), [true, false, false, true]);
+  });
+
+  it("is called today's only while it is", () => {
+    const at = (of: Partial<CurrentGame>) => [nowWords(game(of), AT), startWords(game(of), choicesOf(game(of)), AT, true, false)];
+    assert.deepEqual(at({}), ["Today's jackpot: $234 million", "It starts at today's jackpot."]);
+    const closes_at = "2027-01-01T18:00:00Z";
+    assert.deepEqual(at({ closes_at }), ["Latest jackpot: $234 million", "It starts at the latest jackpot: the next isn't in yet."]);
+    assert.deepEqual(at({ as_of: ago(36) })[0], "Today's jackpot: $234 million");
+    assert.deepEqual(at({ as_of: ago(50) }), ["Latest jackpot: $234 million", "It starts at the latest jackpot we have, read 50 hours ago."]);
+    assert.match(at({ as_of: ago(100), closes_at })[1]!, /read 4 days ago\.$/);
+    const answer = { ...value, jackpot: 234_000_000, cash: 101_000_000 };
+    const which = (of: Partial<CurrentGame>, v = answer) => whichWord(game(of), v, AT);
+    assert.deepEqual([which({}), which({ closes_at }), which({ as_of: ago(50) }), whichWord(null, answer, AT)], ["today's", "the latest", "the latest", "a"]);
+    assert.deepEqual([which({}, { ...answer, cash: 105_000_000 }), which({}, { ...answer, jackpot: 235_000_000 })], ["a", "a"], "another cash value or jackpot");
+  });
+
+  it("missing, the calculator says why it starts at $1 billion, while it's there", () => {
+    const none = "There's no current one, so it starts at $1 billion.";
+    const missed = "Today's didn't come in time, so it starts at $1 billion.";
+    assert.equal(startWords(null, DEFAULTS, AT, true, false), none);
+    assert.equal(startWords(null, DEFAULTS, AT, true, true), missed);
+    assert.equal(startWords(powerball, DEFAULTS, AT, true, true), missed, "it came after all, for the cards");
+    // A game's that has none, chosen from one that has.
+    assert.equal(startWords(null, { ...DEFAULTS, game: "mega-millions" }, AT, false, false), none);
+    assert.equal(startWords(powerball, DEFAULTS, AT, false, false), null, "$1 billion is the visitor's choice");
+    assert.equal(startWords(null, { ...DEFAULTS, jackpot: 500_000_000 }, AT, false, false), null);
   });
 });
 
@@ -461,6 +527,7 @@ describe("the curve", () => {
     assert.deepEqual(readout(value, curve, alone, null), { at: "$1 billion", says: "60¢ back with other people playing, 63¢ if no one else played." });
     assert.deepEqual(readout(value, curve, alone, 97), { at: "$2 billion", says: "79¢ back with other people playing, $1.12 if no one else played." });
     assert.match(readout({ ...value, tickets_from: "given" }, curve, alone, null).says, /with the other tickets you gave,/);
+    assert.match(readout({ ...value, cash: 430_000_000, cash_from: "given" }, curve, alone, null).says, /^60¢ back with a cash value of \$430 million, 63¢/);
     assert.match(readout({ ...value, jackpot: 5_000_000_000 }, curve, alone, null).says, /^not on the curve, since no jackpot has been that large\./);
     assert.match(readout({ ...value, jackpot: 20_000_000 }, curve, alone, null).says, /^not on the curve, which starts at \$60 million\.$/);
   });
@@ -481,7 +548,7 @@ describe("a return above $1", () => {
     assert.match(whyAbove(none, curve)!, /^That's with no one else playing\. With the \d+ million other tickets we'd estimate, it's 79¢\.$/);
     assert.equal(ticketsWords(none).number, "None: no one else playing, as you chose");
     assert.match(whyAbove(rich({ tickets: 1_000_000, tickets_from: "given" }), curve)!, /^That's with only 1 million other tickets\./);
-    assert.match(whyAbove(rich({ cash: 1_900_000_000, cash_from: "given" }), curve)!, /^That's with the cash value you gave, \$1\.9 billion\. With the cash value worked out at 5% a year, it's 79¢\.$/);
+    assert.match(whyAbove(rich({ cash: 1_900_000_000, cash_from: "given" }), curve)!, /^That's with a cash value of \$1\.9 billion\. With the cash value worked out at 5% a year, it's 79¢\.$/);
     assert.match(whyAbove(rich({}), { ...curve, rate: 2 })!, /^That's at 2% a year, which makes the cash value \d+% of the jackpot\./);
     // More tickets than estimated can't be what did it: the rate is.
     assert.match(whyAbove(rich({ tickets: 400_000_000, tickets_from: "given" }), { ...curve, rate: 2 })!, /^That's at 2% a year/);

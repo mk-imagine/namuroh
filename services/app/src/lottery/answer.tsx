@@ -5,7 +5,8 @@ import { backWords, ticketsWords, whyAbove } from "./words";
 
 // The answer (ADR 0026, section 1): what a dollar gives back, as one large
 // figure and a bar of the dollar in its parts, then what it depends on.
-export function Answer({ value: v, curve, busy }: { value: Value; curve: Curve; busy: boolean }) {
+// `which` jackpot it is: today's, while that's true.
+export function Answer({ value: v, curve, which, busy }: { value: Value; curve: Curve; which: string; busy: boolean }) {
   const jackpot = v.tiers.find((t) => t.rank === 1);
   const back = v.total.per_dollar_after_tax;
   const fromJackpot = jackpot?.returns.per_dollar_after_tax ?? 0;
@@ -19,7 +20,7 @@ export function Answer({ value: v, curve, busy }: { value: Value; curve: Curve; 
   return (
     <section id="lottery-answer" aria-labelledby="answer-title" aria-busy={busy ? "true" : undefined}>
       <h2 id="answer-title">
-        {v.name}, at a {money(v.jackpot)} jackpot
+        {v.name}, at {which} {money(v.jackpot)} jackpot
       </h2>
       <p class="back">
         <span class="back-value" id="lottery-back">{cents(back)}</span> <span class="back-words">{backWords(v)}</span>

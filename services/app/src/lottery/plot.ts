@@ -138,6 +138,7 @@ export function readout(value: Value, curve: Curve, alone: Curve, pointed: numbe
           : `not on the curve, which starts at ${money(CURVE.min)}.`,
     };
   }
-  const how = value.tickets_from === "given" ? "the other tickets you gave" : value.cash_from === "given" ? "the cash value you gave" : "other people playing";
+  const how =
+    value.tickets_from === "given" ? "the other tickets you gave" : value.cash_from === "given" ? `a cash value of ${money(value.cash)}` : "other people playing";
   return { at: money(value.jackpot), says: say(value.total.per_dollar_after_tax, how, here.per_dollar_after_tax) };
 }

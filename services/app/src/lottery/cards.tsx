@@ -1,79 +1,19 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { Current, CurrentGame } from "../contract/lottery";
+import type { CurrentGame } from "../contract/lottery";
 import { agoText, whenText } from "../when";
 import { Bar, Key } from "./bar";
 import { type Choices, GAMES, lotteryHref } from "./choices";
-import { choicesOf, closed, inOrder, oldWords, partsOf, readAt } from "./current";
+import { choicesOf, closed, partsOf, readAt } from "./current";
 import { dateText, dollars, inDollars, money, shortDayText } from "./format";
-import { loadCurrent } from "./load";
-import { type Failure, failureWords } from "./words";
-
-const REFRESH_MS = 15 * 60_000;
-
-// `held`: the calculator below was being used when this came, so the section
-// keeps the placeholders' height whatever it shows.
-type State =
-  | { kind: "loading" }
-  | { kind: "failed"; failure: Failure; held: boolean }
-  | { kind: "ok"; source: string; games: CurrentGame[]; old: string | null; held: boolean };
+import type { Now } from "./use-current";
+import { failureWords } from "./words";
 
 // What a ticket gives back at the games' current jackpots, a card each (ADR
-// 0026, section 12), above the calculator. Its state is its own: whatever
-// comes of this request, the calculator doesn't change. The pre-rendered file
-// holds placeholders of the cards' size, so nothing moves when they arrive;
-// with no game to show, the section goes away. `touched`: set by the page
-// when the calculator is used. `onTry`: a card's link was followed.
-export function Cards({ touched, onTry }: { touched: { current: boolean }; onTry: (choices: Choices) => void }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
-  // The server's clock less the browser's, from the answer's Date: an old
-  // jackpot and a closed draw go by the server's time, as quake watch's do.
-  const offset = useRef(0);
-  const serverNow = () => Date.now() + offset.current;
-  const [nowMs, setNowMs] = useState(0);
-  const round = useRef<AbortController | null>(null);
-  const askedAt = useRef(0);
-
-  // `quietly`: a refresh, which keeps what's shown unless a new answer comes
-  // while the calculator isn't being used.
-  const ask = (quietly: boolean) => {
-    round.current?.abort();
-    const mine = new AbortController();
-    round.current = mine;
-    askedAt.current = Date.now();
-    touched.current = false;
-    if (!quietly) setState({ kind: "loading" });
-    void loadCurrent(mine.signal).then((r) => {
-      const held = touched.current;
-      if (mine.signal.aborted || (quietly && (held || !r.ok))) return;
-      if (!r.ok) return setState({ kind: "failed", failure: r.failure, held });
-      const date = r.date === null ? NaN : Date.parse(r.date);
-      if (!Number.isNaN(date)) offset.current = date - Date.now();
-      const games = inOrder(r.body);
-      setNowMs(serverNow());
-      // Held, the warning would push the calculator: the line under the cards
-      // still says when the jackpots were read.
-      setState({ kind: "ok", source: r.body.source, games, old: held ? null : oldWords(games, serverNow()), held });
-    });
-  };
-
-  // Every minute, whether a draw's sales have closed, and how long ago the
-  // jackpots were read. They're asked for again when the tab comes back after
-  // 15 minutes away.
-  useEffect(() => {
-    ask(false);
-    const tick = setInterval(() => setNowMs(serverNow()), 60_000);
-    const back = () => {
-      if (document.visibilityState === "visible" && Date.now() - askedAt.current >= REFRESH_MS) ask(true);
-    };
-    document.addEventListener("visibilitychange", back);
-    return () => {
-      round.current?.abort();
-      clearInterval(tick);
-      document.removeEventListener("visibilitychange", back);
-    };
-  }, []);
-
+// 0026, section 12), above the calculator. The pre-rendered file holds
+// placeholders of the cards' size, so nothing moves when they arrive; with no
+// game to show, the section goes away. `onTry`: a card's link was followed.
+export function Cards({ now, onTry }: { now: Now; onTry: (choices: Choices) => void }) {
+  const { state, nowMs } = now;
   const loading = state.kind === "loading";
   const games = state.kind === "ok" ? state.games : [];
   const held = !loading && state.held;
@@ -103,7 +43,7 @@ export function Cards({ touched, onTry }: { touched: { current: boolean }; onTry
         {failed && (
           <div role="alert" id="now-error">
             <p>The current jackpots didn't load. {failureWords(state.failure)}</p>
-            <button id="now-retry" type="button" onClick={() => ask(false)}>
+            <button id="now-retry" type="button" onClick={now.retry}>
               Try again
             </button>
           </div>

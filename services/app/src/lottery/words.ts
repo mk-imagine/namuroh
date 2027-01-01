@@ -51,7 +51,7 @@ export function whyAbove(v: Value, curve: Curve): string | null {
     const who = v.tickets === 0 ? "no one else playing" : `only ${count(v.tickets)} other tickets`;
     return `That's with ${who}.${instead(`With the ${count(usual?.tickets ?? 0)} other tickets we'd estimate${v.cash_from === "given" ? `, and ${worked}` : ""}`)}`;
   }
-  if (v.cash_from === "given") return `That's with the cash value you gave, ${money(v.cash)}.${instead(`With ${worked}`)}`;
+  if (v.cash_from === "given") return `That's with a cash value of ${money(v.cash)}.${instead(`With ${worked}`)}`;
   if (curve.rate < DEFAULTS.rate) {
     return `That's at ${curve.rate}% a year, which makes the cash value ${percent(v.cash / v.jackpot)} of the jackpot. The lotteries' own were 41 to 42% of it on December 30, 2026.`;
   }
@@ -84,7 +84,7 @@ export function payoutWords(p: Payout): string {
     return `The two are worth about the same today because we worked the cash value out at the same ${p.rate}%. To compare them for a real draw, type its cash value under “More choices”.`;
   }
   if (p.equal_rate === undefined) return "At no rate from 0 to 30% a year are the two worth the same after tax.";
-  return `With the cash value you gave, the two are worth the same after tax at ${p.equal_rate.toFixed(1)}% a year. If your money would earn more than that, the cash is worth more.`;
+  return `With this cash value, the two are worth the same after tax at ${p.equal_rate.toFixed(1)}% a year. If your money would earn more than that, the cash is worth more.`;
 }
 
 // --- The states ---------------------------------------------------------------
