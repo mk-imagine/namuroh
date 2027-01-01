@@ -249,7 +249,8 @@ def test_the_cache_reads_every_version() -> None:
 
     rules = asyncio.run(run())
     assert {(v.game_id, v.first_draw.isoformat()) for v in rules.versions} == set(VERSIONS)
-    assert [(y.tax_year, y.filing) for y in rules.tax_years] == [(2026, "joint"), (2026, "single")]
+    assert [(y.tax_year, y.filing) for y in rules.tax_years] == [
+        (2026, "joint"), (2026, "single"), (2027, "joint"), (2027, "single")]
     for y in rules.tax_years:
         assert y.standard > 0 and y.brackets[0].lower == 0
         assert [b.rate_percent for b in y.brackets] == [10, 12, 22, 24, 32, 35, 37]
@@ -404,7 +405,7 @@ def test_a_plays_return(rules: Rules, game: str, query: str, before: str | None,
     assert before in (None, f"{total['per_dollar_before_tax']:.2f}")
     assert f"{total['per_dollar_after_tax']:.2f}" == after
     assert f"{got['set_prizes']['before_tax']:.4f}" == set_prizes
-    assert (got["tax_year"], got["prizes_apply"]) == (2026, "outside California")
+    assert (got["tax_year"], got["prizes_apply"]) == (2027, "outside California")
 
 
 def test_a_plays_other_tickets(rules: Rules) -> None:
