@@ -11,9 +11,13 @@ export interface FormProps {
   problems: Problems;
   rules: Game | null; // the game's rules, once they've come: the option is theirs
   value: Value | null; // for the numbers an empty field stands for
+  // The game's current jackpot, first of the buttons, and whether it's the one
+  // chosen; "blank" keeps its place; null when there's none.
+  now: { words: string; chosen: boolean } | "blank" | null;
   onType: (field: Field, text: string) => void;
   onLeave: (field: Field, text: string) => void; // Enter, or leaving a changed field
   onJackpot: (dollars: number) => void;
+  onNow: () => void;
   onChoose: (chosen: Chosen) => void;
 }
 
@@ -26,6 +30,7 @@ export function ChoicesForm(p: FormProps) {
   const option = p.rules?.options.find((o) => !o.included);
   const jackpot = readTyped("jackpot", p.texts.jackpot);
   const v = p.value;
+  const now = p.now === "blank" ? null : p.now;
   const stands = (field: "tickets" | "cash", n: number) => showTyped(field, Number(n.toPrecision(3)));
   const more = [option && optionName(option.option)].filter(Boolean).map((name) => `, ${name}`);
   return (
@@ -40,8 +45,26 @@ export function ChoicesForm(p: FormProps) {
         {jackpot.ok && jackpot.value !== null ? `That's ${exactly(jackpot.value)}.` : "1,000 million is $1 billion."}
       </Typed>
       <div class="picks" role="group" aria-label="Jackpots to try">
+        {p.now && (
+          <button
+            id="lottery-pick-now"
+            class={now ? undefined : "is-blank"}
+            type="button"
+            disabled={!ready || !now}
+            aria-pressed={now?.chosen ? "true" : "false"}
+            onClick={p.onNow}
+          >
+            {now?.words ?? "\u00a0"}
+          </button>
+        )}
         {JACKPOTS.map((j) => (
-          <button key={j} type="button" disabled={!ready} aria-pressed={j === c.jackpot ? "true" : "false"} onClick={() => p.onJackpot(j)}>
+          <button
+            key={j}
+            type="button"
+            disabled={!ready}
+            aria-pressed={ready && j === c.jackpot ? "true" : "false"}
+            onClick={() => p.onJackpot(j)}
+          >
             {money(j)}
           </button>
         ))}
@@ -53,14 +76,19 @@ export function ChoicesForm(p: FormProps) {
             Empty: our estimate for the jackpot. 0: no one else plays.
           </Typed>
           <Typed {...p} field="cash" label="Cash value, in millions of dollars" placeholder={v && v.cash_from === "computed" ? stands("cash", v.cash) : ""}>
-            Lotteries advertise it beside the jackpot. Empty: worked out at the rate below.
+            Lotteries advertise it beside the jackpot, and it goes with it: another jackpot clears it. Empty: worked out at the rate below.
           </Typed>
           <div class="field">
             <label for="f-rate">Interest rate, a year</label>
             <select id="f-rate" value={String(c.rate)} disabled={!ready} aria-describedby="h-rate" onChange={(e) => p.onChoose({ rate: Number(e.currentTarget.value) })}>
               {RATES.map((r) => <option key={r} value={String(r)}>{r}%{r === DEFAULTS.rate && " (our assumption)"}</option>)}
             </select>
-            <span class="hint" id="h-rate">What money earns while the yearly payments wait. A lower rate means a larger cash value.</span>
+            <span class="hint" id="h-rate">
+              What money earns while the yearly payments wait.{" "}
+              {c.cash === null
+                ? "A lower rate means a larger cash value."
+                : "With a cash value above, it changes only the curve, and what the payments are worth today."}
+            </span>
           </div>
           <div class="field">
             <label for="f-filing">Tax filing</label>

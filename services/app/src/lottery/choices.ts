@@ -52,9 +52,12 @@ export interface Choices {
   filing: Filing;
 }
 
-// The ones picked from a list; the others are typed.
-export type Chosen = Partial<Pick<Choices, "game" | "option" | "rate" | "filing">>;
+// A jackpot, and the cash value that goes with it.
+export type Start = Pick<Choices, "jackpot" | "cash">;
+// The ones picked; the others are typed.
+export type Chosen = Partial<Pick<Choices, "game" | "option" | "rate" | "filing"> & Start>;
 
+// The jackpot is the start when no current one is known (section 2).
 export const DEFAULTS: Choices = {
   game: "powerball",
   jackpot: 1_000_000_000,
@@ -71,8 +74,12 @@ const NAMES = ["game", "jackpot", "tickets", "option", "cash", "rate", "filing"]
 export type Name = (typeof NAMES)[number];
 
 // The address's choices. A value that isn't one falls back to its default,
-// and is named in `unknown`, so the screen can say so.
-export function readChoices(query: Record<string, string | undefined>): { choices: Choices; unknown: Name[] } {
+// and is named in `unknown`, so the screen can say so. An address that gives
+// no jackpot `follows` the game's current one, with its cash value: `start`.
+export function readChoices(
+  query: Record<string, string | undefined>,
+  start: (game: string) => Start = () => DEFAULTS,
+): { choices: Choices; unknown: Name[]; follows: boolean } {
   const unknown: Name[] = [];
   const choices: Choices = { ...DEFAULTS };
   const read = <N extends Name>(name: N, value: (text: string) => Choices[N] | undefined) => {
@@ -88,18 +95,23 @@ export function readChoices(query: Record<string, string | undefined>): { choice
   };
   read("game", (text) => GAMES.find((g) => g.id === text)?.id);
   read("jackpot", whole("jackpot", LIMITS.jackpot.max));
+  const follows = !query.jackpot || unknown.includes("jackpot");
+  if (follows) ({ jackpot: choices.jackpot, cash: choices.cash } = start(choices.game));
   read("tickets", whole("tickets", LIMITS.tickets.max));
   read("option", (text) => (text === gameOf(choices.game).option ? text : undefined));
-  read("cash", whole("cash", choices.jackpot));
+  // A cash value is its jackpot's, so without one it means nothing.
+  read("cash", follows ? () => undefined : whole("cash", choices.jackpot));
   read("rate", (text) => RATES.find((r) => String(r) === text));
   read("filing", (text) => FILINGS.find((f) => f.id === text)?.id);
-  return { choices, unknown };
+  return { choices, unknown, follows };
 }
 
-// The screen's address for these choices, defaults left out. The only
-// function that builds one.
-export function lotteryHref(c: Choices): string {
-  const q = query(c, NAMES);
+// The screen's address for these choices, defaults left out, but for the
+// jackpot: what the page starts at changes by the day, so a link that left it
+// out would show another one tomorrow. One that `follows` leaves it out, with
+// its cash value. The only function that builds an address.
+export function lotteryHref(c: Choices, follows = false): string {
+  const q = query(c, follows ? NAMES.filter((n) => n !== "jackpot" && n !== "cash") : NAMES);
   return q ? `/lottery?${q}` : "/lottery";
 }
 
@@ -107,7 +119,7 @@ function query(c: Choices, names: readonly Name[]): string {
   const q = new URLSearchParams();
   for (const name of names) {
     const v = c[name];
-    if (v !== null && v !== DEFAULTS[name]) q.set(name, String(v));
+    if (v !== null && (v !== DEFAULTS[name] || name === "jackpot")) q.set(name, String(v));
   }
   return q.toString();
 }
@@ -162,8 +174,10 @@ export function textsOf(c: Choices): Omit<Texts, "income"> {
 }
 
 // The choices once what's typed is taken in. A refused field keeps the value
-// it had, and says why, so nothing is asked for on its account.
-export function settle(texts: Texts, was: Choices, income: number): { choices: Choices; income: number; problems: Problems } {
+// it had, and says why, so nothing is asked for on its account. A cash value
+// goes with its jackpot, whoever gave it: left in place under another one, it
+// would make the answer wrong. So `texts` may come back with its field empty.
+export function settle(texts: Texts, was: Choices, income: number): { choices: Choices; income: number; problems: Problems; texts: Texts } {
   const problems: Problems = {};
   const take = <T extends number | null>(field: Field, had: T): T => {
     const r = readTyped(field, texts[field]);
@@ -171,15 +185,20 @@ export function settle(texts: Texts, was: Choices, income: number): { choices: C
     problems[field] = r.problem;
     return had;
   };
-  let jackpot = take("jackpot", was.jackpot);
-  let cash = take("cash", was.cash);
+  const jackpot = take("jackpot", was.jackpot);
+  const typed = take("cash", was.cash);
+  const went = jackpot !== was.jackpot && typed !== null && typed === was.cash;
+  let cash = went ? null : typed;
   if (cash !== null && cash > jackpot) {
-    // Said under the field that was changed.
-    if (jackpot !== was.jackpot) problems.jackpot = "Less than the cash value given under “More choices”.";
-    else problems.cash = FIELDS.cash.range;
-    ({ jackpot, cash } = was);
+    problems.cash = FIELDS.cash.range;
+    cash = jackpot === was.jackpot ? was.cash : null;
   }
-  return { choices: { ...was, jackpot, cash, tickets: take("tickets", was.tickets) }, income: take("income", income) ?? 0, problems };
+  return {
+    choices: { ...was, jackpot, cash, tickets: take("tickets", was.tickets) },
+    income: take("income", income) ?? 0,
+    problems,
+    texts: went && !problems.cash ? { ...texts, cash: "" } : texts,
+  };
 }
 
 // --- The requests -------------------------------------------------------------

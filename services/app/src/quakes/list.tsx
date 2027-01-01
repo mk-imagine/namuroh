@@ -1,5 +1,6 @@
 import type { Quake } from "../contract/quakes";
-import { agoText, depthText, magnitudeSize, whenText } from "./format";
+import { agoText, whenText } from "../when";
+import { depthText, magnitudeSize } from "./format";
 
 // One quake: its magnitude block, its place as the link to USGS's page for
 // it, when (relative, then absolute in the visitor's timezone) and how deep.

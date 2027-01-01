@@ -1,6 +1,6 @@
 // How quake watch shows a quake (ADR 0024): its magnitude's size, its
-// depth, its times in the visitor's timezone, and its place on the map.
-// Imports nothing, so Node's tests run it as it is.
+// depth, and its place on the map. Its times are ../when.ts's. Imports
+// nothing, so Node's tests run it as it is.
 
 // The map: equirectangular, centered on the Pacific (150°E), from 80°N to
 // 60°S, in quarter degrees. tools/quakes-map/land.mjs draws the land on the
@@ -42,27 +42,4 @@ export function magnitudeSize(magnitude: number | undefined): "s" | "m" | "l" | 
 
 export function depthText(km: number): string {
   return km < 0 ? `${(-km).toFixed(1)} km above sea level` : `${km.toFixed(1)} km deep`;
-}
-
-// "Dec 18, 2:11 PM", in the visitor's timezone.
-const WHEN = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-export const whenText = (iso: string): string => WHEN.format(new Date(iso));
-
-// "now", "38 min. ago", "5 hr. ago", "yesterday", "3 days ago".
-const AGO = new Intl.RelativeTimeFormat("en-US", { style: "short", numeric: "auto" });
-export function agoText(iso: string, nowMs: number): string {
-  const s = Math.max(0, (nowMs - Date.parse(iso)) / 1000);
-  if (s < 60) return AGO.format(0, "second");
-  if (s < 3600) return AGO.format(-Math.floor(s / 60), "minute");
-  if (s < 86400) return AGO.format(-Math.floor(s / 3600), "hour");
-  return AGO.format(-Math.floor(s / 86400), "day");
-}
-
-// The visitor's timezone, by name and offset: "Pacific Standard Time (UTC−8)".
-export function timezoneText(at: Date): string {
-  const part = (timeZoneName: "long" | "shortOffset") =>
-    new Intl.DateTimeFormat("en-US", { timeZoneName }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "";
-  const offset = part("shortOffset").replace("GMT", "UTC").replace("-", "−");
-  const name = part("long");
-  return name && offset && name !== offset ? `${name} (${offset})` : offset || name;
 }

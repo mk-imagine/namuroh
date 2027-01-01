@@ -16,7 +16,7 @@ export function Assume({ answers, withIncome, year, busy }: { answers: Answers; 
         <li>
           <strong>The cash value</strong>{" "}
           {v.cash_from === "given"
-            ? `is the one you gave, ${money(v.cash)}. The curve works its own out from each jackpot, at ${curve.rate}% a year.`
+            ? `is the one under “More choices”, ${money(v.cash)}. The curve works its own out from each jackpot, at ${curve.rate}% a year.`
             : `is worked out from the jackpot, at ${curve.rate}% a year${curve.rate === DEFAULTS.rate ? ", our assumption" : ""}: ${money(v.cash)}.`}{" "}
           The lotteries' own were 41 to 42% of the jackpot on December 30, 2026, which takes a rate of 5.5% or more, so 5% flatters a ticket a
           little.

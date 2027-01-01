@@ -1,7 +1,8 @@
-// The lottery calculator's answers, from GET /api/lottery/games/{game}... (ADR
-// 0025, public), each cast to its contract's type (ADR 0008, rule 3).
+// The lottery calculator's answers, from GET /api/lottery/games/{game}... and
+// GET /api/lottery/current (ADR 0025, public), each cast to its contract's
+// type (ADR 0008, rule 3).
 import { getJSON } from "../api";
-import type { Curve, Game, Payout, Value } from "../contract/lottery";
+import type { Current, Curve, Game, Payout, Value } from "../contract/lottery";
 import type { Part, Paths } from "./choices";
 import type { Failure } from "./words";
 
@@ -13,6 +14,21 @@ export interface Answers {
   payout: Payout;
 }
 
+type Got<T> = { ok: true; body: T; date: string | null } | { ok: false; failure: Failure };
+
+async function get<T>(path: string, options: Parameters<typeof getJSON>[1]): Promise<Got<T>> {
+  try {
+    const r = await getJSON<T>(path, options);
+    if (r.kind !== "ok") return { ok: false, failure: r.kind === "signed-out" ? 401 : r.status };
+    return { ok: true, body: r.body, date: r.date };
+  } catch {
+    return { ok: false, failure: "unreadable" }; // not JSON
+  }
+}
+
+// The games' current jackpots, for the cards (ADR 0026, section 12).
+export const loadCurrent = (signal: AbortSignal): Promise<Got<Current>> => get("/api/lottery/current", { signal });
+
 export type Loaded = { ok: true; answers: Partial<Answers>; date: string | null } | { ok: false; failure: Failure };
 
 // The parts asked for, all of them or a failure: numbers from two different
@@ -21,13 +37,8 @@ export type Loaded = { ok: true; answers: Partial<Answers>; date: string | null 
 export async function load(paths: Paths, parts: readonly Part[], income: number, signal: AbortSignal): Promise<Loaded> {
   const one = async <P extends Part>(part: P): Promise<Loaded> => {
     const cache = income > 0 && part !== "rules" ? "no-store" : "default";
-    try {
-      const r = await getJSON<Answers[P]>(paths[part], { signal, cache });
-      if (r.kind !== "ok") return { ok: false, failure: r.kind === "signed-out" ? 401 : r.status };
-      return { ok: true, answers: { [part]: r.body }, date: r.date };
-    } catch {
-      return { ok: false, failure: "unreadable" }; // not JSON
-    }
+    const r = await get<Answers[P]>(paths[part], { signal, cache });
+    return r.ok ? { ok: true, answers: { [part]: r.body }, date: r.date } : r;
   };
   let date: string | null = null;
   const answers: Partial<Answers> = {};

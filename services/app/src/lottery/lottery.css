@@ -4,7 +4,7 @@
    curve's labels sit in CSS grids of equal steps. The notice is
    notice.css's; the wide frame is layout.css's. */
 @layer components {
-  #lottery > * + * { margin-block-start: var(--space-6); }
+  :is(#lottery, .lottery-example) > * + * { margin-block-start: var(--space-6); }
   #lottery section > * + *, .lottery-lede > * + * { margin-block-start: var(--space-3); }
   #lottery-notice > * + * { margin-block-start: var(--space-2); }
   /* A finger's size for everything that's pressed or typed in. */
@@ -22,6 +22,60 @@
     .lottery-more { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-7); }
   }
 
+  /* The cards: what a ticket gives back at each game's current jackpot. A
+     card's height is its placeholder's, in every state, so nothing under the
+     cards moves when they come: text that could take one line or two takes
+     as many as the card's width says. */
+  .lottery-now .now-body { display: grid; }
+  .now-body > * { min-inline-size: 0; }
+  .now-body > .notice-warning { margin-block-end: var(--space-4); }
+  /* An alert that came while the calculator was being used stands where the
+     cards would, whose place is kept. */
+  .now-body > [role="alert"] { grid-area: 1 / 1; align-self: start; z-index: 1; }
+  .now-body > [role="alert"] + .now-cards { grid-area: 1 / 1; }
+  .now-body button { min-block-size: 2.75rem; }
+  .is-blank { visibility: hidden; }
+  .cards { display: grid; gap: var(--space-4); padding: 0; list-style: none; }
+  @media (min-width: 40rem) { .cards { grid-template-columns: repeat(2, minmax(0, 28rem)); } }
+  .card {
+    min-inline-size: 0;
+    padding: var(--space-4);
+    border: var(--rule-thin) solid var(--color-rule);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    container-type: inline-size;
+  }
+  .card > * + * { margin-block-start: var(--space-2); }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+  .card-closed { font-size: var(--text-sm); line-height: 1; font-weight: 600; white-space: nowrap; }
+  .card .back { gap: var(--space-3); }
+  .card .back-value { font-size: calc(var(--text-3xl) * 1.35); font-variant-numeric: tabular-nums; }
+  .card .dollar { block-size: 0.75rem; }
+  .card .facts > div { padding-block: var(--space-1); }
+  .card .facts > div:last-child { border-block-end: 0; }
+  .card .amounts > span { display: block; }
+  .card .keys { flex-direction: column; }
+  @container (min-width: 20rem) {
+    .card .amounts > span { display: inline; }
+    .card .keys { flex-direction: row; }
+  }
+  .card .to-calculator { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-size: var(--text-sm); font-weight: 600; }
+  .blank { padding-inline-end: 6em; border-radius: var(--radius-sm); background: var(--color-rule); }
+  :is(.back-value, .keys) .blank { padding-inline-end: 1.5em; }
+  .source { max-inline-size: var(--measure); margin-block-start: var(--space-3); font-size: var(--text-sm); color: var(--color-muted); }
+  .as-of { min-block-size: 3.2em; } /* two lines; from 40rem, one */
+  @media (min-width: 40rem) { .as-of { min-block-size: 0; } }
+
+  /* The calculator's heading, which a card's link leads to. */
+  .lottery-try > * + * { margin-block-start: var(--space-2); }
+  .lottery-try { scroll-margin-block-start: var(--space-4); }
+  /* Three lines' height on a phone, then two, then one: room for the longest
+     of what it says of the start, so the choices stay put when that changes. */
+  #lottery-start { min-block-size: 4.8em; }
+  @media (min-width: 40rem) { #lottery-start { min-block-size: 3.2em; } }
+  @media (min-width: 64rem) { #lottery-start { max-inline-size: none; min-block-size: 0; } }
+  .lottery-now + .lottery-try { padding-block-start: var(--space-5); border-block-start: var(--rule-thin) solid var(--color-rule); }
+
   /* The live region is always there, so it takes no room until it says
      something that shows. */
   #lottery > .lottery-status { margin-block-start: 0; }
@@ -32,6 +86,7 @@
   #lottery section[aria-busy="true"]:not(.is-waiting) { opacity: 0.45; }
   .is-waiting .bar { block-size: 1.2em; border-radius: var(--radius-sm); background: var(--color-surface); }
   .is-waiting .bar.tall { block-size: 12rem; }
+  .is-waiting.for-answer { min-block-size: 30rem; }
 
   /* The answer. */
   .back { display: flex; align-items: center; gap: var(--space-4); }
@@ -90,6 +145,7 @@
   .picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   @container (min-width: 27rem) { .picks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .picks button { justify-content: center; padding-inline: var(--space-2); }
+  #lottery-pick-now { grid-column: 1 / -1; }
   .picks button[aria-pressed="true"] { border-color: var(--color-text); background: var(--color-text); color: var(--color-bg); }
   .check { display: flex; align-items: center; gap: var(--space-2); min-block-size: 2.75rem; }
   .check > input { flex: none; inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--color-accent); }

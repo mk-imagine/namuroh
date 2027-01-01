@@ -14,6 +14,9 @@ export function cents(dollars: number): string {
 // The same for a screen reader's sentence: "60 cents".
 export const centsSpoken = (dollars: number): string => cents(dollars).replace(/^1¢$/, "1 cent").replace("¢", " cents");
 
+// What a ticket gives back, given in cents, beside its price: "$0.44".
+export const inDollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
+
 // A part of a dollar, to a tenth of a cent: "14.4¢".
 export function tenths(dollars: number): string {
   const t = dollars * 100;
@@ -68,3 +71,9 @@ const day = (o: Intl.DateTimeFormatOptions) => {
 };
 export const dayText = day({ year: "numeric", month: "long", day: "numeric" });
 export const monthText = day({ year: "numeric", month: "long" });
+// A draw's day: "Saturday, January 2".
+export const dateText = day({ weekday: "long", month: "long", day: "numeric" });
+
+// A moment's day in the visitor's own timezone: "Jan 2".
+const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+export const shortDayText = (iso: string): string => SHORT_DAY.format(new Date(iso));
