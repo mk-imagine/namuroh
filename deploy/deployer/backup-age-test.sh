@@ -12,9 +12,11 @@
 # the next drill, nothing before the first, 0 for anything but 0 or 1; Keycloak's index check, from a stand-in for Docker's CLI (#142);
 # Keycloak's memory (#24), from that stand-in, a stand-in metrics endpoint,
 # and stand-in /proc and cgroup folders; quake watch's data's age and invalid
-# runs, from that stand-in's quakes service (ADR 0021); the certificates'
-# lifetime left (ADR 0014), from a stand-in front door with CAs of its own,
-# and the alarm that reads it, in infra/alerts.tf. Needs python3 and openssl.
+# runs, from that stand-in's quakes service (ADR 0021); the lottery's
+# jackpots' age and stop, from its lottery service (ADR 0025); the
+# certificates' lifetime left (ADR 0014), from a stand-in front door with CAs
+# of its own; and the alarms that read those two, in infra/alerts.tf. Needs
+# python3 and openssl.
 set -eu
 cd "$(dirname "$0")"
 HERE="$(pwd)"
@@ -46,11 +48,13 @@ chmod +x "$WORK/oci"
 # management port's answer to GET /metrics. A running quakes service when
 # $DOCKERS/quakes-id exists, its feed-status printing $DOCKERS/quakes-status,
 # or failing, as before its job has read the state, with $DOCKERS/quakes.fail.
+# A running lottery service likewise, with lottery-id, -status and .fail.
 cat > "$WORK/docker" <<'SH'
 #!/bin/sh
 case "$1" in
   ps) case "$*" in
         *com.docker.compose.service=quakes*) cat "$DOCKERS/quakes-id" 2>/dev/null || true ;;
+        *com.docker.compose.service=lottery*) cat "$DOCKERS/lottery-id" 2>/dev/null || true ;;
         *com.docker.compose.service=keycloak*) cat "$DOCKERS/id" 2>/dev/null || true ;;
       esac ;;
   inspect) echo "$(cat "$DOCKERS/started") $(cat "$DOCKERS/pid" 2>/dev/null) $(cat "$DOCKERS/restarts" 2>/dev/null)" ;;
@@ -61,6 +65,10 @@ case "$1" in
       # A failure's status is what counts, even after a line that would pass.
       if [ -f "$DOCKERS/quakes.fail" ]; then echo '0.3 0'; echo "feed-status: no state read yet" >&2; exit 1; fi
       cat "$DOCKERS/quakes-status"
+    elif [ "$3" = python ]; then
+      [ "$*" = "exec $(cat "$DOCKERS/lottery-id" 2>/dev/null) python -P -m lottery feed-status" ] || exit 2
+      if [ -f "$DOCKERS/lottery.fail" ]; then echo 'on 0.3 0'; echo "the service doesn't answer" >&2; exit 1; fi
+      cat "$DOCKERS/lottery-status"
     else
       [ -f "$DOCKERS/metrics" ] || exit 1; cat "$DOCKERS/metrics"
     fi ;;
@@ -284,6 +292,58 @@ for name, value in (("quakes_age_hours", 0.3), ("quakes_invalid_runs", 0)):
     assert posted[name]["datapoints"][0]["value"] == value, posted[name]
 ' "$WORK/l/posted"
 rm "$WORK/d/quakes-id"
+
+# The lottery's current jackpots (ADR 0025), from the running lottery service.
+lottery_none() { ! grep -qE '^lottery_(age_hours|stopped) ' "$WORK/beats" && grep -q '^backup_age_hours ' "$WORK/beats"; }
+lottery() { has lottery_age_hours "$1" && has lottery_stopped "$2"; }
+# Each alarm's own threshold, so neither it nor its metric's name can drift.
+limit() { sed -n 's/^ *query *= "'"$1"'\[2h\]{source = \\"backup-check\\"}\.max() > \([0-9.]*\)"$/\1/p' ../../infra/alerts.tf; }
+over() { awk -v m="$1" -v t="$(limit "$1")" '$1 == m && t != "" && $2 > t + 0 { hit = 1 } END { exit !hit }' "$WORK/beats"; }
+under() { [ -n "$(limit "$1")" ] && grep -q "^$1 " "$WORK/beats" && ! over "$1"; }
+quiet_both() { under lottery_age_hours && under lottery_stopped; }
+run; check "no running lottery service: neither lottery value, and the backup's age still posted" lottery_none
+check "  ... saying why" grep -q "no running lottery service" "$WORK/out"
+echo 5e6f > "$WORK/d/lottery-id"; echo 'off 0 0' > "$WORK/d/lottery-status"
+run; check "its job switched off: both posted, as 0" lottery 0 0
+check "  ... saying so" grep -q "the lottery's job is switched off" "$WORK/out"
+check "  ... and neither alarm fires" quiet_both
+check "  ... while an absence alarm still watches (infra/alerts.tf)" grep -q 'lottery_age_hours\[2h\].*absent(3d)' ../../infra/alerts.tf
+echo 'on 24.3 0' > "$WORK/d/lottery-status"
+run; check "switched on, just before a daily run: 24.3 hours, not stopped" lottery 24.3 0
+check "  ... and neither alarm fires" quiet_both
+echo 'on 36.4 0' > "$WORK/d/lottery-status"
+run; check "12 hours after a daily run that failed: 36.4 hours" lottery 36.4 0
+check "  ... and the stale alarm fires" over lottery_age_hours
+check "  ... alone" under lottery_stopped
+echo 'on 0.2 1' > "$WORK/d/lottery-status"
+run; check "its job has stopped itself: 1" lottery 0.2 1
+check "  ... saying so" grep -q "the lottery's job has STOPPED itself" "$WORK/out"
+check "  ... and the stopped alarm fires at once" over lottery_stopped
+check "  ... alone" under lottery_age_hours
+echo 'on 12 0' > "$WORK/d/lottery-status"
+run; check "a whole number of hours: 12" lottery 12 0
+touch "$WORK/d/lottery.fail"
+run; check "feed-status fails (no answer, or no state read yet): neither value" lottery_none
+check "  ... saying why, with its reason" grep -q "can't give its feed status: the service doesn't answer" "$WORK/out"
+rm "$WORK/d/lottery.fail"
+for garbage in 'on 13.4' '13.4 0' 'on 13.4 2' 'on 13.4 0 3' 'on -1 0' 'on NaN 0' 'on  0' 'ON 13.4 0' 'off 13.4 0' 'off 0 1' 'off' '' 'on 0.3 0
+on 0.4 0'; do
+  printf '%s\n' "$garbage" > "$WORK/d/lottery-status"
+  run; check "feed-status prints '$(printf '%s' "$garbage" | tr '\n' '|')': neither value" lottery_none
+done
+check "  ... saying why" grep -q "feed status isn't 'FEED AGE_HOURS STOPPED'" "$WORK/out"
+echo 'on 13.4 1' > "$WORK/d/lottery-status"
+rm -f "$WORK/l/posted"
+DEPLOYER_ENV="$WORK/deployer.env" OCI_CLI="$WORK/oci" LISTINGS="$WORK/l" DOCKER_CLI="$WORK/docker" DOCKERS="$WORK/d" \
+  PROC_ROOT="$WORK/proc" CGROUP_ROOT="$WORK/cg" "$HERE/backup-age.sh" > "$WORK/out" 2>&1 || true
+check "lottery values posted to Monitoring as numbers, source backup-check" python3 -I -c '
+import json, sys
+posted = {m["name"]: m for m in json.load(open(sys.argv[1]))}
+for name, value in (("lottery_age_hours", 13.4), ("lottery_stopped", 1)):
+    assert posted[name]["dimensions"] == {"source": "backup-check"}, posted[name]
+    assert posted[name]["datapoints"][0]["value"] == value, posted[name]
+' "$WORK/l/posted"
+rm "$WORK/d/lottery-id"
 
 # The certificates the front door serves (ADR 0014), from a stand-in for it.
 left() { python3 -I -c 'import sys
