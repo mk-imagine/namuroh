@@ -1,6 +1,6 @@
 # ADR 0021: Fetching outside data from production
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-18. **Revised 2026-12-22 by ADR 0025:** New York's open data, considered and dropped; the California Lottery's stopgap, behind its switch, off by default, stopped at its first refusal, block or failed validation; and the egress allow list before the stopgap is first switched on. **Revised 2026-12-31 by ADR 0025** (accepted 2027-01-01): a daily job at a fixed hour, counted from its last try; and what the stopgap's spike read (#201).
+**Status:** Accepted (2026-12-19). Proposed 2026-12-18. **Revised 2026-12-22 by ADR 0025:** New York's open data, considered and dropped; the California Lottery's stopgap, behind its switch, off by default, stopped at its first refusal, block or failed validation; and the egress allow list before the stopgap is first switched on. **Revised 2026-12-31 by ADR 0025** (accepted 2027-01-01): a daily job at a fixed hour, counted from its last try; and what the stopgap's spike read (#201). **Revised 2027-01-01** (proposed and accepted the same day): the egress allow list, decided: a proxy for each outside source, and the firewall's rules for containers (#201).
 **Spike:** the quakes spike, Stage 3's Stage 0 questions. Results in `spikes/quakes/README.md`; its code is under the tag `archive/spike-quakes`. Research on #196 (2026-12-17).
 
 ## Context
@@ -59,7 +59,17 @@ How the alarm reads them (a metric each service publishes, or a check like the b
 | California Lottery, the JSON its own pages load (`/api/DrawGameApi/...`) | The terms 2026-12-17 (#196); robots.txt and the JSON 2026-12-31 | Doesn't exclude `/api/` | Terms of service forbid automated use (§12, §16) | None read. The stopgap (revision 2026-12-22, ADR 0025): once a day, behind a switch off by default, recorded as against the terms; stopped at its first refusal, block or failed validation. It sends no `ETag` and no `Last-Modified` (revision 2026-12-31, ADR 0025) |
 | New York's open data, `data.ny.gov` (Powerball `d6yy-54nr`, Mega Millions `5xaw-6ayf`) | 2026-12-20, the terms alone (#201) | Not read: the research stopped at the terms | The OPEN-NY Terms of Use grant a "non-exclusive, revocable license"; no attribution required. The terms also bar access "by using an automated device, script, bot, spider, crawler or scraper", under a section its own preamble scopes to public comments and uploads | **Considered and dropped** (revision 2026-12-22, ADR 0025): whether that clause covers reading the API was left unconfirmed, with no request sent. Nothing is fetched from it |
 
-**Egress:** a per-service allow list on the VM (only quake watch reaches `earthquake.usgs.gov`) is deferred: today any container can reach anywhere. It is worth doing before a third source, or a service that takes URLs from users. **It comes before the lottery's stopgap is first switched on** (revision 2026-12-22, ADR 0025), though, with New York dropped, the stopgap is the second outside source, after USGS, not the third.
+**Egress** (revision 2027-01-01, #201): each service that fetches outside data asks its one source through a proxy of its own, and the firewall on the VM opens port 443 to those proxies, the front door and the deployer's tools alone. It takes both: a firewall rule knows addresses and ports, and a source is known by its name, whose addresses change.
+- **A proxy for each source** (`services/egress`): Caddy's stock image with a short config, named for the one service that asks it, on an internal network that only the two share. It passes on a GET of the listed paths to its one host, over HTTPS, the certificate checked against the host's name. It answers anything else itself, with a 403, `egress: not allowed`. What the source answers reaches the service as it came, its status among it.
+- **The firewall's rules** join the metadata endpoint's in `DOCKER-USER` (ADR 0013), written by the same script, `infra/host/metadata-block.sh`. From Docker's networks to the outside they allow:
+  - the database's port, 1521, from any network;
+  - port 443 from the front door's own network, for its certificates, and from the proxies', whose addresses production's compose file sets;
+  - port 443 from Docker's default bridge, where the deployer's tools ask the registry.
+- **The deployer checks it at each deploy,** once the rules are on the VM: the front door's network and the proxies' must reach port 443, and none of the site's others may, or nothing is deployed.
+- **The local stack and CI run the same proxies** in front of their stand-ins, so a wrong path fails there first. CI holds the two compose files to the same addresses and paths.
+- **A new source** is a proxy, its network and its paths. The firewall's rules stay as they are.
+- **In order:** the release that brings the proxies, then the rules, by hand (`deploy/README.md`, "The egress rules"). Both come before the lottery's stopgap is first switched on (ADR 0025).
+- *Considered:* rules by each source's addresses, refreshed from DNS: a source behind a CDN shares its addresses with many sites, and a change between refreshes cuts it off. And one forwarder for all outside traffic, with every network internal: the database's would pass through it too, so each restart of it would interrupt every service.
 
 ## Evidence
 
@@ -67,6 +77,13 @@ The quakes spike, 2026-12-18 (`spikes/quakes/README.md`):
 - **USGS, 7 requests in all, spaced out** (3 by hand, 2 by the service, 2 reads of its pages for the terms): `2.5_day.geojson` answered 200 with 50 features, 36,109 bytes (5,618 gzipped), `last-modified` on the minute and `cache-control: public, max-age=60`, no ETag. The same URL with `If-Modified-Since` set to that `Last-Modified`, 23 s later, answered **304** with no body. `robots.txt` answered 404. The service's own two runs, 90 s apart, both got 200: the feed had been regenerated in between.
 - **Against a local stub** (never USGS): a 5xx got 3 attempts and then stopped; a 503 then a 200 succeeded on the second; a 429 with `Retry-After: 1` waited 1 s; `Retry-After: 3600` ended the run after one attempt; a 404 and each broken body (not JSON, a latitude of 200, a missing `time`, `features` renamed) got one attempt and wrote nothing; a hanging server was cut off by the timeout on each of 3 attempts.
 - **End to end with Oracle Free:** each failure (5xx, 429, a maintenance page, a latitude of 200) left the rows and `as_of` unchanged and counted a failure; a 304 moved `as_of` on and nothing else; 500 features were merged in one round trip, and a row older than 30 days was deleted; on SIGTERM, `docker stop` took 299 ms idle and 225 ms with a fetch hanging on a stub that never answered.
+
+The egress rules, 2027-01-01, with production's own compose file, proxies and script, in a throwaway Docker with no network, and stand-ins for everything outside, never a real host:
+- **Each source through its own proxy alone:** the lottery's own client got both games' answers, with its own User-Agent and nothing of the inside added. Another path, a POST, another host, a bare address and the other service's proxy were refused, and so was everything outside from every other service. All of them still reached the database and one another.
+- **The name is checked:** with another server answering at the source's name, its certificate from another authority, the proxy passed nothing on.
+- **The front door** got its certificate, and a visitor the page, with the rules in.
+- **The rules** went in by a reload while everything ran. They held after every network was made again with other addresses, and after a start with the rules in place before Docker.
+- **Each of the ten rules left out in turn, and five breaks of the compose file,** failed at least one check.
 
 ## Consequences
 

@@ -3,11 +3,12 @@ stack, CI and the tests never call USGS (ADR 0021). compose.yaml's
 `quakes-feed` runs it in the migrate image, never in a release:
 deploy/release/compose.yaml has no such service, and names USGS's address.
 
-GET /2.5_day.geojson answers the saved sample (services/quakes/testdata,
-mounted at /data) with every time moved on so the newest quake is about
-now, regenerated once a minute as USGS's is: within a minute the body is the
-same, Last-Modified is the minute, and If-Modified-Since at or after it gets
-304. Anything else is 404. It logs nothing per request.
+GET /earthquakes/feed/v1.0/summary/2.5_day.geojson, USGS's own path, answers
+the saved sample (services/quakes/testdata, mounted at /data) with every time
+moved on so the newest quake is about now, regenerated once a minute as USGS's
+is: within a minute the body is the same, Last-Modified is the minute, and
+If-Modified-Since at or after it gets 304. Anything else is 404. It logs
+nothing per request.
 """
 import email.utils
 import json
@@ -16,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SAMPLE = json.load(open("/data/2.5_day.sample.json"))
 GENERATED = SAMPLE["metadata"]["generated"]
+PATH = "/earthquakes/feed/v1.0/summary/2.5_day.geojson"
 
 
 def feed(minute_ms: int) -> bytes:
@@ -30,7 +32,7 @@ def feed(minute_ms: int) -> bytes:
 
 class Feed(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path != "/2.5_day.geojson":
+        if self.path != PATH:
             return self.answer(404, b"not found\n", "text/plain")
         minute = int(time.time()) // 60 * 60
         since = self.headers.get("If-Modified-Since")

@@ -17,6 +17,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /services/app
+      - /services/egress
       - /services/gateway
       - /services/keycloak
       - /services/keycloak-config

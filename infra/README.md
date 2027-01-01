@@ -54,23 +54,23 @@ Terraform builds the VM; these scripts set it up over SSH, once and again after 
 | `host/wg-add-peer.sh` | the VM, as root | Adds or replaces one device on `wg0` without dropping the others. `client/wg-new-peer.sh` installs it as `/usr/local/sbin/namuroh-wg-add-peer` |
 | `client/wg-new-peer.sh` | an admin's Mac | Makes a device's keys in a throwaway container, registers the device on the VM, and writes its tunnel file |
 | `host/data-volume.sh` | the VM, as root | Formats the data volume only when it's the one blank disk, and refuses otherwise. Mounts it at `/data` by UUID, `nofail` |
-| `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, it writes `DOCKER-USER` whole, three rules that keep every container off `169.254.0.0/16`, DNS aside (ADR 0013). Docker requires it, so if it fails, Docker doesn't start. A re-run repairs the chain without restarting Docker. Checks the chain, and from a container when Docker runs |
+| `host/metadata-block.sh` | the VM, as root | `namuroh-metadata-block.service`: before Docker starts, it writes `DOCKER-USER` whole: three rules that keep every container off `169.254.0.0/16`, DNS aside (ADR 0013), and seven that say what containers may reach outside the VM (ADR 0021; `deploy/README.md`, "The egress rules"). `--metadata-only` writes the first three alone, and `--print` prints them, changing nothing. Docker requires it, so if it fails, Docker doesn't start. A re-run repairs the chain without restarting Docker. Checks the chain, and from a container when Docker runs. Its test, in containers alone: `host/metadata-block-test.sh` |
 | `host/docker.sh` | the VM, as root | Rootful Docker 29 from Docker's apt repository, with Compose. Its data and containerd's on `/data`, the iptables firewall backend, rotated logs |
 | `host/install-deployer.sh` | the VM, as root | The deployer and its release tools in `/opt/namuroh`, `cosign.pub` and its two settings files in `/etc/namuroh`, the drill's times in `/data/namuroh-deployer` (refusing without `/data` mounted), and its timer, started |
 | `client/send-deployer.sh` | an admin's Mac | Sends the deployer's files from a clean checkout and runs `host/install-deployer.sh` with the settings given |
 
-CI runs shellcheck on them.
+CI runs shellcheck on them, and `metadata-block-test.sh`.
 
 ### Docker and the deployer
 
-After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. The firewall spike came first (#126, `spikes/docker-metadata`, 2026-12-14). The rule's unit builds on the form it tested, with two changes: `RequiredBy=docker.service` in place of `WantedBy=`, so Docker fails closed; and the chain written whole on each run, made if missing, emptied, then the three rules, in place of a check on the REJECT rule alone. `iptables-restore` does that in one step, so the chain is never empty, even when the rules are applied again while Docker runs. `metadata-block.sh`'s own check, and its first run on the VM, confirm them.
+After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. The firewall spike came first (#126, `spikes/docker-metadata`, 2026-12-14). The rule's unit builds on the form it tested, with two changes: `RequiredBy=docker.service` in place of `WantedBy=`, so Docker fails closed; and the chain written whole on each run, made if missing, emptied, then its rules, in place of a check on the REJECT rule alone. `iptables-restore` does that in one step, so the chain is never empty, even when the rules are applied again while Docker runs. `metadata-block.sh`'s own check, and its first run on the VM, confirm them.
 
 1. **The data volume:**
    ```sh
    ssh namuroh 'sudo bash -s' < infra/host/data-volume.sh
    ```
    A volume it formatted before carries the label `namuroh-data`, so after a rebuild it's mounted again, never formatted.
-2. **The metadata rule,** before Docker, so Docker never starts without it, not even on a rebuilt VM whose volume holds containers:
+2. **The rules for containers,** the metadata endpoint's and the egress rules, before Docker, so Docker never starts without them, not even on a rebuilt VM whose volume holds containers:
    ```sh
    ssh namuroh 'sudo bash -s' < infra/host/metadata-block.sh
    ```
@@ -78,7 +78,7 @@ After WireGuard ("Setting up a new VM", below), over the tunnel, in this order. 
    ```sh
    ssh namuroh 'sudo bash -s' < infra/host/docker.sh
    ```
-   Where Docker runs already (the spike installed it), its data moves to `/data`, starting empty. It names the folders left behind; remove them by hand: `ssh namuroh 'sudo rm -rf /var/lib/docker /var/lib/containerd'`. Then run `metadata-block.sh` again: it checks the rule from a container.
+   Where Docker runs already (the spike installed it), its data moves to `/data`, starting empty. It names the folders left behind; remove them by hand: `ssh namuroh 'sudo rm -rf /var/lib/docker /var/lib/containerd'`. Then run `metadata-block.sh` again: it checks the rules from a container.
 4. **The deployer.** First: Vault holds every secret in `vm_secret_names` (`deploy/README.md` says who gets each), the database exists, and DNS names the reserved IP (ADR 0014). Then, from a clean checkout of `main`:
    ```sh
    VAULT_ID=<vault_id> OCI_REGION=us-sanjose-1 COMPARTMENT_ID=<compartment_id> REGISTRY_USER=<account> \

@@ -54,7 +54,13 @@
 #   once, installing them, and the next run deploys it;
 #   the timer's pass through launch.sh that finds the lock taken skips and
 #   ends well, posting nothing and counting for nothing in a trial, between
-#   failures that still count; a command given to launch.sh exits 75 (#164).
+#   failures that still count; a command given to launch.sh exits 75 (#164);
+#   port 443 (ADR 0021, "Egress"), in the order production meets it: a
+#   release with ways out deploys before the VM has the egress rules, its
+#   reach not checked; once they're in, a deploy goes on when its ways out
+#   alone reach the "registry", and is refused when another network does, or
+#   a way out doesn't; with them in, a release with no way out, and a
+#   rollback to one, are refused, nothing changed, until they're taken out.
 # A stand-in registry that doesn't answer ends the test at once, with its
 # log; two runs at once don't clash (#254).
 # Its own registry, keys, Compose project and volumes, removed afterward.
@@ -74,7 +80,7 @@ COSIGN_IMAGE="ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a
 
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  docker rm -f "$RUN_ID-registry" "$RUN_ID-metadata" >/dev/null 2>&1 || true
+  docker rm -f "$RUN_ID-registry" "$RUN_ID-metadata" "$RUN_ID-outside" >/dev/null 2>&1 || true
   label="label=com.docker.compose.project=$RUN_ID"
   docker ps -aq --filter "$label" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker volume ls -q --filter "$label" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
@@ -182,6 +188,9 @@ RUN_DIR=$WORK
 METADATA_HOST=$1
 METADATA_PORT=$2
 ${3:+PROBE_IMAGE=$3}
+FIREWALL_RULES=$WORK/docker-user.rules
+EGRESS_HOST=$RUN_ID-outside
+EGRESS_PORT=8443
 COSIGN_NETWORK=host
 COSIGN_REGISTRY_FLAGS=--allow-http-registry
 CRANE_FLAGS=--insecure
@@ -760,6 +769,61 @@ check "  ... R18 current" is "$(current)" "$R18"
 check "  ... its trial over" is "$(trial)" none
 check "  ... deployer_files_ok 1" files_ok 1
 check "  ... the hold after the rollback over" is "$(cat "$WORK/state/rolled-back-from" 2>/dev/null || echo none)" none
+
+# --- What reaches port 443 (ADR 0021, "Egress") --------------------------------
+# The VM's rules are the file infra/host/metadata-block.sh writes, by its own
+# hand. In the firewall's place, a stand-in for the registry that a network
+# reaches only when the two are joined.
+vm_rules() { "$ROOT/infra/host/metadata-block.sh" --print "$@" > "$WORK/docker-user.rules"; }
+outside() { docker network "$1" "${RUN_ID}_$2" "$RUN_ID-outside"; }
+mkdir -p "$WORK/ways-out"
+sed 's/^    command: \["serve", "whoami"\]$/&\n    networks: [default, exit]/' testdata/release/compose.yaml > "$WORK/ways-out/compose.yaml"
+printf 'networks:\n  exit: {}\n' >> "$WORK/ways-out/compose.yaml"
+check "the compose file with a way out: whoami joins it" grep -q '^    networks: \[default, exit\]$' "$WORK/ways-out/compose.yaml"
+
+vm_rules
+mark
+check "the egress rules in, a release with no way out: refused" fails at_link deploy "$R18"
+check "  ... saying why" said "this release has no way out that the VM's egress rules know"
+check "  ... and what to do" said "Take those rules out first (deploy/README.md, \"The egress rules\")"
+check "  ... nothing ran" added_is ""
+vm_rules --metadata-only
+R19="$(from A "$(commit 19)" "$S8" "$WORK/ways-out")"
+check "the release that brings the ways out, before the VM's rules: deploys" launch
+check "  ... saying what it didn't check" said "the VM's egress rules aren't in, so what reaches port 443 isn't checked"
+check "  ... R19 current" is "$(current)" "$R19"
+docker run -d --name "$RUN_ID-outside" --network "${RUN_ID}_exit" "$BUSYBOX" nc -lk -p 8443 -e true >/dev/null
+vm_rules
+check "the rules in, and holding: a deploy goes on" at_link deploy "$R19"
+check "  ... saying what reaches it" said "port 443: in reach from the release's ways out alone (${RUN_ID}_exit)"
+check "the timer's pass: up to date" launch
+outside connect default
+mark
+check "the rules in, an ordinary network reaching port 443 all the same: refused" fails at_link deploy "$R19"
+check "  ... naming it" said "a container on ${RUN_ID}_default reaches $RUN_ID-outside:8443: the egress rules (ADR 0021) don't hold; nothing deployed"
+check "  ... nothing ran" added_is ""
+check "  ... its heartbeat says it failed" beat 0
+outside disconnect default
+outside disconnect exit
+mark
+check "the rules in, a way out reaching nothing: refused, not taken for closed" fails at_link deploy "$R19"
+check "  ... naming it" said "a container on ${RUN_ID}_exit, a way out, can't reach $RUN_ID-outside:8443; nothing deployed"
+check "  ... nothing ran" added_is ""
+outside connect exit
+before="$(installed)"
+mark
+check "the rules in, a rollback past the ways out: refused" fails at_link rollback
+check "  ... saying what to do" said "Take those rules out first"
+check "  ... nothing ran" added_is ""
+check "  ... R19 still current" is "$(current)" "$R19"
+check "  ... the deployer's files as they were" is "$(installed)" "$before"
+check "the next run: up to date" launch
+vm_rules --metadata-only
+check "the rules taken out: the rollback goes through" at_link rollback
+check "  ... R18 current" is "$(current)" "$R18"
+rm "$WORK/docker-user.rules"
+check "no rules file at all: a deploy goes on, saying so" at_link deploy "$R18"
+check "  ... saying so" said "the VM's egress rules aren't in"
 
 [ "$failures" -eq 0 ] && echo "ALL PASS" || echo "$failures FAILED"
 exit "$failures"

@@ -32,7 +32,9 @@
 #   3. writes each secret a service names, from Vault, to a root-only
 #      in-memory folder (ADR 0013); NAME.version, NAME's Vault version
 #      number, from the same read (#169);
-#   4. refuses to go on if a container can reach the metadata endpoint;
+#   4. refuses to go on if a container can reach the metadata endpoint, or,
+#      once the VM's egress rules are in, port 443 from any network but the
+#      release's ways out (ADR 0021);
 #   5. compares Keycloak's version with its schema's: newer is an upgrade;
 #      older can't run on it, so Keycloak is held as it runs;
 #   6. runs the migrations; for an upgrade, a backup of Keycloak's schema
@@ -56,10 +58,18 @@ set +a
 PROJECT="${PROJECT:-namuroh}"
 METADATA_HOST="${METADATA_HOST:-169.254.169.254}"
 METADATA_PORT="${METADATA_PORT:-80}"
+# The firewall's rules, as infra/host/metadata-block.sh wrote them, and the
+# last of its egress rules, there only when they are (step 4).
+FIREWALL_RULES="${FIREWALL_RULES:-/etc/namuroh/docker-user.rules}"
+EGRESS_RULE="-A DOCKER-USER -j REJECT --reject-with icmp-port-unreachable"
+# What those rules are checked with: the registry, which answers, since each
+# run has just read a record from it.
+EGRESS_HOST="${EGRESS_HOST:-${REGISTRY%%/*}}"
+EGRESS_PORT="${EGRESS_PORT:-443}"
 RELEASE_TOOLS="${RELEASE_TOOLS:-$HERE/../../tools/release}"
 DOCKER_CLI_IMAGE="docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08"
 BUSYBOX_IMAGE="busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"
-# The metadata check's probe; tests replace it to see a probe that can't run.
+# Step 4's probe; tests replace it to see a probe that can't run.
 PROBE_IMAGE="${PROBE_IMAGE:-$BUSYBOX_IMAGE}"
 OCI_CLI_IMAGE="ghcr.io/oracle/oci-cli:20261209@sha256:4e34755e9e7515190a359b1e2ed227748d762428588aa4a52dbb7dc816f4c0e6"
 
@@ -269,6 +279,16 @@ running_record() { cat "$STATE_DIR/current" 2>/dev/null || true; }
 has_service() { plan services | grep -qx "$1"; }
 has_step() { plan steps | grep -qx "$1"; }
 
+# connects NETWORK HOST PORT: whether a container there can. nc exits 0 when
+# it connects and 1 when it can't; anything else means the probe itself
+# didn't run, which proves nothing either way, so the deploy stops.
+connects() {
+  rc=0
+  docker run --rm --network "$1" "$PROBE_IMAGE" nc -z -w 3 "$2" "$3" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || die "couldn't check whether a container on $1 reaches $2:$3 (the probe exited $rc); nothing deployed"
+  return "$rc"
+}
+
 # The deployer's own files, from the verified record (#233), for the next
 # run; this one goes on with its own. A repair restores what runs, and
 # leaves them be, so does a run outside INSTALL_LINK. A refusal doesn't stop
@@ -347,18 +367,37 @@ deploy() {
 
   # 4. No container may reach the metadata endpoint (ADR 0013).
   compose up --no-start --no-recreate >/dev/null 2>&1 || die "can't create the project's networks"
-  # nc exits 0 when it connects and 1 when it can't; anything else means the
-  # probe itself didn't run, which proves nothing either way.
   for net in $(plan networks); do
-    rc=0
-    docker run --rm --network "$net" "$PROBE_IMAGE" nc -z -w 3 "$METADATA_HOST" "$METADATA_PORT" >/dev/null 2>&1 || rc=$?
-    case "$rc" in
-      0) die "a container on $net reaches $METADATA_HOST:$METADATA_PORT: the firewall rule (ADR 0013) is missing; nothing deployed" ;;
-      1) ;;
-      *) die "couldn't check whether a container on $net reaches $METADATA_HOST:$METADATA_PORT (the probe exited $rc); nothing deployed" ;;
-    esac
+    if connects "$net" "$METADATA_HOST" "$METADATA_PORT"; then
+      die "a container on $net reaches $METADATA_HOST:$METADATA_PORT: the firewall rule (ADR 0013) is missing; nothing deployed"
+    fi
   done
   say "no container reaches $METADATA_HOST:$METADATA_PORT"
+
+  # 4a. Nor port 443, but from the release's ways out (ADR 0021, "Egress").
+  #     Only once the VM's own rules say so: they go in by hand, after the
+  #     release that brings the ways out, and come out before a rollback past
+  #     it, so whether they're there is the VM's to say, not this version's.
+  #     The ways out come first: a check that can't connect from anywhere
+  #     would find every network closed.
+  if grep -qxF -- "$EGRESS_RULE" "$FIREWALL_RULES" 2>/dev/null; then
+    ways_out="$(plan ways_out)"
+    [ -n "$ways_out" ] ||
+      die "this release has no way out that the VM's egress rules know: its front door and its feeds would reach nothing. Take those rules out first (deploy/README.md, \"The egress rules\"); nothing deployed"
+    for net in $ways_out; do
+      connects "$net" "$EGRESS_HOST" "$EGRESS_PORT" ||
+        die "a container on $net, a way out, can't reach $EGRESS_HOST:$EGRESS_PORT; nothing deployed"
+    done
+    for net in $(plan networks); do
+      if printf '%s\n' "$ways_out" | grep -qxF "$net"; then continue; fi
+      if connects "$net" "$EGRESS_HOST" "$EGRESS_PORT"; then
+        die "a container on $net reaches $EGRESS_HOST:$EGRESS_PORT: the egress rules (ADR 0021) don't hold; nothing deployed"
+      fi
+    done
+    say "port 443: in reach from the release's ways out alone ($(printf '%s' "$ways_out" | tr '\n' ' '))"
+  else
+    say "the VM's egress rules aren't in, so what reaches port 443 isn't checked (deploy/README.md, \"The egress rules\")"
+  fi
 
   # 4b. A rollback first asks the older release's runner which migrations it
   #     lacks: the older code will run against them (ADR 0011, #93).

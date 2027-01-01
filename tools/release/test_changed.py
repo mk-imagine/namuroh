@@ -116,7 +116,7 @@ class Pick(unittest.TestCase):
     def test_a_new_entry_releases_that_image_alone(self):
         # #234: adding app-render (#236), then quake watch (#244), released
         # every image, and Keycloak restarted each time with nothing changed.
-        for new in ("quakes", "lottery"):
+        for new in ("quakes", "lottery", "egress"):
             self.assertEqual(names([changed.LIST], [i for i in IMAGES if i["name"] != new]), [new])
 
     def test_an_entry_built_differently_releases_its_context(self):

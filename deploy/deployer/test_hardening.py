@@ -1,9 +1,12 @@
 """Tests hardening.py: python3 -m unittest discover -s deploy/deployer -p 'test_*.py'"""
 
 import copy
+import subprocess
 import unittest
+from pathlib import Path
 
-from hardening import EXCEPTIONS, LOCAL, RELEASE, REQUIRED, SECRETS, check
+import plan
+from hardening import EXCEPTIONS, LOCAL, RELEASE, REQUIRED, SECRETS, WAYS_OUT, WAYS_OUT_RANGE, check
 
 LOCKED = {"read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"]}
 
@@ -17,8 +20,35 @@ def takes(*names):
     return [{"source": n, "target": f"/run/secrets/{n}"} for n in names]
 
 
+def on(*names, **options):
+    """A service's networks, as `docker compose config` renders them."""
+    return {**{n: None for n in names}, **options}
+
+
+def feeds(**extra):
+    """The services that fetch, and their egress proxies, as both files have them."""
+    out = {}
+    for x in ("quakes", "lottery"):
+        out[x] = svc(environment={"FEED_URL": f"http://{x}-egress:8080/{x}.json"}, networks=on("default", f"{x}-out"))
+        out[f"{x}-egress"] = svc(environment={"UPSTREAM": f"{x}.example", "PATHS": f"/{x}.json", **extra},
+                                 tmpfs=["/data"], networks=on(f"{x}-out", "exit"))
+    return out
+
+
+def networks(**ways_out):
+    return {"default": {"ipam": {}}, "quakes-out": {"internal": True, "ipam": {}},
+            "lottery-out": {"internal": True, "ipam": {}}, **ways_out}
+
+
+def pinned(subnet):
+    return {"ipam": {"config": [{"subnet": subnet}]}}
+
+
 GOOD = {
-    RELEASE: {"services": {
+    RELEASE: {"networks": networks(front=pinned("10.90.0.0/28"), exit=pinned("10.90.0.16/28")), "services": {
+        **feeds(),
+        "proxy": svc(image="proxy", tmpfs=["/config"],
+                     networks={"default": {"aliases": ["namuroh.com"]}, "front": {"gw_priority": 1}}),
         "migrate": svc(image="migrate", profiles=["deploy"], secrets=takes(
             "db-admin", "db-svc-whoami-owner", "db-svc-whoami-runtime", "db-svc-keycloak-owner",
             "db-svc-keycloak-runtime")),
@@ -33,7 +63,9 @@ GOOD = {
         "gateway": svc(image="gateway", secrets=takes("keycloak-client-gateway", "redis-gateway"), environment={
             "PUBLIC_URL": "https://namuroh.com", "SERVICES": "a=a@http://a:8080", "PUBLIC_READS": "a=/x,a=/x/*"}),
     }},
-    LOCAL: {"services": {
+    LOCAL: {"networks": networks(exit={"internal": True, "ipam": {}}), "services": {
+        **feeds(SCHEME="http", UPSTREAM="stand-in:9100"),
+        "proxy": svc(build={"context": "services/proxy"}, tmpfs=["/config"], networks=on("default")),
         "db": {"image": "oracle"},
         # The local stack names its secrets its own way; only production's
         # are checked.
@@ -106,6 +138,10 @@ class Hardening(unittest.TestCase):
             "another memory limit locally": lambda c: loc(c, "keycloak").update(mem_limit="268435456"),
             "a wider public read in production": lambda c: rel(c, "gateway")["environment"].update(PUBLIC_READS="a=/x,a=/x/*,a=/x/*/*"),
             "no public reads in production": lambda c: rel(c, "gateway")["environment"].pop("PUBLIC_READS"),
+            "another feed in production": lambda c: rel(c, "quakes")["environment"].update(
+                FEED_URL="http://quakes-egress:8080/other.json"),
+            "a path only in production": lambda c: rel(c, "lottery-egress")["environment"].update(
+                PATHS="/lottery.json /other.json"),
             "a service only locally": lambda c: loc(c, "gateway")["environment"].update(SERVICES="a=a@http://a:8080,b=b@http://b:8080"),
         }
         for why, mutate in cases.items():
@@ -193,6 +229,80 @@ class Hardening(unittest.TestCase):
         for why, (mutate, expected) in cases.items():
             with self.subTest(why):
                 self.assertEqual(problems(mutate), [expected])
+
+    def test_only_the_named_services_join_a_way_out(self):
+        for name in ("whoami", "quakes", "gateway"):
+            for net in WAYS_OUT:
+                with self.subTest(service=name, network=net):
+                    self.assertEqual(
+                        problems(lambda c: rel(c, name).setdefault("networks", {}).update({net: None})),
+                        [f"{RELEASE}: service {name} is on {net}, a way out of the VM: a service reaches outside through"
+                         " an egress proxy of its own; or name it in hardening.py's WAYS_OUT, with the reason"])
+
+    def test_a_stale_way_out_fails(self):
+        found = problems(lambda c: rel(c, "proxy")["networks"].pop("front"))
+        self.assertEqual(found, [f"{RELEASE}: service proxy isn't on front: remove it from hardening.py's WAYS_OUT"])
+
+    def test_the_front_doors_way_out_is_its_first(self):
+        # Otherwise Docker sends what it asks for outside by `default`, and
+        # the first thing to fail is a certificate's renewal.
+        wanted = (f"{RELEASE}: service proxy: front needs the highest gw_priority of its networks, or its way out may"
+                  " be another")
+        cases = {
+            "no priority": lambda c: rel(c, "proxy")["networks"].update(front=None),
+            "the other way round": lambda c: rel(c, "proxy")["networks"].update(
+                default={"gw_priority": 1}, front={"gw_priority": 0}),
+            "the same on both": lambda c: rel(c, "proxy")["networks"].update(default={"gw_priority": 1}),
+        }
+        for why, mutate in cases.items():
+            with self.subTest(why):
+                self.assertEqual(problems(mutate), [wanted])
+
+    def test_the_ways_out_are_where_the_firewall_looks(self):
+        def nets(c):
+            return c[RELEASE]["networks"]
+        for why, options in {"no subnet": {"ipam": {}}, "another range": pinned("10.91.0.0/28"),
+                             "wider than the range": pinned("10.90.0.0/16"), "gone": None}.items():
+            with self.subTest(why):
+                self.assertEqual(problems(lambda c: nets(c).update(exit=options)),
+                                 [f"{RELEASE}: network exit must have its subnet set, within 10.90.0.0/24, which the"
+                                  " VM's firewall lets out (infra/host/metadata-block.sh)"])
+        for subnet in ("10.90.0.32/28", "10.90.0.0/16"):
+            with self.subTest("an ordinary network there", subnet=subnet):
+                self.assertEqual(problems(lambda c: nets(c).update(default=pinned(subnet))),
+                                 [f"{RELEASE}: network default is within 10.90.0.0/24, which the VM's firewall lets"
+                                  " out: only exit and front may be"])
+
+    def test_a_service_and_its_proxy_share_a_network_with_no_other(self):
+        for file in (RELEASE, LOCAL):
+            cases = {
+                "another service joins": (
+                    lambda c: c[file]["services"]["whoami"].update(networks=on("default", "lottery-out")),
+                    f"{file}: network lottery-out must join lottery and lottery-egress, and nothing else, not"
+                    " lottery, lottery-egress, whoami"),
+                "the service isn't on it": (
+                    lambda c: c[file]["services"]["quakes"].update(networks=on("default")),
+                    f"{file}: network quakes-out must join quakes and quakes-egress, and nothing else, not"
+                    " quakes-egress"),
+                "not internal": (lambda c: c[file]["networks"]["quakes-out"].pop("internal"),
+                                 f"{file}: network quakes-out must be internal"),
+            }
+            for why, (mutate, expected) in cases.items():
+                with self.subTest(why, file=file):
+                    self.assertIn(expected, problems(mutate))
+
+    def test_the_deployer_and_the_firewall_know_the_same_ways_out(self):
+        self.assertEqual(set(plan.WAYS_OUT), set(WAYS_OUT))
+        rules = subprocess.run(["bash", str(Path(__file__).parents[2] / "infra/host/metadata-block.sh"), "--print"],
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual([r for r in rules if " -s " in r],
+                         [f"-A DOCKER-USER -s {WAYS_OUT_RANGE} -p tcp -m tcp --dport 443 -j RETURN"])
+
+    def test_each_way_out_gives_a_reason(self):
+        for net, services in WAYS_OUT.items():
+            for name, why in services.items():
+                with self.subTest(network=net, service=name):
+                    self.assertGreater(len(why.split()), 5, "say why")
 
     def test_each_secret_exception_gives_a_reason(self):
         for name, (secrets, why) in SECRETS.items():

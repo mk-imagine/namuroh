@@ -1,0 +1,46 @@
+# One service's way to one outside source (ADR 0021, "Egress"): GETs of the
+# listed paths, to the one host named, over HTTPS. Anything else is refused
+# here and never leaves. Environment, no default but SCHEME's, so a setting
+# left out stops it at its start:
+#   UPSTREAM  the source's host: earthquake.usgs.gov
+#   PATHS     the paths it may be asked for, whole, a space between them
+#   SCHEME    https unless set; http for the local stack's stand-ins
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	handle /healthz {
+		respond 200
+	}
+	@allowed {
+		method GET
+		path {$PATHS}
+	}
+	handle @allowed {
+		# The name goes in the handshake and in Host, whatever the service
+		# sent, and the certificate must be for it. What the source answers,
+		# a refusal or a redirect too, goes back as it came.
+		reverse_proxy {$SCHEME:https}://{$UPSTREAM} {
+			header_up Host {$UPSTREAM}
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -Via
+			transport http {
+				compression off
+				# A kept connection hangs when the host's address moves.
+				keepalive off
+				dial_timeout 5s
+				# Under the services' own 30 s for an attempt.
+				response_header_timeout 25s
+			}
+		}
+	}
+	# A service that keeps the first line of a refusal says whose it was.
+	handle {
+		respond "egress: not allowed" 403
+	}
+}

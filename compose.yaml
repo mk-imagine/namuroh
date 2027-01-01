@@ -268,9 +268,9 @@ services:
 
   # Quake watch (Stage 3), Rust's first service: USGS's earthquakes, fetched
   # by a job inside the service every 15 minutes (ADR 0021) and read from its
-  # own schema. GET /recent is public (PUBLIC_READS on the gateway). Locally
-  # the job fetches the stand-in below, never USGS: only production's
-  # compose file names USGS's address.
+  # own schema. GET /recent is public (PUBLIC_READS on the gateway). It asks
+  # its egress proxy, as in production; locally that asks the stand-in below,
+  # never USGS: only production's compose file names USGS's address.
   quakes:
     <<: *locked
     build:
@@ -279,19 +279,45 @@ services:
         contract: contracts/quakes
     depends_on:
       db: { condition: service_healthy }
+      quakes-egress: { condition: service_healthy }
     environment:
       DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       DB_USER: svc_quakes_app
       DB_PASSWORD_FILE: /run/secrets/svc_quakes_app_password
       DB_SCHEMA: svc_quakes
-      FEED_URL: http://quakes-feed:9100/2.5_day.geojson
+      FEED_URL: http://quakes-egress:8080/earthquakes/feed/v1.0/summary/2.5_day.geojson
     secrets: [svc_quakes_app_password]
+    networks: [default, quakes-out]
     healthcheck:
       # Its loopback-only liveness listener, unlogged (src/liveness.rs).
       test: ["CMD", "/quakes", "healthcheck"]
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # Quake watch's way out (ADR 0021, "Egress"): a GET of the one feed, to
+  # one host; anything else it's asked for is refused here. Production's, but
+  # that the host is the stand-in, over plain HTTP.
+  quakes-egress:
+    <<: *locked
+    # Caddy's own state, as the app server's.
+    tmpfs: [/data]
+    build: services/egress
+    depends_on:
+      quakes-feed: { condition: service_healthy }
+    environment:
+      SCHEME: http
+      UPSTREAM: quakes-feed:9100
+      PATHS: /earthquakes/feed/v1.0/summary/2.5_day.geojson
+    networks: [quakes-out, exit]
+    healthcheck:
+      # Answered by the proxy itself: nothing is asked of the stand-in.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
 
   # Local only: a stand-in for USGS's day feed (tools/fixtures/quakes_feed.py),
   # so the local stack, CI and the tests never call USGS. It serves the saved
@@ -308,8 +334,9 @@ services:
     volumes:
       - ./tools/fixtures:/fixtures:ro
       - ./services/quakes/testdata:/data:ro
+    networks: [exit]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/2.5_day.geojson')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/earthquakes/feed/v1.0/summary/2.5_day.geojson')"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -327,8 +354,9 @@ services:
         contract: contracts/lottery
     depends_on:
       db: { condition: service_healthy }
-      # A run that finds no one there is that day's.
-      lottery-feed: { condition: service_healthy }
+      # And the stand-in behind it: a run that finds no one there is that
+      # day's.
+      lottery-egress: { condition: service_healthy }
     environment:
       DB_DSN: (description=(address=(protocol=tcp)(host=db)(port=1521))(connect_data=(service_name=FREEPDB1)))
       DB_USER: svc_lottery_app
@@ -336,8 +364,9 @@ services:
       DB_SCHEMA: svc_lottery
       # Quoted: a bare `on` is a boolean in YAML.
       FEED: "on"
-      FEED_URL: http://lottery-feed:9100
+      FEED_URL: http://lottery-egress:8080/api/DrawGameApi/DrawGamePastDrawResults
     secrets: [svc_lottery_app_password]
+    networks: [default, lottery-out]
     # Five times the most it was seen to use (services/lottery/README.md), so
     # a fault in one public service can't take the others' memory.
     mem_limit: 256m
@@ -348,6 +377,31 @@ services:
       test: ["CMD", "python", "-P", "-m", "namuroh.healthcheck"]
       interval: 30s
       timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  # The lottery's way out, as quake watch's.
+  lottery-egress:
+    <<: *locked
+    # Caddy's own state, as the app server's.
+    tmpfs: [/data]
+    build: services/egress
+    depends_on:
+      lottery-feed: { condition: service_healthy }
+    environment:
+      SCHEME: http
+      UPSTREAM: lottery-feed:9100
+      # One for each game the job asks for: Powerball (12), Mega Millions (15).
+      PATHS: >-
+        /api/DrawGameApi/DrawGamePastDrawResults/12/1/1
+        /api/DrawGameApi/DrawGamePastDrawResults/15/1/1
+    networks: [lottery-out, exit]
+    healthcheck:
+      # Answered by the proxy itself: nothing is asked of the stand-in.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
       retries: 3
       start_period: 30s
       start_interval: 1s
@@ -369,6 +423,7 @@ services:
       LOTTERY_FEED_ANSWER: ${LOTTERY_FEED_ANSWER:-good}
     volumes:
       - ./tools/fixtures:/fixtures:ro
+    networks: [exit]
     healthcheck:
       # That it listens: a request for a game is logged, and counted.
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9100), 2).close()"]
@@ -551,4 +606,14 @@ networks:
   default:
   # The pages service and the renderer alone; internal: no way out.
   render:
+    internal: true
+  # Each service that fetches, and its egress proxy, alone; internal too.
+  quakes-out:
+    internal: true
+  lottery-out:
+    internal: true
+  # The egress proxies and the stand-in feeds. Internal here, as production's
+  # can't be: nothing local has a way to a real source. The front door has no
+  # network of its own here, since its certificates come from its own CA.
+  exit:
     internal: true

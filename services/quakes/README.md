@@ -20,7 +20,7 @@ A tokio interval inside the service, every `FEED_EVERY` (15 minutes), one run at
 - A failure is counted (`failures`, and `invalid` for a body that failed validation), with why (`last_error`), and changes nothing else.
 - The first run waits until `FEED_EVERY` after the stored `checked_ms`, so a restart or a deploy doesn't fetch early. On SIGTERM a fetch in flight is dropped and a write that has started finishes; the service stops within 8 s, inside Docker's 10.
 
-**Only production fetches USGS.** `FEED_URL` has no default: the local stack and CI set it to `quakes-feed`, a stand-in that serves `testdata/2.5_day.sample.json` with its times moved to now (`tools/fixtures/quakes_feed.py`), and the tests run stubs of their own. No release holds the stand-in.
+**Only production fetches USGS,** through `quakes-egress`, the service's own proxy, which asks USGS for that one feed and nothing else (`services/egress`). `FEED_URL` has no default, and names the proxy in production, the local stack and CI alike. In the last two the proxy asks `quakes-feed`, a stand-in that serves `testdata/2.5_day.sample.json` with its times moved to now (`tools/fixtures/quakes_feed.py`). The tests run stubs of their own. No release holds the stand-in.
 
 ### The source's terms
 
@@ -53,7 +53,7 @@ There's no token check in this slice: nothing it serves needs one. Slice 3 bring
 | `DB_POOL_MAX` | The pool's maximum, 3 by default: the runtime user's profile cap (`svc_app_3`); at least 2 |
 | `DB_IDLE_TIMEOUT` | Seconds of no use before the reaper closes the pool, 60 |
 | `DB_REQUEST_WAIT` | Seconds a request waits for a session, 5, then 503 |
-| `FEED_URL` | The feed; required, with no default. Production's is USGS's |
+| `FEED_URL` | The feed; required, with no default. In the compose files, its path on `quakes-egress` |
 | `FEED_EVERY` | Seconds between runs, 900; at least 60 |
 | `KEEP_DAYS` | Days of quakes kept, 30 |
 
