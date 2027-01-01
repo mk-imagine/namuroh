@@ -17,6 +17,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home pwuser
 WORKDIR /test
-COPY pytest.ini test_app.py test_lottery.py test_browser.py ./
+COPY pytest.ini test_app.py test_lottery.py test_lottery_cards.py test_browser.py ./
 USER pwuser
 ENTRYPOINT ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-q", "--tb=short", "-rf"]

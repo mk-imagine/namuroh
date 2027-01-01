@@ -1,7 +1,8 @@
 """The lottery calculator's screen, /lottery (ADR 0026), signed out: its
 pre-rendered file with the notice and the worked example, the choices and
 their requests, other income's absence from everywhere but the requests, and
-the states. Run by test.sh with test_app.py's first part.
+the states. The cards above the calculator are test_lottery_cards.py's. Run
+by test.sh with test_app.py's first part.
 Environment: as test_browser.py's, and EXAMPLE, the app's example.json;
 PRIVATE, a number test.sh then looks for in every service's log; STATE_DIR,
 where the live answers are left as example.json (test.sh's EXAMPLE_OUT).
@@ -39,7 +40,8 @@ HELPLINE = (
     "1-800-GAMBLER, or text SUPPORT to 53342 (California's Office of Problem Gambling)."
 )
 INLINE_STYLE = re.compile(r"<[a-z][^>]*\sstyle=|<style[\s>]", re.I)
-# Nothing waits: the numbers are live, and the latest answer is in.
+# Nothing waits: the numbers are live, the latest answer is in, and so is the
+# cards'.
 SETTLED = '#lottery[data-numbers="live"]:not(:has([aria-busy])):has(#lottery-status > .visually-hidden)'
 
 
@@ -54,6 +56,11 @@ def visit(browser: Browser, **options) -> tuple[Page, list[str], list[str]]:
 
 def back(page: Page) -> str:
     return page.inner_text("#lottery-back")
+
+
+def calculator(page: Page) -> list[str]:
+    """Its text, without the cards', which say how long ago they were read."""
+    return page.locator(".lottery-try, .lottery-main, .lottery-more, .assume").all_inner_texts()
 
 
 def pick(page: Page, jackpot: str) -> None:
@@ -134,18 +141,22 @@ def test_with_scripts_off(browser: Browser):  # noqa: F811
     assert page.get_attribute("#lottery-helpline a", "href") == "tel:+18004262537"
     assert page.inner_text("#lottery-helpline a") == "1-800-GAMBLER"
     assert "JavaScript, which is off" in page.inner_text("#lottery-noscript") and page.is_visible("#lottery-noscript")
+    # The cards need scripts: a line says so, and their placeholders, which
+    # hold no number, don't show.
+    assert page.inner_text("#now-noscript") == "Today's numbers need JavaScript, which is off. The example below doesn't."
+    assert not re.search(r"\d", page.text_content("#lottery-now .cards"))
     assert back(page) == "60¢"
     for shown in ("#lottery-answer .dollar", "#lottery-plot svg", ".curve-table", ".tiers-table", ".payout-table", "#lottery-assume"):
         assert page.is_visible(shown), f"{shown} doesn't show with scripts off"
     label = page.get_attribute("#lottery-plot svg", "aria-label")
     assert "to 79¢ near $1.84 billion, then falls" in label and page.get_attribute("#lottery-plot svg", "role") == "img", label
-    for hidden in ("#lottery-form", "#lottery-error"):
+    for hidden in ("#lottery-now .cards", "#lottery-now .source", "#lottery-form", "#lottery-error"):
         assert not page.is_visible(hidden), f"{hidden} shows with scripts off"
-    # The notice above the numbers; the choices between the answer and the
-    # curve, for a phone and for the keyboard.
+    # The notice above the numbers, the cards above the calculator; the choices
+    # between the answer and the curve, for a phone and for the keyboard.
     order = page.eval_on_selector_all("#lottery-title, #lottery-notice, #lottery form, #lottery section", "els => els.map(e => e.id)")
-    assert order == ["lottery-title", "lottery-notice", "lottery-answer", "lottery-form", "lottery-curve", "lottery-tiers",
-                     "lottery-payout", "lottery-assume"], order
+    assert order == ["lottery-title", "lottery-notice", "lottery-now", "lottery-answer", "lottery-form", "lottery-curve",
+                     "lottery-tiers", "lottery-payout", "lottery-assume"], order
     assert asked == []
     page.context.close()
 
@@ -240,11 +251,11 @@ def test_a_change_asks_only_for_what_it_touches(browser: Browser):  # noqa: F811
     assert page.locator("#f-option").count() == 0 and "Mega Ball" in page.inner_text(".tiers-table")
     assert page.evaluate("history.length") == entries, "a change added a history entry"
     # A direct visit to that address gives the same page.
-    shown = page.inner_text("#lottery")
+    shown = calculator(page)
     page.reload()
     page.wait_for_selector(SETTLED)
     page.click("#lottery-more > summary")
-    assert page.inner_text("#lottery") == shown
+    assert calculator(page) == shown
     assert [page.input_value(f) for f in ("#f-jackpot", "#f-tickets", "#f-cash", "#f-filing")] == ["500", "12.5", "210", "joint"]
     assert unexpected(errors, 401) == [], errors
     page.context.close()
@@ -352,7 +363,7 @@ def test_a_return_above_a_dollar_is_explained(browser: Browser):  # noqa: F811
     page.goto(f"{SITE}/lottery?jackpot=2000000000&tickets=0")
     page.wait_for_selector(SETTLED)
     assert back(page) == "$1.12"
-    assert "back, on average, for every $1 spent, after federal tax: more than it costs" in page.inner_text(".back")
+    assert "back, on average, for every $1 spent, after federal tax: more than it costs" in page.inner_text("#lottery-answer .back")
     why = page.inner_text("#lottery-why")
     assert why.startswith("That's with no one else playing. With the ") and why.endswith(" million other tickets we'd estimate, it's 79¢."), why
     # The curve is still the estimate's: its peak is under a dollar.
@@ -397,7 +408,7 @@ def test_another_address_waits_with_no_numbers(browser: Browser):  # noqa: F811
     page.wait_for_selector('#lottery[data-numbers="none"]')
     expect(page.locator("#f-jackpot")).to_have_value("2,000")
     assert page.locator("#lottery-back, #lottery .numbers, #lottery-assume").count() == 0
-    assert page.locator("#lottery section[aria-busy=true]").count() == 4
+    assert page.locator(":is(.lottery-main, .lottery-more) > section[aria-busy=true]").count() == 4
     assert "slow" not in page.inner_text("#lottery-status")
     page.clock.run_for(5_100)
     page.wait_for_selector("text=The calculator is slow to answer…")
@@ -544,21 +555,22 @@ def test_the_curves_pointer(browser: Browser):  # noqa: F811
 
 
 def test_keyboard_and_sizes(browser: Browser):  # noqa: F811
-    """ADR 0026, section 9: the keyboard's order is the page's, and what's
-    pressed is at least 44 px high."""
+    """ADR 0026, section 9: the keyboard's order is the page's, the cards'
+    links before the calculator, and what's pressed is at least 44 px high."""
     page, errors, _ = visit(browser, viewport={"width": 390, "height": 844})
     page.goto(f"{SITE}/lottery")
     page.wait_for_selector(SETTLED)
     page.click("#lottery-more > summary")
     page.focus("#lottery-helpline a")
     order = []
-    for _ in range(14):
+    for _ in range(16):
         page.keyboard.press("Tab")
         order.append(page.evaluate("() => { const e = document.activeElement; return e.id || e.parentElement.id || e.textContent; }"))
-    assert order == ["f-game", "f-jackpot", "$500 million", "$1 billion", "$1.5 billion", "$2 billion", "lottery-more",
+    assert order == ["Try it in the calculator with the Powerball jackpot", "Try it in the calculator with the Mega Millions jackpot",
+                     "f-game", "f-jackpot", "$500 million", "$1 billion", "$1.5 billion", "$2 billion", "lottery-more",
                      "f-tickets", "f-cash", "f-rate", "f-filing", "f-income", "f-option", "lottery-payments"], order
     small = page.eval_on_selector_all(
-        "#lottery :is(button, input:not([type=checkbox]), select, summary)",
+        "#lottery :is(button, input:not([type=checkbox]), select, summary, .to-calculator)",
         "els => els.map(e => [e.id || e.textContent, e.getBoundingClientRect().height]).filter(([, h]) => h < 44)")
     assert small == [], small
     assert unexpected(errors, 401) == [], errors
