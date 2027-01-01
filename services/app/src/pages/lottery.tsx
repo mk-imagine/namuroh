@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import { Answer } from "../lottery/answer";
 import { Assume } from "../lottery/assume";
+import { Cards } from "../lottery/cards";
 import {
   changed,
+  type Choices,
   type Chosen,
   DEFAULTS,
   type Field,
@@ -28,12 +30,14 @@ import { type Failure, failureWords, HELPLINE, NOTICE, settledWords, stillWords,
 import { useTitle } from "../title";
 import "../lottery/lottery.css";
 
-// The lottery calculator's screen (ADR 0026): what a dollar spent on a play
-// gives back, on average, from GET /api/lottery/... (ADR 0025), public. The
-// pre-rendered file holds the notice and a worked example, the whole page for
-// the default choices, with the fields disabled: so the point is there with
-// scripts off, and when the calculator is down. The address's choices apply
-// in an effect, so the first render matches the file.
+// The lottery calculator's screen (ADR 0026), from GET /api/lottery/... (ADR
+// 0025), public: a card for each game with what a ticket gives back, on
+// average, at its current jackpot, then the calculator, for a jackpot the
+// visitor chooses. The pre-rendered file holds the notice, placeholders for
+// the cards, and a worked example, the whole calculator for the default
+// choices, with the fields disabled: so the point is there with scripts off,
+// and when the calculator is down. The address's choices apply in an effect,
+// so the first render matches the file.
 export const title = "Lottery calculator";
 export const description =
   "What a dollar spent on Powerball or Mega Millions gives back on average, after tax, and why a bigger jackpot helps less than it seems. For entertainment, educational and demonstration purposes only.";
@@ -161,6 +165,27 @@ export function Lottery() {
   const choose = (chosen: Chosen) =>
     take(texts, chosen.game === undefined || gameOf(chosen.game).option === choices.option ? chosen : { ...chosen, option: null });
 
+  // A card's link gives the calculator the card's jackpot and cash value, by
+  // its address, and everything else at its default, the other income too,
+  // which no address holds: so it answers as the card does. It's below the
+  // cards, out of sight on a phone, so the visitor and the focus go there.
+  const top = useRef<HTMLDivElement>(null);
+  const tryCard = (to: Choices) => {
+    clearTimeout(typing.current);
+    setTexts({ ...textsOf(to), income: "" });
+    setProblems({});
+    setIncome(0);
+    setDropped([]);
+    top.current?.querySelector("h2")?.focus({ preventScroll: true });
+    top.current?.scrollIntoView();
+  };
+  // Whether the calculator has been used since the cards last asked: what
+  // comes then doesn't push it.
+  const touched = useRef(false);
+  const touch = (e: Event) => {
+    if ((e.target as Element).closest(".lottery-main, .lottery-more")) touched.current = true;
+  };
+
   // The numbers on the page: the last good ones; before any, the example,
   // unless the address asks for something else that hasn't failed yet. So no
   // number stands under another's jackpot.
@@ -170,7 +195,13 @@ export function Lottery() {
   const rules = [answers?.rules, EXAMPLE.rules].find((r) => r?.game === choices.game) ?? null;
   const said = unknown.length ? unknown : dropped;
   return (
-    <div id="lottery" data-numbers={answers === null ? "none" : isExample ? "example" : "live"}>
+    <div
+      id="lottery"
+      data-numbers={answers === null ? "none" : isExample ? "example" : "live"}
+      onFocusIn={touch}
+      onPointerDown={touch}
+      onInput={touch}
+    >
       <div class="lottery-head">
         <div class="lottery-lede">
           <h1 id="lottery-title">Why a lottery ticket loses money</h1>
@@ -180,6 +211,11 @@ export function Lottery() {
           </p>
         </div>
         <Notice />
+      </div>
+      <Cards touched={touched} onTry={tryCard} />
+      <div class="lottery-try" ref={top}>
+        <h2 tabIndex={-1}>Try any jackpot</h2>
+        <p>What a dollar would give back at a jackpot you choose. It starts at $1 billion.</p>
       </div>
       <p class="no-script" id="lottery-noscript">
         The numbers below are a worked example. Changing them needs JavaScript, which is off.

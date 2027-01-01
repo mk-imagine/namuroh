@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import type { Curve, Game, Payout, Value } from "../src/contract/lottery.ts";
+import type { Current, CurrentGame, Curve, Game, Payout, Value } from "../src/contract/lottery.ts";
 import {
   changed,
   type Choices,
@@ -27,7 +27,23 @@ import {
   showTyped,
   textsOf,
 } from "../src/lottery/choices.ts";
-import { between, cents, centsSpoken, count, dayText, exactly, inMillions, money, monthText, percent, tenths } from "../src/lottery/format.ts";
+import { choicesOf, closed, inOrder, oldWords, partsOf, readAt } from "../src/lottery/current.ts";
+import {
+  between,
+  cents,
+  centsSpoken,
+  count,
+  dateText,
+  dayText,
+  exactly,
+  inDollars,
+  inMillions,
+  money,
+  monthText,
+  percent,
+  shortDayText,
+  tenths,
+} from "../src/lottery/format.ts";
 import { at, caption, curveLabel, lines, nearest, peak, readout, scale, steps, x, y } from "../src/lottery/plot.ts";
 import { backWords, failureWords, multiplierWords, payoutWords, settledWords, stillWords, ticketsWords, unknownWords, whyAbove } from "../src/lottery/words.ts";
 
@@ -244,6 +260,10 @@ describe("the numbers' formats", () => {
     assert.deepEqual([0.144153, 0.0004, 0, 1.1216].map(tenths), ["14.4¢", "under 0.1¢", "0.0¢", "112.2¢"]);
   });
 
+  it("a ticket's return in dollars and cents, from cents", () => {
+    assert.deepEqual([0, 5, 44, 113, 200].map(inDollars), ["$0.00", "$0.05", "$0.44", "$1.13", "$2.00"]);
+  });
+
   it("large amounts in words, by the rounded number", () => {
     assert.deepEqual(
       [80_000, 999_499, 999_500, 9_542_209.75, 451_550_961.34, 999_499_999, 999_500_000, 1_214_046_093].map(money),
@@ -269,6 +289,11 @@ describe("the numbers' formats", () => {
   it("dates as the contract gives them, in any timezone", () => {
     assert.equal(dayText("2026-12-30"), "December 30, 2026");
     assert.equal(monthText("2025-01-01"), "January 2025");
+    assert.equal(dateText("2027-01-02"), "Saturday, January 2");
+  });
+
+  it("a moment's day, in the visitor's own", () => {
+    assert.equal(shortDayText("2027-01-02T12:00:00Z"), "Jan 2");
   });
 });
 
@@ -297,6 +322,77 @@ describe("the worked example", () => {
     assert.equal(whyAbove(value, curve), null);
     assert.equal(multiplierWords(rules, value), null);
     assert.match(payoutWords(payout), /^The two are worth about the same today because/);
+  });
+});
+
+describe("a card", () => {
+  const { value } = example;
+  const AT = Date.parse("2027-01-01T18:00:00Z");
+  const game = (of: Partial<CurrentGame>): CurrentGame => ({
+    game: "powerball",
+    name: "Powerball",
+    price: 2,
+    prizes_apply: value.prizes_apply,
+    tax_year: value.tax_year,
+    tickets: value.tickets,
+    jackpot: 234_000_000,
+    cash: 101_000_000,
+    draw_date: "2027-01-02",
+    closes_at: "2027-01-03T03:00:00Z",
+    as_of: "2027-01-01T10:00:00Z",
+    small: value.set_prizes,
+    jackpot_part: value.total,
+    total: value.total,
+    ...of,
+  });
+  const powerball = game({});
+  const mega = game({ game: "mega-millions", name: "Mega Millions", price: 5, as_of: "2027-01-01T10:00:05Z" });
+  const ago = (hours: number) => new Date(AT - hours * 3_600_000).toISOString();
+
+  it("is made here in the contract's shape", () => {
+    const ajv = new Ajv2020({ strict: true });
+    addFormats.default(ajv, ["date", "date-time"]);
+    ajv.addSchema(contract, "contract.json");
+    const current: Current = { source: "California Lottery", games: [mega, powerball] };
+    assert.ok(ajv.validate("contract.json#/$defs/Current", current), ajv.errorsText());
+  });
+
+  it("comes in the calculator's order of games, one it doesn't know last", () => {
+    const other = game({ game: "a-new-game" });
+    assert.deepEqual(inOrder({ source: "x", games: [other, mega, powerball] }).map((g) => g.game), ["powerball", "mega-millions", "a-new-game"]);
+  });
+
+  it("links to the calculator with its jackpot and its cash value", () => {
+    assert.equal(lotteryHref(choicesOf(powerball)), "/lottery?jackpot=234000000&cash=101000000");
+    const address = lotteryHref(choicesOf(mega));
+    assert.equal(address, "/lottery?game=mega-millions&jackpot=234000000&cash=101000000");
+    assert.deepEqual(readChoices(query(address)), { choices: choicesOf(mega), unknown: [] });
+  });
+
+  it("shows parts that add up to the total shown", () => {
+    const back = (after_tax: number) => ({ ...value.total, after_tax });
+    const parts = partsOf(game({ small: back(0.2849), jackpot_part: back(0.1449), total: back(0.4298) }));
+    assert.deepEqual(parts, { total: 43, small: 28, jackpot: 15 });
+  });
+
+  it("is closed from the moment its sales are", () => {
+    const closes = Date.parse(powerball.closes_at);
+    assert.deepEqual([closes - 1, closes, closes + 1].map((at) => closed(powerball, at)), [false, true, true]);
+  });
+
+  it("is old past 36 hours, and says which", () => {
+    const old = (pb: number, mm: number) => oldWords([{ ...powerball, as_of: ago(pb) }, { ...mega, as_of: ago(mm) }], AT);
+    assert.equal(old(36, 8), null);
+    assert.equal(old(36.5, 36.6), "These jackpots were read 36 hours ago, and may have changed since.");
+    assert.equal(old(71.9, 80), "These jackpots were read 3 days ago, and may have changed since.");
+    assert.equal(old(8, 50), "The Mega Millions jackpot was read 50 hours ago, and may have changed since.");
+    assert.equal(oldWords([{ ...powerball, as_of: ago(50) }], AT), "The Powerball jackpot was read 50 hours ago, and may have changed since.");
+    assert.equal(oldWords([], AT), null);
+  });
+
+  it("goes by the jackpot read first", () => {
+    assert.equal(readAt([mega, powerball]), powerball.as_of);
+    assert.equal(readAt([]), null);
   });
 });
 
