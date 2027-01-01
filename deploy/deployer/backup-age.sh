@@ -3,9 +3,10 @@
 # in hours, posted as the metric backup_age_hours (source backup-check), for
 # the alarm "no recent backup" (infra/alerts.tf). It also posts the restore
 # drill's and the keep-alive's ages, Keycloak's index check, Keycloak's
-# memory, quake watch's data's age, and the certificates' lifetime left,
-# below. systemd runs it hourly as root (namuroh-backup-check.timer), beside
-# the deployer, with its settings.
+# memory, the ages of quake watch's data and the lottery's jackpots, whether
+# the lottery's job has stopped, and the certificates' lifetime left, below.
+# systemd runs it hourly as root (namuroh-backup-check.timer), beside the
+# deployer, with its settings.
 #
 # It lists the bucket's nightly/ and monthly/ through the VM's instance
 # principal, which may inspect the bucket (names and times) but not read a
@@ -256,6 +257,37 @@ else
   echo "backup-age: quake watch's data was last confirmed $quakes_age hours ago; $quakes_invalid invalid runs in a row"
 fi
 
+# The lottery's current jackpots (ADR 0025, section 6), from the running
+# lottery container:
+# - lottery_age_hours: hours since its daily job last read every game's, or
+#   since the service started, before the first;
+# - lottery_stopped: 1 once the job has stopped itself, at a refusal, a block
+#   or an answer it can't trust, until a person clears it; else 0.
+# As quake watch's: `docker exec` runs its feed-status, which answers from
+# memory and prints one line, "FEED AGE_HOURS STOPPED": `on 13.4 0`, or `off
+# 0 0` with the job's switch off. Those zeros are posted, so the stale and
+# stopped alarms stay quiet and lottery_silent, an absence alarm, still
+# watches the service. No running container, an answer that fails, or a line
+# in any other form posts neither value, saying why.
+lottery_age=""; lottery_stopped=""
+lt="$(dkr ps -q --filter "label=com.docker.compose.project=${PROJECT:-namuroh}" \
+  --filter label=com.docker.compose.service=lottery 2>/dev/null | head -1)" || lt=""
+if [ -z "$lt" ]; then
+  echo "backup-age: no running lottery service, so no feed status to report"
+# At most 30 s, so a lottery service that hangs can't hold up the backup's age.
+elif ! timeout 30 "${DOCKER_CLI:-docker}" exec "$lt" python -P -m lottery feed-status > "$work/lottery" 2> "$work/lottery.err"; then
+  echo "backup-age: the lottery service can't give its feed status: $(head -c 300 "$work/lottery.err" | tr '\n' ' ')" >&2
+elif [ "$(grep -c '' "$work/lottery")" != 1 ] || ! grep -qxE 'off 0 0|on [0-9]+(\.[0-9]+)? [01]' "$work/lottery"; then
+  echo "backup-age: the lottery service's feed status isn't 'FEED AGE_HOURS STOPPED': '$(head -c 300 "$work/lottery" | tr '\n' ' ')'" >&2
+else
+  read -r feed lottery_age lottery_stopped < "$work/lottery"
+  case "$feed $lottery_stopped" in
+    off*) echo "backup-age: the lottery's job is switched off" ;;
+    *0) echo "backup-age: no whole read of the lottery's jackpots for $lottery_age hours" ;;
+    *) echo "backup-age: the lottery's job has STOPPED itself; no whole read of its jackpots for $lottery_age hours" ;;
+  esac
+fi
+
 # The certificates the front door serves (ADR 0014): certificate_left_ratio,
 # the share of its lifetime a certificate has left, 1 when new and 0 when
 # expired, for the worst of the three names. A share, not days: Caddy renews
@@ -330,6 +362,7 @@ for m in "backup_age_hours $age" "drill_age_days $drill_age" "drill_last_ok $dri
     "keycloak_anon_ratio $anon_ratio" "oom_kills $oom_kills" "keycloak_restarts $restarts" \
     "keycloak_gc_pause_seconds $gc_pause" "keycloak_full_gcs $full_gcs" \
     "quakes_age_hours $quakes_age" "quakes_invalid_runs $quakes_invalid" \
+    "lottery_age_hours $lottery_age" "lottery_stopped $lottery_stopped" \
     "certificate_left_ratio $cert_left"; do
   case "$m" in *' ') ;; *) echo "$m" >> "$work/post" ;; esac
 done

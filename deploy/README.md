@@ -12,7 +12,7 @@ What production runs from: the deployer, production's compose file, and the publ
 | `deployer/self-install.sh` | How the deployer installs them: checked, staged, self-tested, then switched by one rename |
 | `deployer/launch.sh` | What the unit runs: the deployer, and the fallback to the version before when a new one keeps failing. Installed by hand only |
 | `deployer/test.sh` | The deployer against real signed records in a throwaway registry |
-| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, the last drill's result, Keycloak's index check, Keycloak's memory, quake watch's data's age and the certificates' lifetime left (below). Its test: `backup-age-test.sh` |
+| `deployer/backup-age.sh`, `namuroh-backup-check.service`, `.timer` | The backups' outside check (ADR 0009, #50): hourly, the newest dump's age, posted as `backup_age_hours` for the alarm "no recent backup". It also posts the restore drill's and the keep-alive's ages, the last drill's result, Keycloak's index check, Keycloak's memory, quake watch's data's age, the lottery's jackpots' age and whether their job has stopped, and the certificates' lifetime left (below). Its test: `backup-age-test.sh` |
 | `deployer/drill.sh`, `drill.py`, `namuroh-drill.service`, `.timer` | The restore drill (ADR 0009, #51): monthly, a fresh Always Free database in `namuroh-drill`, the newest nightly backup restored and checked, then deleted. Its offline tests: `test_drill.py`, and `drill-test.sh` for the cleanup and the dump password's version, with stand-ins; the rest, below |
 | `deployer/keepalive.sh`, `keepalive.py`, `namuroh-keepalive.service`, `.timer` | The database's keep-alive (ADR 0001, #90): daily, signs in as `keepalive` and runs one query, so Always Free never stops the database. Its tests: `test_keepalive.py`, and `keepalive-test.sh` with stand-ins |
 | `deployer/check-release.sh` | Production's compose file passes the allowlist, and every secret it names is one Vault's policy allows. Then `hardening.py`, below |
@@ -407,19 +407,45 @@ Every 10 minutes it reads them again, and it logs only a change or a failure, so
 
 A job in the service can read the current jackpots from the California Lottery's JSON once a day, at 10:00 UTC. That's against the site's terms, so it's behind a switch, `FEED` in `deploy/release/compose.yaml`, which says `off`: ADR 0025, section 5, lists what comes first. Turning it on or off is a pull request and a deploy, which restarts the lottery alone. With it off nothing is asked, and `/current` has no games.
 
-**It stops by itself** at the first refusal, block or answer it can't trust, and asks nothing more, through restarts and deploys, until a person clears it. `/current` keeps the last good jackpots. To see why it stopped, over WireGuard:
+**It stops by itself** at the first refusal, block or answer it can't trust, and asks nothing more, through restarts and deploys, until a person clears it. `/current` keeps the last good jackpots.
+
+**Three alarms watch it** (`infra/alerts.tf`; ADR 0025, section 6). The hourly backup check (`backup-age.sh`) asks the running lottery container as it does quake watch's, with `docker exec <container> python -P -m lottery feed-status`, bounded at 30 seconds: no database session, no credential. It prints one line, `FEED AGE_HOURS STOPPED`, posted as:
+
+| Metric | What | Alarm |
+|---|---|---|
+| `lottery_age_hours` | Hours since a run last read every game's jackpot, or since the service started before the first. 0 with the switch off | **The lottery's jackpots are stale:** over 36, so about 12 hours after a daily run that failed |
+| `lottery_stopped` | 1 once the job has stopped itself, until it's cleared. 0 with the switch off | **The lottery's job has stopped itself:** more than 0, so within about an hour |
+
+With no running lottery container, or an answer that fails (the service exits 1 when it can't say yet, as just after a start) or isn't that line, neither is posted, and the check's log says why; a deploy's restart misses an hour at most. So **the lottery calculator stopped reporting**, an absence alarm on `lottery_age_hours`, fires about 3 hours after the last, with the switch on or off.
+
+**When it has stopped itself,** read why before anything else, over WireGuard:
 ```sh
 ssh namuroh 'sudo docker exec namuroh-lottery-1 python -P -m lottery feed-status'   # on 13.4 1: switched on, 13.4 hours old, stopped
 ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | grep -E "feed|fetch|jackpot" | tail'
 ```
-- **A refusal** (`status 403`, `status 429`, or a page in the JSON's place) means that the source doesn't want this. Leave it stopped, and decide whether the switch goes off for good.
+- **A refusal** (`status 403`, `status 429`, or a page in the JSON's place) means that the source doesn't want this. Leave it stopped, and decide whether the switch goes off for good. This alarm and the stale one stay on until it does.
 - **A changed shape,** or figures that don't fit the game's rules, needs a fix first: `feed.schema.json`, or a migration with the new rules.
 - **Then, and only then,** clear it. It says what the stop was, and when the job asks again: within 10 minutes if it hasn't asked since the last 10:00 UTC, or at the next one.
 ```sh
 ssh namuroh 'sudo docker exec namuroh-lottery-1 python -P -m lottery feed-clear'
 ```
 
-**No alarm watches it yet:** they come before the switch is first on (ADR 0025, section 6). Until then a stopped container is started again by the deployer's repair, as any service's.
+The alarm clears 1 to 2 hours after the stop does. Never clear a stop to quiet the alarm: that asks a source again that may have said no.
+
+**When they're stale,** the same two commands say which it is:
+- **`fetch failed`:** the source is down or slow. Nothing to do: the job asks again at the next 10:00 UTC, and no restart makes it ask sooner.
+- **`the next jackpot isn't in yet`:** the source hadn't published it at 10:00 UTC. If the next day's run says so too, look at what changed there, in a browser.
+- **`not read`, `not started` or `isn't written`:** the database, not the source. The job tries again by itself, within 10 minutes.
+- **Stopped:** the age grows while it's stopped, so this alarm follows that one. Go by the stop, above.
+
+**When it stopped reporting,** the service is down or doesn't answer. The check's log says which, then the container's own:
+```sh
+ssh namuroh 'sudo systemctl start namuroh-backup-check; sudo journalctl -u namuroh-backup-check -n 30 | grep lottery'
+ssh namuroh 'sudo docker ps -a --filter name=lottery; sudo docker logs namuroh-lottery-1 2>&1 | tail'
+```
+The deployer's repair starts a stopped container again, as any service's. One that exits because it can't read its rules is above, at the start of this section.
+
+**Before the switch is first on,** these alarms are applied, and both metrics have points in Metrics Explorer (`infra/README.md`).
 
 **After its first release,** make its package private: `tools/release/README.md`, "Adding an image".
 

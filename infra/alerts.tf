@@ -419,6 +419,66 @@ resource "oci_monitoring_alarm" "quakes_silent" {
   is_enabled            = true
 }
 
+# The lottery's current jackpots (ADR 0025, section 6): a job in the service
+# reads them once a day, behind a switch. The backups' check asks the running
+# service hourly (deploy/deployer/backup-age.sh) and posts lottery_age_hours,
+# the hours since a run last read every game's jackpot, and lottery_stopped,
+# 1 once the job has stopped itself. With the switch off both are 0, so only
+# lottery_silent watches. A service not running, or not able to say yet,
+# posts neither, so a deploy never fires these. Two hours, as quake watch's:
+# each alarm clears 1 to 2 hours after the first good post.
+
+# Older than 36 hours (ADR 0021's limit). A good run a day keeps the age
+# under about 24.5, so one daily run that fails, or finds a jackpot not in
+# yet, fires it about 12 hours later, well before the next one.
+resource "oci_monitoring_alarm" "lottery_stale" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the lottery's jackpots are stale"
+  namespace             = "namuroh"
+  query                 = "lottery_age_hours[2h]{source = \"backup-check\"}.max() > 36"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "The lottery calculator's daily job hasn't read every game's current jackpot for over 36 hours (ADR 0025): its source is down or slow, a jackpot isn't in yet, or the job has stopped itself, which sends its own alarm. The last good jackpots still show, with when they were read. Over WireGuard: sudo docker logs namuroh-lottery-1 2>&1 | grep -E 'feed|fetch|jackpot' | tail. It asks again by itself at 10:00 UTC. See deploy/README.md, \"The current jackpots\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# Stopped at all: the job stops at its first refusal, block or answer it
+# can't trust, and stays so until a person clears it, so one value is enough.
+resource "oci_monitoring_alarm" "lottery_stopped" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the lottery's job has stopped itself"
+  namespace             = "namuroh"
+  query                 = "lottery_stopped[2h]{source = \"backup-check\"}.max() > 0"
+  pending_duration      = "PT5M"
+  severity              = "CRITICAL"
+  body                  = "The lottery calculator's daily job was refused or blocked by its source, or got an answer it can't trust, and asks nothing more until a person clears it (ADR 0025). The last good jackpots still show. First read why, over WireGuard: sudo docker logs namuroh-lottery-1 2>&1 | grep 'the feed is stopped' | tail -1. If it's a refusal (status 403 or 429, or a page in the JSON's place), leave it stopped. Never clear it to quiet this alarm. See deploy/README.md, \"The current jackpots\"."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
+# An absence alarm of its own, as quakes_silent's, about 3 hours after the
+# last value, with the switch on or off. As there, absent() isn't shown to
+# fire for a metric never posted, so check in Metrics Explorer that it has
+# points before the switch is first on.
+resource "oci_monitoring_alarm" "lottery_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the lottery calculator stopped reporting"
+  namespace             = "namuroh"
+  query                 = "lottery_age_hours[2h]{source = \"backup-check\"}.groupBy(source).absent(3d)"
+  pending_duration      = "PT1H"
+  severity              = "CRITICAL"
+  body                  = "No value from the lottery calculator for 3 hours: the service is down, or doesn't answer feed-status, so its stale and stopped alarms can't fire. Over WireGuard: sudo docker ps -a --filter name=lottery; sudo journalctl -u namuroh-backup-check -n 30 | grep lottery says why it posted none."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
 # The certificates the front door serves (ADR 0014): certificate_left_ratio,
 # posted hourly by the backups' check (deploy/deployer/backup-age.sh), the
 # share of its lifetime left to the worst of the three names' certificates,
