@@ -19,10 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github
           persist-credentials: false
 
-      - name: Test the check itself
+      # The tax reminder's tests (tax-reminder.yaml) read the migrations, and
+      # look for each file its issue points at.
+      - name: Test the check itself, and the tax reminder
         run: python3 -m unittest discover -s .github/scripts
 
       # The PR text goes through an environment variable, never into the
