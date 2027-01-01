@@ -16,7 +16,8 @@ import {
   REGIONS,
   since,
 } from "../src/quakes/filters.ts";
-import { agoText, boxRects, depthText, magnitudeSize, radius, xy } from "../src/quakes/format.ts";
+import { boxRects, depthText, magnitudeSize, radius, xy } from "../src/quakes/format.ts";
+import { agoText } from "../src/when.ts";
 
 const contract = JSON.parse(readFileSync(process.env.QUAKES_CONTRACT ?? "/contracts/quakes.json", "utf8"));
 const query = contract.$defs.QuakeQuery.properties;

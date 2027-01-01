@@ -15,10 +15,10 @@ import {
   REGIONS,
   regionOf,
 } from "../quakes/filters";
-import { agoText, timezoneText, whenText } from "../quakes/format";
 import { QuakeRow, SkeletonRows } from "../quakes/list";
 import { mapLabel, QuakeMap } from "../quakes/map";
 import { useTitle } from "../title";
+import { agoText, timezoneText, whenText } from "../when";
 import "../quakes/quakes.css";
 
 // Quake watch's screen (ADR 0024): recent quakes from GET
