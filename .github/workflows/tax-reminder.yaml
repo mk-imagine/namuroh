@@ -1,0 +1,53 @@
+# The yearly reminder of the lottery calculator's tax figures (ADR 0025,
+# section 1): opens one issue when no migration enters next year's federal
+# tax. The issue also asks for the yearly refit of the ticket sales. It reads
+# this repository alone, and asks no outside site.
+#
+# Six runs, from mid-November through December, so one that GitHub delays or
+# drops doesn't matter: the IRS usually publishes in October or November, and
+# the figures apply from January 1.
+#
+# In a public repository, GitHub turns a scheduled workflow off after 60 days
+# with no activity in it, and then nothing opens the issue. To turn it on
+# again: gh workflow enable tax-reminder.yaml
+#
+# To try it at any time, run it by hand: it prints the issue it would open,
+# and opens it only if asked to.
+name: Tax reminder
+
+on:
+  schedule:
+    - cron: "23 16 15,22,29 11 *"
+    - cron: "23 16 6,13,20 12 *"
+  workflow_dispatch:
+    inputs:
+      open:
+        description: Open the issue if it's needed. Otherwise only print it.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: tax-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: remind
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: An issue, if next year's tax isn't entered
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OPEN: ${{ github.event_name == 'schedule' || inputs.open }}
+        run: python3 .github/scripts/tax_reminder.py --open "$OPEN"

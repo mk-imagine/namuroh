@@ -1,6 +1,6 @@
 # ADR 0026: The lottery calculator's screen, its curve and its states
 
-**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201).
+**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201). **Revised 2027-01-01** (proposed and accepted the same day): the worked example is written again each January, since a new tax year now applies by its date (#201).
 **Spike:** none in the repository. A static mockup in the site's look, with the numbers computed from ADR 0025's formulas (Evidence).
 **Revises:**
 - ADR 0025: §3's sentence on the rate, and its break-even, which stops where the estimate meets its limit; §4's answers, which gain the fields the screen shows, and the payout's equal rate, given only for a given cash value.
@@ -126,14 +126,14 @@ Undecided were:
 ### 6. States
 
 - **The shell holds a worked example, not placeholders:** the whole page for the defaults, Powerball at $1 billion, with the fields disabled.
-  - Its numbers are the service's own answers, committed as `services/app/src/lottery/example.json`. The browser test fails when they differ from the live answers, so a new tax year or a new fit can't leave them behind.
+  - Its numbers are the service's own answers, committed as `services/app/src/lottery/example.json`. The browser test fails when they differ from the live answers, so a new fit can't leave them behind. A new tax year applies from January 1, with no pull request to carry a new example (ADR 0025, 3). From then the test compares the example with the answers for the last day of its own tax year, so it doesn't fail every pull request, and the yearly issue asks for a new example (ADR 0025, 1) (revision 2027-01-01, #201).
   - The point is there at the first paint, with scripts off, in a search engine, and when the API is down.
 - **Scripts off:** the example, with a line saying that changing it needs JavaScript. The choices are hidden (`.needs-script`).
 - **Loading:** at the default address the example stays until the live answer replaces it. At any other, the first render matches the file, then the numbers give way to placeholders until the answer comes, so no number stands under another's jackpot.
 - **After a change:** the numbers shown stay, dimmed and `aria-busy`, until the new ones come. After 5 s, a line says the calculator is slow to answer.
 - **The API down, on a first visit:** `role="alert"` with Try again, over the example, named as one. At an address with other choices, the example comes back with the same words.
 - **A change that fails, or no connection:** the last good numbers stay, and the alert names the jackpot they're for.
-- **Stale:** there's no "as of" to check, since the answers change only with the rules. The assumptions give the rules' date, the tax year and the draws behind the estimate. When the tax year is over and the next isn't entered, they say so.
+- **Stale:** there's no "as of" to check, since the answers change only with the rules. The assumptions give the rules' date, the tax year and the draws behind the estimate. When the tax year is over, in UTC, and the new one isn't entered, they say so (revision 2027-01-01, #201).
 
 *Considered:*
 - **placeholders in the shell,** as quake watch: right for data that ages by the hour. These numbers change about once a year.
@@ -221,7 +221,7 @@ The numbers come from a script that applies ADR 0025 §3 to the rows entered for
 ## Consequences
 
 - **The app's build:** `APP_ROUTES` gains `lottery`, which the pages contract already reserves; `app` and `app-render` gain `contract-lottery` in the Dockerfile, both compose files, `images.json` and CI's path filter.
-- **A migration that changes a number shown by default also changes `example.json`,** in the same pull request, or CI fails.
+- **A migration that changes a number shown by default also changes `example.json`,** in the same pull request, or CI fails. A tax year's doesn't: its example is written in January, and no test fails until it is (revision 2027-01-01, #201).
 - **The yearly refit touches the app too:** the curve's end is a constant until a larger jackpot comes. The notice no longer names a tax year (revision 2026-12-31, #201).
 
 ## Not established

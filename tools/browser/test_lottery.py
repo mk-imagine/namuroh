@@ -87,17 +87,27 @@ def same(a, b) -> bool:
 
 def test_example_is_the_live_answers(browser: Browser):  # noqa: F811
     """The worked example is the service's own answers for the default
-    choices, so a new tax year, fit or rule that changes one fails here until
+    choices, so a new fit or rule that changes one fails here until
     example.json changes with it. The live answers are left in STATE_DIR in
-    the file's own form: test.sh's EXAMPLE_OUT copies them out."""
+    the file's own form: test.sh's EXAMPLE_OUT copies them out. A new tax
+    year's answers change on January 1, with no pull request to change the
+    example in, so an older example is compared with the answers for the last
+    day of its own tax year (ADR 0026, section 6)."""
     ctx = browser.new_context(ignore_https_errors=True)
-    live = {part: ctx.request.get(f"{API}{path}").json() for part, path in REQUESTS.items()}
-    ctx.close()
+
+    def answers(on: str = "") -> dict:
+        asked = {part: path + (f"{'&' if '?' in path else '?'}on={on}" if on else "") for part, path in REQUESTS.items()}
+        return {part: ctx.request.get(f"{API}{path}").json() for part, path in asked.items()}
+
+    live = answers()
     text = json.dumps(live, ensure_ascii=False, separators=(",", ":"))
     for close in ("}", "]"):  # a line for each part, and each point
         text = text.replace(f'{close},"', f'{close},\n"')
     Path(os.environ["STATE_DIR"], "example.json").write_text(text.replace("},{", "},\n{") + "\n")
     example = json.loads(Path(os.environ["EXAMPLE"]).read_text())
+    if live["value"]["tax_year"] > (year := example["value"]["tax_year"]):
+        live = answers(on=f"{year}-12-31")
+    ctx.close()
     differ = [part for part in REQUESTS if not same(example.get(part), live[part])]
     assert example.keys() == live.keys() and differ == [], (
         f"example.json isn't the live answers: {differ}. If the change is meant, run tools/browser/test.sh with"
@@ -358,13 +368,14 @@ def test_a_return_above_a_dollar_is_explained(browser: Browser):  # noqa: F811
 
 def test_a_tax_year_that_is_over_is_said(browser: Browser):  # noqa: F811
     """ADR 0026, section 6: once the tax year is over by the server's clock,
-    and until the next one's tax is entered, the assumptions say so."""
-    page, errors, _ = visit(browser)
+    and until the next one's tax is entered, the assumptions say so. In UTC,
+    as the service counts: it's still December 31 in this browser."""
+    page, errors, _ = visit(browser, timezone_id="America/Los_Angeles")
     year = page.request.get(f"{API}{REQUESTS['value']}").json()["tax_year"]
     at = {"date": ""}
     page.route(f"{API}/**", lambda r: (a := r.fetch()) and r.fulfill(response=a, headers={**a.headers, **at}))
-    for date, over in ((f"31 Dec {year}", 0), (f"01 Jan {year + 1}", 1)):
-        at["date"] = f"Fri, {date} 23:59:59 GMT"
+    for date, over in ((f"31 Dec {year} 23:59:59", 0), (f"01 Jan {year + 1} 00:00:00", 1)):
+        at["date"] = f"Fri, {date} GMT"
         page.goto(f"{SITE}/lottery")
         page.wait_for_selector(SETTLED)
         assert page.locator("#lottery-tax-over").count() == over, date

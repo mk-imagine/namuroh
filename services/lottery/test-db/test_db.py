@@ -308,7 +308,7 @@ def rules() -> Rules:
     return asyncio.run(read())
 
 
-def get(rules: Rules, path: str, query: str = "", today: str = "2026-12-30") -> Any:
+def get(rules: Rules, path: str, query: str = "", today: str = figures.TODAY) -> Any:
     got = asyncio.run(request(Api(lambda: rules, today=lambda: today).application(), "GET", path, query.encode()))
     assert got.status == 200, got.body
     shape = {"games": "Games", "value": "Value", "curve": "Curve", "payout": "Payout"}.get(path.split("/")[-1], "Game")
@@ -383,7 +383,15 @@ def test_a_plays_return(rules: Rules, game: str, query: str, before: str | None,
     assert before in (None, f"{total['per_dollar_before_tax']:.2f}")
     assert f"{total['per_dollar_after_tax']:.2f}" == after
     assert f"{got['set_prizes']['before_tax']:.4f}" == set_prizes
-    assert (got["tax_year"], got["prizes_apply"]) == (2027, "outside California")
+    assert (got["tax_year"], got["prizes_apply"]) == (figures.YEAR, "outside California")
+
+
+@pytest.mark.parametrize("today, used, owed", [
+    ("2026-12-31", 2026, 167_023_855.95), ("2027-01-01", 2027, 167_022_242.70)])
+def test_a_tax_year_entered_early_waits_for_january_1(rules: Rules, today: str, used: int, owed: float) -> None:
+    """Over the entered tables: what a $1 billion jackpot's cash owes."""
+    got = get(rules, "/games/powerball/payout", "jackpot=1000000000", today)
+    assert got["tax_year"] == used and got["lump_sum"]["tax"] == pytest.approx(owed, abs=0.01)
 
 
 def test_a_plays_other_tickets(rules: Rules) -> None:

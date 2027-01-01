@@ -24,7 +24,8 @@ from .db import Jackpot
 from .rules import Option, Rules, Tier, Version
 
 CONTRACT_FILE = Path(__file__).with_name("contract.json")
-# The answers change only with the rules, and the current jackpots once a day.
+# The answers change only with the rules, the current jackpots once a day, and
+# the tax year on January 1.
 CACHED = {"Cache-Control": "public, max-age=300"}
 # But a cache keeps an answer beside its request's address, and a visitor's
 # other income is in that address (ADR 0026, section 2).
@@ -240,16 +241,18 @@ class Api:
 
     async def list_current(self, request: Request) -> Response:
         """Each game's current jackpot, valued as GET /games/{game}/value
-        values it by default, under the rules in force on the draw's day."""
+        values it by default on the draw's day, under that day's rules and
+        tax year."""
         jackpots = self.jackpots()
         if jackpots is None:   # not an empty list, which a cache would keep
             return web.error(503, "the database is unavailable")
         games = []
         for j in jackpots:
-            version = self.in_force(j.game_id, j.draw_date.isoformat())
+            on = j.draw_date.isoformat()
+            version = self.in_force(j.game_id, on)
             if version is None:
                 continue
-            shown = current_game(self.play(version, contract.ValueQuery(jackpot=j.jackpot, cash=j.cash)), j)
+            shown = current_game(self.play(version, contract.ValueQuery(on=on, jackpot=j.jackpot, cash=j.cash)), j)
             if shown is not None:
                 games.append(shown)
             elif version.version_id not in self.left_out:
@@ -297,11 +300,16 @@ class Api:
         game_id = self.contract.param("game", "GameId", request.path_params["game"])
         return game_id, self.contract.query(shape, request.scope["query_string"])
 
+    def day(self, on: str | UnsetType) -> str:
+        """The draw's day, written YYYY-MM-DD: today, in UTC, by default."""
+        return self.today() if on is UNSET else on
+
     def in_force(self, game_id: str, on: str | UnsetType) -> Version | None:
-        return self.rules().in_force(game_id, self.today() if on is UNSET else on)
+        return self.rules().in_force(game_id, self.day(on))
 
     def taxes(self, q: contract.ValueQuery | contract.CurveQuery | contract.PayoutQuery) -> tax.Taxes:
-        return tax.Taxes(tax.newest(self.rules().tax_years, defaulted(q.filing)), defaulted(q.income))
+        year = int(self.day(q.on)[:4])
+        return tax.Taxes(tax.in_use(self.rules().tax_years, defaulted(q.filing), year), defaulted(q.income))
 
     def play(self, version: Version, q: contract.ValueQuery | contract.CurveQuery) -> value.Play:
         try:

@@ -12,7 +12,7 @@ from figures import MEGA_MILLIONS, MEGA_MILLIONS_2017, NO_TAX, POWERBALL, POWERB
 
 from lottery import annuity, sales, value
 from lottery.rules import Version
-from lottery.tax import Taxes, newest
+from lottery.tax import Taxes, in_use
 from lottery.value import Amount
 
 POWERBALL_ODDS, MEGA_MILLIONS_ODDS = 292_201_338, 290_472_336   # 1 in, as the rules print them
@@ -371,7 +371,7 @@ def test_the_curve_names_its_models_largest_jackpot_once() -> None:
 
 
 def test_every_taxed_answer_names_its_tax_year() -> None:
-    single = replace(newest(figures.RULES.tax_years, "single"), tax_year=figures.YEAR + 1)
+    single = replace(in_use(figures.RULES.tax_years, "single", figures.YEAR), tax_year=figures.YEAR + 1)
     asked = replace(play(), taxes=Taxes(single, 0))
     assert value.value(asked, 10**9).tax_year == figures.YEAR + 1
     assert value.curve(asked, 10**9, 2 * 10**9, 2).tax_year == figures.YEAR + 1
