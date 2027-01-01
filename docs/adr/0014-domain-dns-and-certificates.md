@@ -1,6 +1,6 @@
 # ADR 0014: The domain, DNS and certificates
 
-**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2027-01-01** (proposed): the expiry alert made exact: what it measures, the share of the lifetime left at which it fires, and why a share.
+**Status:** Accepted (2026-12-12). Proposed the same day. **Revised 2027-01-01** (proposed and accepted the same day): the expiry alert made exact: what it measures, the share of the lifetime left at which it fires, and why a share.
 **Spike:** none. The checks below were run against Dynadot's nameservers, and the records were changed by hand in Dynadot.
 
 ## Context
@@ -42,7 +42,7 @@ No wildcard: a name not listed doesn't resolve.
 - Let's Encrypt checks control of each name over port 80 (HTTP-01) or port 443 (TLS-ALPN-01); the proxy uses whichever works.
 - Visitors use HTTPS only. Port 80 answers only Let's Encrypt's check, and redirects everything else to HTTPS. Responses carry HSTS, so browsers keep to HTTPS.
 - The proxy is set to Let's Encrypt alone, with no fallback CA, matching the CAA record.
-- An alert fires when less than a quarter of a certificate's lifetime is left, so a renewal that keeps failing is seen 11 to 22 days before it matters (revision 2027-01-01, proposed).
+- An alert fires when less than a quarter of a certificate's lifetime is left, so a renewal that keeps failing is seen 11 to 22 days before it matters (revision 2027-01-01).
   - **What it reads:** the VM's hourly check (ADR 0009) asks the proxy for each of the three names, as a visitor's browser does, and posts the worst one's share of its lifetime left, `certificate_left_ratio` (ADR 0015).
   - **A certificate a visitor can't or shouldn't get posts 0:** expired, for another name, not from Let's Encrypt, or none at all. A name the proxy doesn't answer for posts nothing, and an alert of its own fires after about 3 hours.
   - **Why a quarter:** the proxy renews at a third left, so a renewal that works never reaches it, and one that fails has been tried for days.
