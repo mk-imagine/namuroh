@@ -19,8 +19,8 @@ One file per decision, numbered in order. Each spike in `docs/PHASE_0_SPIKES.md`
 | [0011](0011-ci-and-releases.md) | CI and releases | CI | Accepted, revised 2026-12-23 |
 | [0012](0012-repository-layout.md) | The repository's layout | none | Accepted, revised 2026-12-18 |
 | [0013](0013-production-secrets.md) | Production's secrets | Secrets | Accepted; revised 2026-12-13 and 2026-12-14 |
-| [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted |
-| [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted |
+| [0014](0014-domain-dns-and-certificates.md) | The domain, DNS and certificates | none | Accepted, revised 2027-01-01 |
+| [0015](0015-alert-channel.md) | The alert channel | alerts | Accepted, revised by ADR 0014, 2027-01-01 |
 | [0016](0016-dependency-updates.md) | Dependency updates | playwright-pairing (revision 2026-12-22) | Accepted, revised 2026-12-22 |
 | [0017](0017-front-door-and-admin-access.md) | Production's front door and admin access | none | Accepted, revised 2026-12-18 (and by ADR 0018, 2026-12-23) |
 | [0018](0018-single-page-app-and-serving.md) | The single-page app, and how it is served | spa-serving | Accepted, revised 2026-12-23 (and by ADR 0020; and by ADR 0023, 2026-12-19 and 2026-12-29) |

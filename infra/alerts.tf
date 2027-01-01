@@ -419,6 +419,52 @@ resource "oci_monitoring_alarm" "quakes_silent" {
   is_enabled            = true
 }
 
+# The certificates the front door serves (ADR 0014): certificate_left_ratio,
+# posted hourly by the backups' check (deploy/deployer/backup-age.sh), the
+# share of its lifetime left to the worst of the three names' certificates,
+# and 0 for one a visitor can't or shouldn't get: expired, for another name,
+# not from Let's Encrypt, or none at all.
+
+# Below a quarter. Caddy renews at a third left, and Let's Encrypt's renewal
+# window ends at 0.32, so a renewal that works never gets here. One that
+# fails is tried again, up to 6 hours apart, until it does: 7.5 days of
+# failures on a 90-day certificate, with 22 days left; 5 and 16 on a 64-day
+# one (Let's Encrypt's from 2027-02-10); 3.75 and 11 on a 45-day one (from
+# 2028-02-16). A share, so none of those dates changes it.
+resource "oci_monitoring_alarm" "certificate_expiring" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: a certificate is close to expiry"
+  namespace             = "namuroh"
+  # Two hours, so a late hourly check never leaves the interval empty.
+  query            = "certificate_left_ratio[2h]{source = \"backup-check\"}.min() < 0.25"
+  pending_duration = "PT5M"
+  severity         = "CRITICAL"
+  body             = "A certificate production's front door serves has under a quarter of its lifetime left, so its renewals have failed for days; or, at 0, a visitor gets none that's valid. Browsers refuse the site once it expires. Which name, and why, over WireGuard: sudo journalctl -u namuroh-backup-check -n 30 | grep certificate. Why Caddy can't renew it: sudo docker logs --since 24h namuroh-proxy-1 2>&1 | grep '\"logger\":\"tls' | tail. Then deploy/README.md, \"The certificates\"."
+  message_format   = "ONS_OPTIMIZED"
+  destinations     = [oci_ons_notification_topic.alerts.id]
+  is_enabled       = true
+}
+
+# The value stops without the backups' check stopping when the proxy doesn't
+# answer for a name, so an absence alarm of its own, as quakes_silent's:
+# about 3 hours after the last. A deploy's restart misses an hour at most.
+# As there, absent() isn't shown to fire for a metric never posted, so check
+# in Metrics Explorer that it has points before counting on either alarm.
+resource "oci_monitoring_alarm" "certificate_silent" {
+  compartment_id        = oci_identity_compartment.namuroh.id
+  metric_compartment_id = oci_identity_compartment.namuroh.id
+  display_name          = "namuroh: the certificates stopped reporting"
+  namespace             = "namuroh"
+  query                 = "certificate_left_ratio[2h]{source = \"backup-check\"}.groupBy(source).absent(3d)"
+  pending_duration      = "PT1H"
+  severity              = "CRITICAL"
+  body                  = "No certificate value from production's VM for 3 hours: the front door doesn't answer on port 443 for at least one of its names, so the site is likely down, and the expiry alarm can't fire. Over WireGuard: sudo docker ps -a --filter name=proxy; sudo journalctl -u namuroh-backup-check -n 30 | grep certificate says which name and why."
+  message_format        = "ONS_OPTIMIZED"
+  destinations          = [oci_ons_notification_topic.alerts.id]
+  is_enabled            = true
+}
+
 # The database's keep-alive (ADR 0001, #90): daily, production's VM signs in
 # as keepalive and runs one query (deploy/deployer/keepalive.sh), posting
 # keepalive_ok, 1 or 0. Always Free stops a database after 7 days without
