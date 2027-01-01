@@ -20,7 +20,8 @@ TAX = {
         "single": (0, 12_800, 52_025, 109_125, 208_325, 264_550, 661_375),
         "joint": (0, 25_600, 104_050, 218_250, 416_650, 529_100, 793_650)}),
 }
-YEAR = max(TAX)   # the one in use
+YEAR = max(TAX)
+TODAY = f"{YEAR}-01-01"   # the tests' day, so the newest year is the one in use
 _, STANDARD, STARTS = TAX[YEAR]
 
 RULES = rules.build(rows.tables(
@@ -41,7 +42,7 @@ NO_TAX = tax.Taxes(rules.TaxYear(YEAR, "single", 0, "", date(2026, 12, 30), ()),
 
 
 def taxes(filing: str = "single", income: int = 0) -> tax.Taxes:
-    return tax.Taxes(tax.newest(RULES.tax_years, filing), income)
+    return tax.Taxes(tax.in_use(RULES.tax_years, filing, YEAR), income)
 
 
 def play(version: rules.Version = POWERBALL, option: str | None = None, tickets: int | None = None,

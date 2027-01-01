@@ -11,13 +11,16 @@ from collections.abc import Iterable
 from .rules import TaxYear
 
 
-def newest(years: Iterable[TaxYear], filing: str) -> TaxYear:
-    """The newest year entered for a filing status: the one in use, whatever
-    today's date is, until the next year's tables are entered."""
-    found = [y for y in years if y.filing == filing]
+def in_use(years: Iterable[TaxYear], filing: str, year: int) -> TaxYear:
+    """The tax year a draw in `year` is taxed at: the newest entered for the
+    filing status that isn't after it. So the next year's figures, entered as
+    soon as the IRS publishes them, wait for January 1. When every year
+    entered is later, the oldest."""
+    found = sorted((y for y in years if y.filing == filing), key=lambda y: y.tax_year)
     if not found:
         raise LookupError(f"no tax year is entered for {filing}")
-    return max(found, key=lambda y: y.tax_year)
+    begun = [y for y in found if y.tax_year <= year]
+    return begun[-1] if begun else found[0]
 
 
 class Taxes:

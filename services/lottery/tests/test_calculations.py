@@ -4,6 +4,7 @@ an answer assumes, and that no query value, other income above all, reaches a
 log line or a refusal."""
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import figures
@@ -14,7 +15,7 @@ from test_app import checked
 from lottery import annuity, value
 from lottery.app import Api
 
-APP = Api(lambda: figures.RULES, today=lambda: "2026-12-30").application()
+APP = Api(lambda: figures.RULES, today=lambda: figures.TODAY).application()
 SHAPES = {"value": "Value", "curve": "Curve", "payout": "Payout"}
 # Each route's shortest request.
 SHORTEST = {"value": "jackpot=1000000000", "curve": "", "payout": "jackpot=1000000000"}
@@ -137,6 +138,31 @@ def test_an_option_the_rules_dont_offer_is_400(
     assert checked(got, "Error") == {"error": "option: the rules in force don't offer it"}
     line = json.loads(capsys.readouterr().out)
     assert (line["where"], line["rule"]) == ("option", "offered")
+
+
+# The tax year.
+
+
+@pytest.mark.parametrize("today, query, used", [
+    ("2026-12-31", "", 2026),                    # 2027's is entered, and waits for its first day
+    ("2027-01-01", "", 2027),
+    ("2027-01-01", "&on=2026-12-31", 2026),      # the draw's day decides, not today
+    ("2026-12-31", "&on=2027-01-01", 2027),
+    ("2027-12-31", "", 2027), ("2028-01-01", "", 2027),   # 2028's isn't entered
+    ("2027-01-01", f"&on={PAST}", 2026)])        # before every year entered: the oldest
+@pytest.mark.parametrize("filing", ["single", "joint"])
+@pytest.mark.parametrize("route", SHAPES)
+def test_the_tax_is_the_draws_years(route: str, filing: str, today: str, query: str, used: int) -> None:
+    """Named in the answer, and used: with that year's tables alone, the
+    answer is the same. Entered here: 2026's and 2027's."""
+    def answer(*entered: int) -> Any:
+        rules = replace(figures.RULES, tax_years=tuple(y for y in figures.RULES.tax_years if y.tax_year in entered))
+        asked = f"{SHORTEST[route]}{query}&filing={filing}".removeprefix("&").encode()
+        return checked(call(Api(lambda: rules, today=lambda: today).application(), "GET", f"/games/powerball/{route}",
+                            asked), SHAPES[route])
+
+    got = answer(2026, 2027)
+    assert got["tax_year"] == used and got == answer(used)
 
 
 # The curve.
@@ -272,7 +298,7 @@ def test_the_defaults(route: str, given: dict[str, str]) -> None:
     left_out = get(route, SHORTEST[route])
     for name, default in given.items():
         assert get(route, f"{SHORTEST[route]}&{name}={default}") == left_out
-    assert get(route, f"{SHORTEST[route]}&on=2026-12-30") == left_out
+    assert get(route, f"{SHORTEST[route]}&on={figures.TODAY}") == left_out
 
 
 @pytest.mark.parametrize("route, name, least, most, beside", [

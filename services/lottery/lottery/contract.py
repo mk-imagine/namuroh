@@ -365,7 +365,7 @@ class ValueQuery(Struct):
         Annotated[
             str,
             Meta(
-                description='The rules in force on this day, today in UTC by default.'
+                description="The draw's day: the rules in force on it, and its year's tax. Today in UTC by default."
             ),
         ]
         | UnsetType
@@ -383,7 +383,7 @@ class CurveQuery(Struct):
         Annotated[
             str,
             Meta(
-                description='The rules in force on this day, today in UTC by default.'
+                description="The draw's day: the rules in force on it, and its year's tax. Today in UTC by default."
             ),
         ]
         | UnsetType
@@ -427,7 +427,7 @@ class PayoutQuery(Struct):
         Annotated[
             str,
             Meta(
-                description='The rules in force on this day, today in UTC by default.'
+                description="The draw's day: the rules in force on it, and its year's tax. Today in UTC by default."
             ),
         ]
         | UnsetType
@@ -512,7 +512,7 @@ class Value(Struct):
     tax_year: Annotated[
         int,
         Meta(
-            description='The year whose federal tax brackets were used.',
+            description="The year whose federal tax brackets were used: the newest entered that isn't after the draw's, or the oldest when they all are.",
             ge=1900,
             le=9999,
         ),
@@ -611,7 +611,7 @@ class CurrentGame(Struct):
     tax_year: Annotated[
         int,
         Meta(
-            description='The year whose federal tax brackets were used.',
+            description="The year whose federal tax brackets were used: the newest entered that isn't after the draw's, or the oldest when they all are.",
             ge=1900,
             le=9999,
         ),
@@ -726,7 +726,7 @@ class Curve(Struct):
     tax_year: Annotated[
         int,
         Meta(
-            description='The year whose federal tax brackets were used.',
+            description="The year whose federal tax brackets were used: the newest entered that isn't after the draw's, or the oldest when they all are.",
             ge=1900,
             le=9999,
         ),
@@ -869,7 +869,7 @@ class Payout(Struct):
     tax_year: Annotated[
         int,
         Meta(
-            description='The year whose federal tax brackets were used, for the cash and for every payment.',
+            description="The year whose federal tax brackets were used, for the cash and for every payment: the newest entered that isn't after the draw's, or the oldest when they all are.",
             ge=1900,
             le=9999,
         ),

@@ -3,6 +3,7 @@ brackets, against a separate exact sum over the brackets."""
 
 from dataclasses import replace
 from fractions import Fraction
+from itertools import permutations
 
 import figures
 import pytest
@@ -62,11 +63,21 @@ def test_a_small_prize_with_no_other_income_is_under_the_deduction() -> None:
     assert figures.taxes(income=1_000_000).on(4) == pytest.approx(1.48)
 
 
-def test_the_newest_year_of_the_filing_status_is_used() -> None:
-    single = tax.newest(figures.RULES.tax_years, "single")
-    later = replace(single, tax_year=figures.YEAR + 1, standard=17_000)
-    for years in ([single, later], [later, single]):
-        assert tax.newest(years, "single") is later
-    assert tax.newest([*figures.RULES.tax_years, later], "joint").standard == 33_200
+@pytest.mark.parametrize("year, used", [
+    (0, 2026), (2025, 2026),                  # before every year entered: the oldest
+    (2026, 2026), (2027, 2027), (2030, 2030),   # a year's own, whatever later ones are entered
+    (2028, 2027), (2029, 2027), (2031, 2030)])   # not entered: the newest before it
+def test_a_draws_tax_year_is_the_newest_that_has_begun(year: int, used: int) -> None:
+    single = tax.in_use(figures.RULES.tax_years, "single", 2026)
+    years = [replace(single, tax_year=y) for y in (2026, 2027, 2030)]
+    for order in permutations(years):
+        assert tax.in_use(order, "single", year).tax_year == used
+
+
+def test_a_tax_year_is_the_filing_statuss_own() -> None:
+    single, joint = (tax.in_use(figures.RULES.tax_years, filing, 2027) for filing in ("single", "joint"))
+    early = replace(single, tax_year=2028)
+    assert tax.in_use([joint, early, single], "single", 2028) is early
+    assert tax.in_use([joint, early, single], "joint", 2028) is joint
     with pytest.raises(LookupError):
-        tax.newest([single], "joint")
+        tax.in_use([single, early], "joint", 2028)
