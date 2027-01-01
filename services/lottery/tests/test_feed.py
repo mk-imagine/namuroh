@@ -179,6 +179,27 @@ def test_any_refusal_stops_it_at_the_first_request(source: Source, status: int) 
 
 
 @pytest.mark.parametrize("reply, why", [
+    # The egress proxy's own (services/egress/Caddyfile).
+    (Reply(403, b"egress: not allowed"), "status 403: egress: not allowed"),
+    (Reply(429, b"slow down\r\nplease"), "status 429: slow down"),
+    (Reply(403, b"<p>" + b"x" * 200), "status 403: <p>" + "x" * 77),
+    (Reply(403, b"cut", missing=10), "status 403: cut"),
+    # Nothing to read, or nothing that's text.
+    (Reply(403, b"\nno first line"), "status 403"),
+    (Reply(403, gzip.compress(b"x"), {"Content-Encoding": "gzip"}), "status 403"),
+    (Reply(403, b"\x1b[2Jtext"), "status 403"),
+    (Reply(403, "refusé".encode()), "status 403"),
+    # Its text never comes: the refusal has, so it isn't asked again.
+    (Reply(403, b"late", stall=1), "status 403"),
+])
+def test_a_refusal_keeps_its_first_line(source: Source, reply: Reply, why: str) -> None:
+    source.answers(reply)
+    with pytest.raises(Stopped) as e:
+        fetch(source, deadline=0.3)
+    assert str(e.value) == why and source.asked == ["powerball"]
+
+
+@pytest.mark.parametrize("reply, why", [
     (Reply(500, b""), "status 500"), (Reply(503, b""), "status 503"),
     (Reply(content=b"{}", missing=10), "cut short"),
     (Reply(content=gzip.compress(b"{}" * 99)[:-9], headers={"Content-Encoding": "gzip"}), "cut short"),

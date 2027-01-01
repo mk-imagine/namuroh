@@ -61,6 +61,7 @@ class Reply:
     changes: dict[str, Any] = field(default_factory=dict)
     wait: float = 0        # seconds before it
     missing: int = 0       # bytes its length promises that never come
+    stall: float = 0       # seconds between its headers and its body
 
 
 @dataclass
@@ -113,6 +114,7 @@ def source() -> Iterator[Source]:
             for name, value in reply.headers.items():
                 self.send_header(name, value)
             self.end_headers()
+            time.sleep(reply.stall)
             self.wfile.write(content)
 
         def log_message(self, format: str, *args: Any) -> None:

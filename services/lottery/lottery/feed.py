@@ -39,6 +39,7 @@ USER_AGENT = "namuroh-lottery/1 (+https://namuroh.com)"   # naming no person
 CONNECT = 5.0            # seconds
 DEADLINE = 30.0          # seconds for an attempt, start to end
 MAX_BYTES = 256 * 1024   # of an answer, decompressed: about 20 times the largest seen
+MAX_SAID = 80            # characters kept of a refusal's first line
 ATTEMPTS = 3
 BACKOFF = 2.0            # seconds before the second attempt, twice that before the third
 MIN_JACKPOT = 1_000_000  # dollars, the least the contract takes: less isn't a jackpot in dollars
@@ -212,6 +213,10 @@ class Fetcher:
         try:
             async with asyncio.timeout(self._deadline):
                 return await _on_a_thread(request.send)
+        except TimeoutError:
+            if request.refused:   # and its text never came: still a refusal
+                raise Stopped(request.refused) from None
+            raise
         finally:
             request.abort()   # past the deadline, or on a shutdown, its thread is still waiting
 
@@ -234,6 +239,7 @@ class _Request:
         self._deadline = deadline
         self._sock: socket.socket | None = None
         self._dropped = False
+        self.refused = ""   # the refusal, from the moment it's known
 
     def send(self) -> bytes:
         try:
@@ -250,7 +256,8 @@ class _Request:
             if answer.status >= 500:
                 raise _Again(f"status {answer.status}")
             if answer.status != 200:
-                raise Stopped(f"status {answer.status}")
+                self.refused = f"status {answer.status}"
+                raise Stopped(self.refused + _said(answer))
             return _body(answer)
         finally:
             self._conn.close()
@@ -261,6 +268,16 @@ class _Request:
         if self._sock is not None:
             with contextlib.suppress(OSError):
                 self._sock.shutdown(socket.SHUT_RDWR)
+
+
+def _said(answer: http.client.HTTPResponse) -> str:
+    """A refusal's first line, for its reason, if it's text. The egress proxy's
+    own is "egress: not allowed" (services/egress), which isn't the source's."""
+    with contextlib.suppress(OSError, http.client.HTTPException, UnicodeDecodeError):
+        line = answer.read(MAX_SAID).split(b"\n", 1)[0].decode("ascii").strip()
+        if line and line.isprintable():
+            return f": {line}"
+    return ""
 
 
 def _body(answer: http.client.HTTPResponse) -> bytes:
