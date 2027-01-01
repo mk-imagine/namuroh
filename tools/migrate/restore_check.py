@@ -12,8 +12,9 @@ apply-check.sh after the real migrations, in the runner's image:
    service's, quake watch's and the lottery's runtime users sign in:
    whoami's adds and reads a note, pages' reads and writes a page, quake
    watch's reads and writes quakes and feed_state (each rolled back), the
-   lottery's reads its rules and can't write or lock them, and none can
-   touch its schema's migration history (#224);
+   lottery's reads its rules and can't write or lock them, writes its
+   feed_state and jackpots (rolled back) and can't delete from either, and
+   none can touch its schema's migration history (#224);
 6. a full migration run then finds nothing to apply.
 The drill does the same on Autonomous Database, monthly (deploy/deployer/
 drill.py). Destructive: only for apply-check.sh's throwaway database.
@@ -227,31 +228,54 @@ except oracledb.DatabaseError as e:
     check(False, f"quake watch's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 # The lottery's runtime user: its object grants came back with the schema
-# (svc_lottery/024 to 031), as READ, so a write or a lock lacks the
-# privilege.
+# (svc_lottery/024 to 031), as READ on its rules, so a write or a lock lacks
+# the privilege; and on the two tables its job writes (044, 045), without
+# delete.
 try:
     with oracledb.connect(user="svc_lottery_app", password=ENV["MIG_SVC_LOTTERY_APP_PASSWORD"], dsn=ENV["DB_DSN"]) as c:
         with c.cursor() as cur:
             cur.execute("select count(*) from svc_lottery.rule_versions")
             versions = cur.fetchone()[0]
             check(versions > 0, f"the lottery's runtime user signs in to the copy and reads rule_versions ({versions} rows)")
-            for what, sql in (("insert into", "insert into svc_lottery.tiers (version_id, white, special, rank)"
-                                              " values (0, 5, 1, 1)"),
-                              ("update", "update svc_lottery.tiers set rank = 1"),
-                              ("delete from", "delete from svc_lottery.tiers"),
-                              ("lock", "lock table svc_lottery.tiers in exclusive mode nowait"),
-                              ("select for update from", "select * from svc_lottery.tiers for update nowait")):
+            # As its job does: the state locked before a write, and a draw's
+            # jackpot added, then corrected. The draw is the oldest version's
+            # first, long before any jackpot the job has kept.
+            cur.execute("select failures from svc_lottery.feed_state where source = 'calottery' for update nowait")
+            locked = cur.fetchall()
+            cur.execute("update svc_lottery.feed_state set failures = failures + 1 where source = 'calottery'")
+            check(len(locked) == 1 and cur.rowcount == 1,
+                  "the lottery's runtime user locks feed_state in the copy and updates it")
+            cur.execute("""insert into svc_lottery.jackpots (game_id, draw_date, version_id, white_max, special_max,
+                                                             first_draw, draw_days, jackpot_cents, cash_cents,
+                                                             closes_ms, fetched_ms)
+                           select game_id, first_draw as draw_date, version_id, white_max, special_max, first_draw,
+                                  draw_days, 2, 1, 2, 1
+                             from svc_lottery.rule_versions
+                            order by first_draw fetch first 1 row only""")
+            added = cur.rowcount
+            cur.execute("update svc_lottery.jackpots set jackpot_cents = 3 where draw_date = first_draw")
+            check((added, cur.rowcount) == (1, 1),
+                  "the lottery's runtime user adds a jackpot in the copy and corrects it")
+            for what, sql in (("insert into tiers", "insert into svc_lottery.tiers (version_id, white, special, rank)"
+                                                    " values (0, 5, 1, 1)"),
+                              ("update tiers", "update svc_lottery.tiers set rank = 1"),
+                              ("delete from tiers", "delete from svc_lottery.tiers"),
+                              ("lock tiers", "lock table svc_lottery.tiers in exclusive mode nowait"),
+                              ("select for update from tiers", "select * from svc_lottery.tiers for update nowait"),
+                              ("delete from jackpots", "delete from svc_lottery.jackpots"),
+                              ("insert into feed_state", "insert into svc_lottery.feed_state (source) values ('check')"),
+                              ("delete from feed_state", "delete from svc_lottery.feed_state")):
                 try:
                     cur.execute(sql)
-                    check(False, f"the lottery's runtime user can't {what} tiers in the copy: it could")
+                    check(False, f"the lottery's runtime user can't {what} in the copy: it could")
                 except oracledb.DatabaseError as e:
                     first = str(e).splitlines()[0]
                     check(first.startswith("ORA-41900"),
-                          f"the lottery's runtime user can't {what} tiers in the copy: {first}")
+                          f"the lottery's runtime user can't {what} in the copy: {first}")
             c.rollback()
         history_refused(c, "the lottery's", "svc_lottery")
 except oracledb.DatabaseError as e:
-    check(False, f"the lottery's runtime user signs in to the copy and reads: {str(e).splitlines()[0]}")
+    check(False, f"the lottery's runtime user signs in to the copy, reads and writes: {str(e).splitlines()[0]}")
 
 again = migrate("apply")
 check(again.returncode == 0 and again.stdout.strip() == "nothing to apply",

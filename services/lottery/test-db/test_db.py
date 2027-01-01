@@ -26,7 +26,10 @@ from namuroh import db
 
 CONFIG = Config.load(os.environ)
 SETTINGS = CONFIG.database
+# The rules, which migrations enter and the service reads.
 TABLES = {"GAMES", "RULE_VERSIONS", "TIERS", "OPTIONS", "OPTION_VALUES", "TAX_YEARS", "TAX_BRACKETS", "SALES_MODELS"}
+# What its job writes (ADR 0025, section 5).
+WRITTEN = {"FEED_STATE": {"SELECT", "UPDATE"}, "JACKPOTS": {"SELECT", "INSERT", "UPDATE"}}
 # ORA-00942, no such table or no sight of it; ORA-01031 and ORA-41900, no
 # privilege, the second 23ai's.
 REFUSED = {"ORA-00942", "ORA-01031", "ORA-41900"}
@@ -92,11 +95,13 @@ async def read(cfg: Config = CONFIG) -> Rules:
 # What the runtime user may do.
 
 
-def test_it_may_read_the_eight_tables_and_nothing_else() -> None:
-    """READ alone (svc_lottery/024 to 039): SELECT would let it take locks too."""
+def test_it_reads_its_rules_writes_two_tables_and_has_nothing_else() -> None:
+    """READ alone on the rules (svc_lottery/024 to 039): SELECT would let it
+    take locks too, as its job does on the other two (044, 045)."""
     with connect() as c, c.cursor() as cur:
         cur.execute("select owner, table_name, privilege, grantable from user_tab_privs_recd")
-        assert set(cur.fetchall()) == {("SVC_LOTTERY", t, "READ", "NO") for t in TABLES}
+        assert set(cur.fetchall()) == {("SVC_LOTTERY", t, "READ", "NO") for t in TABLES} | {
+            ("SVC_LOTTERY", t, privilege, "NO") for t, held in WRITTEN.items() for privilege in held}
         cur.execute("select privilege from session_privs")
         assert cur.fetchall() == [("CREATE SESSION",)]
         cur.execute("select count(*) from session_roles")
@@ -142,6 +147,15 @@ def test_it_changes_no_table(table: str) -> None:
             with pytest.raises(oracledb.DatabaseError) as e:
                 cur.execute(statement)
             assert db.code(e.value) in REFUSED, f"{statement}: {e.value}"
+
+
+@pytest.mark.parametrize("statement", [
+    "insert into svc_lottery.feed_state (source) values ('another')",
+    *(f"{verb} svc_lottery.{table}" for table in sorted(WRITTEN) for verb in ("delete from", "truncate table"))])
+def test_it_adds_no_source_and_deletes_nothing(statement: str) -> None:
+    with connect() as c, c.cursor() as cur, pytest.raises(oracledb.DatabaseError) as e:
+        cur.execute(statement)
+    assert db.code(e.value) in REFUSED
 
 
 def test_it_creates_no_table() -> None:

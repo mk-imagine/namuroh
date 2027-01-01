@@ -187,20 +187,27 @@ with admin() as conn:
               f"its fingerprint holds quake watch's runtime user's object grants: {grants}")
         schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_QUAKES_APP|")]
         check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")
-        # The lottery's schema (Stage 4, ADR 0025): its eight tables, each
-        # with the rows its migrations enter, beside its migration history,
-        # and both its users.
-        lottery = [f"SVC_LOTTERY.{t}" for t in ("GAMES", "OPTIONS", "OPTION_VALUES", "RULE_VERSIONS", "SALES_MODELS",
-                                                "TAX_BRACKETS", "TAX_YEARS", "TIERS")]
+        # The lottery's schema (Stage 4, ADR 0025): its eight tables of rules,
+        # each with the rows its migrations enter, its one seeded feed_state
+        # row, its jackpots (none until the job's first run) and its migration
+        # history, and both its users.
+        rules_of = [f"SVC_LOTTERY.{t}" for t in ("GAMES", "OPTIONS", "OPTION_VALUES", "RULE_VERSIONS", "SALES_MODELS",
+                                                 "TAX_BRACKETS", "TAX_YEARS", "TIERS")]
         held = {t: v for t, v in stored["tables"].items() if t.startswith("SVC_LOTTERY.")}
-        check(set(held) == {*lottery, "SVC_LOTTERY.SCHEMA_MIGRATIONS"}
-              and all(v.split(":")[0] != "0" for v in held.values())
+        rows = {t: v.split(":")[0] for t, v in held.items()}
+        check(set(held) == {*rules_of, "SVC_LOTTERY.FEED_STATE", "SVC_LOTTERY.JACKPOTS", "SVC_LOTTERY.SCHEMA_MIGRATIONS"}
+              and all(n != "0" for t, n in rows.items() if t != "SVC_LOTTERY.JACKPOTS")
+              and rows["SVC_LOTTERY.FEED_STATE"] == "1"
               and {"SVC_LOTTERY", "SVC_LOTTERY_APP"} <= {u.split("|")[0] for u in stored["users"]},
-              f"its fingerprint holds the lottery's schema, eight tables with rows and its history, and both its users: {held}")
+              "its fingerprint holds the lottery's schema, its eight tables of rules, its feed_state row, its jackpots"
+              f" and its history, and both its users: {held}")
         # Its runtime user reads those eight alone, by object grants of READ,
-        # not SELECT (svc_lottery/024 to 039), and no schema privilege (#224).
+        # not SELECT (svc_lottery/024 to 039); its job writes the other two,
+        # and deletes from neither (044, 045); and no schema privilege (#224).
         grants = sorted(g for g in stored.get("object grants", []) if g.startswith("SVC_LOTTERY_APP|"))
-        check(grants == [f"SVC_LOTTERY_APP|{t}|READ" for t in lottery],
+        check(grants == sorted([*(f"SVC_LOTTERY_APP|{t}|READ" for t in rules_of),
+                                *(f"SVC_LOTTERY_APP|SVC_LOTTERY.FEED_STATE|{p}" for p in ("SELECT", "UPDATE")),
+                                *(f"SVC_LOTTERY_APP|SVC_LOTTERY.JACKPOTS|{p}" for p in ("INSERT", "SELECT", "UPDATE"))]),
               f"its fingerprint holds the lottery's runtime user's object grants: {grants}")
         schema_wide = [g for g in stored.get("schema grants", []) if g.startswith("SVC_LOTTERY_APP|")]
         check(not schema_wide, f"  ... and no schema privilege for it: {schema_wide or 'none'}")

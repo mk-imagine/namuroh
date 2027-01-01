@@ -1,6 +1,6 @@
 # ADR 0025: The lottery calculator: its data, schema, math and slices
 
-**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201). **Revised again 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 adds a card for each game (#201). **Revised again 2026-12-31** (accepted 2027-01-01): 2027's tax tables, and what they change here (#201).
+**Status:** Accepted (2026-12-22). Proposed 2026-12-20; revised before acceptance, 2026-12-22: New York dropped, and California's stopgap as the source of draws, jackpots and payouts. **Revised 2026-12-28** (proposed and accepted the same day): from slice 1's build plan: each route's query parameters, with `min_jackpot` above `max_jackpot` refused and an `on` before a game's first version not found; the curve's set prizes at two values, with and without Power Play's 10X; the rules and tax tables cached together, read before the service listens, through the pool for background work; query values never logged; the places table completed; and the `5.0` check marked done (#201). **Revised 2026-12-29** (proposed and accepted the same day): a rule version is entered by one migration, a single PL/SQL block, after a check of the runner's insert forms (#201). **Revised again 2026-12-29** (proposed and accepted the same day): the other tickets in a draw are estimated from the jackpot unless given; the answers show the other winners to expect and the chance of sharing; the break-even search follows a return that can fall again (#201). **Revised 2026-12-30** (proposed and accepted the same day): Powerball's payments round down to $1,000 as Mega Millions' do, and what rounding leaves goes into the first payment (#201). **Revised again 2026-12-30 by ADR 0026:** what the assumed rate changes; no break-even where the estimated tickets meet their limit; the fit's dates, the data's largest jackpot and the tax year in the answers; the rate at which cash and payments are equal, only for a given cash value; what Mega Millions returns with estimated sales. **Revised 2026-12-31** (proposed and accepted the same day): an answer to a request that gives other income is `no-store`; and the runtime user gets `read`, not `select`, on the eight tables it only queries (#201). **Revised again 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 adds a card for each game (#201). **Revised again 2026-12-31** (accepted 2027-01-01): 2027's tax tables, and what they change here (#201). **Revised again 2026-12-31** (accepted 2027-01-01): from slice 3's spike and build plan: `feed_state` and `jackpots`, their grants, and what the drill does with them (#201).
 **Spikes:** py-service, for the platform. Results in `spikes/py-service/README.md`; its code is under the tag `archive/spike-py-service`. lottery-sales, for the estimated ticket sales: `spikes/lottery-sales/`. The data research for #201 (2026-12-20), which read the official rules and terms; its sources go in the service's README (below). California's JSON has no spike yet: one is slice 3's first step (5).
 **Revises:**
 - ADR 0006 and ADR 0020: `SERVICES` and `PUBLIC_READS` gain `lottery`.
@@ -124,17 +124,19 @@ Draws are stored only for dates an entered version covers: Powerball from 2015-1
 | `option_values` | `(version_id, option_id, multiplier)`: `weight`; `conditional` (Y for Power Play's 10X) |
 | `tax_brackets` | `(tax_year, filing, lower_cents)`: `rate_pct`; and `tax_years` `(tax_year, filing)`: `standard_cents`, `source`, `read_on` |
 | `sales_models` | `(version_id, fitted_to)`: `fitted_from`, `draws` (how many it was fitted to), `base_tickets`, `growth` (per $1 billion of advertised jackpot), `low_factor`, `high_factor`, `largest_jackpot_cents`, `source`, `read_on` (revision 2026-12-29, #201) |
-| `draws` (slice 3) | `(game_id, draw_date)`: `version_id`, `w1`–`w5`, `special`, `fetched_ms`. What else it holds, and the tables for California's payouts per tier, its jackpots and its own games, are designed after the spike reads the JSON (5) |
-| `feed_state` (slice 3) | ADR 0021's fields for the stopgap, and whether it has stopped, and why (5). Its rows are set after the spike |
+| `jackpots` (slice 3) | `(game_id, draw_date)`: the version and its bounds, `jackpot_cents`, `cash_cents`, `closes_ms` (when California stops selling tickets for the draw), `fetched_ms`. The coming draw's row is the current jackpot; none is deleted (revision 2026-12-31, #201) |
+| `feed_state` (slice 3) | One row, for the one source: `tried_ms`, `checked_ms`, `failures`, `last_error`, and `stopped_ms` with `stopped_why`, both or neither (revision 2026-12-31, #201) |
+| `draws` (slice 3, after the cards) | `version_id` and its bounds, `w1`–`w5`, `special`, `fetched_ms`. Its key holds the draw's number, not its date alone: Daily 3 draws twice a day. It's designed with California's payouts per tier and its own games (revision 2026-12-31, #201) |
 | `tickets` (slice 4) | `ticket_id` (identity), `namuroh_uid`, `game_id`, `draw_date`, `version_id`, `w1`–`w5`, `special`, `option_id` and `multiplier` (Mega Millions': from the ticket), `price_cents` (from the version, not typed), `created_ms` |
 | `ticket_counts` (slice 4) | `namuroh_uid`, `n`: the per-user cap |
 | `ticket_results` (slice 4) | `ticket_id` (cascades on delete), `white`, `special`, `rank` (absent for no prize), `prize_cents` (California's published payout for that tier in that draw; absent for no prize, for the jackpot, and until the payout is stored), `checked_ms` |
 
-**Numbers checked against their own game's rules, in the database.** `draws` and `tickets` reference `rule_versions` by a composite foreign key on a unique superkey, `(version_id, game_id, white_max, special_max, first_draw, draw_days)`. Each row carries those columns, so plain check constraints can read the bounds:
+**Numbers checked against their own game's rules, in the database.** `jackpots`, `draws` and `tickets` reference `rule_versions` by a composite foreign key on a unique superkey, `(version_id, game_id, white_max, special_max, first_draw, draw_days)`. Each row carries those columns, so plain check constraints can read the bounds:
 - `1 <= w1 and w1 < w2 and w2 < w3 and w3 < w4 and w4 < w5 and w5 <= white_max`: in range, distinct, and stored in order;
 - `special between 1 and special_max`;
 - `draw_date >= first_draw`, `draw_date = trunc(draw_date)`;
 - a draw day: `substr(draw_days, mod(draw_date - date '2000-01-03', 7) + 1, 1) = 'Y'`. 2000-01-03 was a Monday; no `to_char`, which depends on the session's settings;
+- a jackpot: its cash value above 0 and at most the jackpot, and read before its draw's sales closed (revision 2026-12-31, #201);
 - a ticket's multiplier, if any, is one of the version's values: a composite foreign key `(version_id, option_id, multiplier)` to `option_values`, with `option_id` and `multiplier` both set or both absent.
 
 The upper bound, that a draw falls before the next version's first draw, isn't a check constraint: a check can't read another row. The service picks the version in force on a date. Its database test checks that every stored draw and ticket has the latest version whose `first_draw` is on or before its date.
@@ -154,8 +156,8 @@ Passwords come as `MIG_SVC_LOTTERY_PASSWORD_FILE` and `MIG_SVC_LOTTERY_APP_PASSW
 | Table | The runtime user |
 |---|---|
 | `games`, `rule_versions`, `tiers`, `options`, `option_values`, `tax_years`, `tax_brackets`, `sales_models` | `read`, which allows queries and nothing more; `select` would allow locks too (revision 2026-12-31, #201). Rules, and the fitted sales, change by migration alone |
-| `draws` | `select, insert, update`: a draw may be corrected; none is deleted. Slice 3's other tables get their grants with them |
-| `feed_state` | `select, update` |
+| `feed_state` | `select, update`: the job locks its row, which `read` doesn't allow. A source is added by migration alone (revision 2026-12-31, #201) |
+| `jackpots`, `draws` | `select, insert, update`: a row may be corrected; none is deleted. Oracle refuses a `merge`, or an update by key, without `select` (`sql92_security`, checked on Oracle Free 2026-12-31; revision 2026-12-31, #201) |
 | `tickets` | `select, insert, delete` |
 | `ticket_counts` | `select, insert, update` |
 | `ticket_results` | `select, insert, update, delete` |
@@ -379,7 +381,7 @@ In the shell, with scripts off, in every embed, and above the numbers:
 | `contracts/lottery/` | `contract.json`, `openapi.yaml` | `draws` (3); tickets (4) |
 | `services/lottery/` | the service, its `requirements.in` and lock, `gen/` with the generator's lock, the helper package `namuroh/` (ADR 0008), README with the sources, their terms and the dates read | `feed.schema.json`, and the spike's results in the README (3) |
 | `migrations/_admin/044`–`047` | the two users and their grants | |
-| `migrations/svc_lottery/` | games, rule versions, tiers, options, tax tables, their grants, and the rows | draws, `feed_state` and California's tables (3); tickets, counts, results (4) |
+| `migrations/svc_lottery/` | games, rule versions, tiers, options, tax tables, their grants, and the rows | `feed_state` and `jackpots`, then draws and California's payouts (3); tickets, counts, results (4) |
 | `.github/dependabot.yml` | docker `/services/lottery`; pip `/services/lottery` and `/services/lottery/gen` | |
 | `tools/release/images.json` | `lottery`, `build_contexts: contract=contracts/lottery`, with its paths | `app` and `app-render` gain `contract-lottery` (2) |
 | `tools/release/test_changed.py` | a case for the lottery's image and its paths, as quake watch's | |
@@ -390,9 +392,9 @@ In the shell, with scripts off, in every embed, and above the numbers:
 | `tools/conformance/suite/` | required query parameters sent on every call, and the pairs of `x-namuroh-at-most` (ADR 0008) | |
 | `tools/browser/test_app.py` | the five public reads through the gateway, as quake watch's | |
 | `tools/stack.sh` | starts the lottery | |
-| `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `read` on the eight tables | |
-| `tools/migrate/restore_check.py` | the restore test signs in as `SVC_LOTTERY_APP` | |
-| `deploy/deployer/drill.py`, `drill.sh`, `test_drill.py` | the drill reads the lottery's two database secrets, signs in as the copy's `SVC_LOTTERY_APP`, checks its object grants against the backup's, and that it can neither change nor lock a rule | |
+| `tools/migrate/backup_check.py` | the lottery's schema and users in the fingerprint; its runtime user's object grants, `read` on the eight tables | each later table and its grants (3, 4) |
+| `tools/migrate/restore_check.py` | the restore test signs in as `SVC_LOTTERY_APP` | it writes the tables its job writes (3) |
+| `deploy/deployer/drill.py`, `drill.sh`, `test_drill.py` | the drill reads the lottery's two database secrets, signs in as the copy's `SVC_LOTTERY_APP`, checks its object grants against the backup's, and that it can neither change nor lock a rule | it updates `feed_state` and adds a jackpot, rolled back (3) |
 | `deploy/README.md` | the two database secrets in its table, the drill's checks, and a check after a deploy | |
 | `deploy/deployer/backup-age.sh`, `infra/alerts.tf` | | `feed-status` and the alarms (3, 4) |
 | The VM's egress allow list (ADR 0021) | | before the switch is first on in production (3) |
@@ -446,8 +448,8 @@ In the shell, with scripts off, in every embed, and above the numbers:
   - `SERVICES` gains `lottery=lottery@http://lottery:8080`;
   - `PUBLIC_READS` gains slice 1's five patterns, and slice 3's `lottery=/games/*/draws`.
 - **ADR 0009:** the restore drill signs in as the copy's `SVC_LOTTERY_APP`:
-  - it reads `rule_versions`, and from slice 3 updates `feed_state` within a rolled-back transaction;
-  - it's refused a write to `tiers` and to `schema_migrations`.
+  - it reads `rule_versions`, and from slice 3 updates `feed_state` and adds a jackpot within a rolled-back transaction (revision 2026-12-31, #201);
+  - it's refused a write to `tiers` and to `schema_migrations`, and from slice 3 a delete of a jackpot.
 
   The fingerprint covers the schema with no change (`_admin/038`). As for quake watch, the first drill after the deploy needs a nightly dump taken after it.
 - **ADR 0010:** the lottery calculator's 3 sessions, 2 for requests and 1 for the job, in two pools (as the Python revision says). With it, the services built cap at 10 of Phase 2's planned 12.

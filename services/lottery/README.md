@@ -89,7 +89,7 @@ The helpline in the screen's notice (ADR 0026) is from [California's Office of P
 - `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `config.py`, and the calculations' five (above).
 - `lottery/contract.py`: the types generated from the contract by datamodel-code-generator, committed for editors and review; `tools/contracts/check.sh --write` regenerates it, and builds generate their own.
 - `tests/`, `test-db/`: the unit tests and the database tests. Changing them changes no release image.
-- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, holds Oracle's `read` privilege on those eight tables and nothing else (#224): it only queries them, so not `select`, which also takes locks. Its profile is `svc_app_3`.
+- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, holds Oracle's `read` privilege on the eight tables of rules (#224): it only queries them, so not `select`, which also takes locks. Two more tables wait for the job that reads the current jackpots (ADR 0025, section 5), which nothing runs yet: `feed_state`, with `select` and `update`, and `jackpots`, with `select`, `insert` and `update`. It holds nothing else. Its profile is `svc_app_3`.
 
 ## Configuration
 

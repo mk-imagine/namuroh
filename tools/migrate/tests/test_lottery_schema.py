@@ -2,7 +2,8 @@
 a real database: Oracle Free, started by test.sh.
 
 Its rules are entered by hand, by migrations, so the database refuses a wrong
-row. The repository's own migrations make the schema here, through the runner,
+row; the jackpots a job writes are held the same way (ADR 0025, section 5).
+The repository's own migrations make the schema here, through the runner,
 and each test puts in rows and rolls them back. Each constraint is shown to
 take a right row and to refuse each kind of wrong one, by its name; a column
 that may be null, and one that may not, are each tried with a null, since a
@@ -56,8 +57,19 @@ RIGHT = {
                      "draws": 310, "base_tickets": 7_700_000, "growth": 1.766, "low_factor": 0.76,
                      "high_factor": 1.39, "largest_jackpot_cents": 180_000_000_000, "source": "a test's",
                      "read_on": date(2026, 12, 29)},
+    "feed_state": {"source": "test_source", "tried_ms": 1_798_797_600_000, "checked_ms": 1_798_797_605_000,
+                   "failures": 0, "last_error": "a test's", "stopped_ms": 1_798_797_600_000, "stopped_why": "a test's"},
+    # Saturday, read the day before its sales close.
+    "jackpots": {"game_id": GAME, "draw_date": date(2027, 1, 2), "version_id": VERSION, "white_max": 69,
+                 "special_max": 26, "first_draw": date(2015, 10, 7), "draw_days": "NNYNNYN",
+                 "jackpot_cents": 12_300_000_000, "cash_cents": 5_000_000_000, "closes_ms": 1_798_945_200_000,
+                 "fetched_ms": 1_798_797_605_000},
 }
-NULLABLE = {("tiers", "prize_cents"), ("options", "match5_cents"), ("options", "ten_x_max_cents")}
+# What the migrations enter and the runtime user only reads: the rest a job
+# writes.
+ENTERED = [t for t in RIGHT if t not in ("feed_state", "jackpots")]
+NULLABLE = {("tiers", "prize_cents"), ("options", "match5_cents"), ("options", "ten_x_max_cents"),
+            *(("feed_state", c) for c in ("tried_ms", "checked_ms", "last_error", "stopped_ms", "stopped_why"))}
 
 # What else is right: the edges, and what may be absent.
 ALSO_RIGHT = [
@@ -80,6 +92,10 @@ ALSO_RIGHT = [
     ("sales_models", {"fitted_from": date(2026, 12, 26), "read_on": date(2026, 12, 26), "draws": 1}),
     ("sales_models", {"base_tickets": 1, "growth": 0.001, "low_factor": 0.01, "largest_jackpot_cents": 1}),
     ("sales_models", {"low_factor": 1, "high_factor": 1}),
+    ("feed_state", {"source": "a" * 32, "tried_ms": None, "checked_ms": None, "last_error": None, "stopped_ms": None,
+                    "stopped_why": None}),  # nothing read yet, and not stopped
+    ("jackpots", {"draw_date": date(2015, 10, 7)}),  # the version's first draw
+    ("jackpots", {"jackpot_cents": 1, "cash_cents": 1, "fetched_ms": 1, "closes_ms": 2}),
 ]
 
 A_TIME = datetime(2015, 10, 7, 0, 0, 1)
@@ -89,6 +105,8 @@ WRONG = [
       for table, column, check in (("games", "game_id", "GAMES_GAME_ID_SHAPE"),
                                    ("options", "option_id", "OPTIONS_OPTION_ID_SHAPE"))
       for name in ("Power-play", "power_play", "power play", "pöwer", "power-play\n", "\n", "power\nplay")],
+    *[("feed_state", {"source": name}, "FEED_STATE_SOURCE_SHAPE")
+      for name in ("Source", "test-source", "test source", "sökt", "test_source\n", "\n", "test\nsource")],
     ("rule_versions", {"first_draw": A_TIME}, "RULE_VERSIONS_FIRST_DRAW_WHOLE_DAY"),
     ("rule_versions", {"price_cents": 0}, "RULE_VERSIONS_PRICE_RANGE"),
     ("rule_versions", {"price_cents": -200}, "RULE_VERSIONS_PRICE_RANGE"),
@@ -145,6 +163,22 @@ WRONG = [
     ("sales_models", {"low_factor": 1.01}, "SALES_MODELS_LOW_RANGE"),
     ("sales_models", {"high_factor": 0.99}, "SALES_MODELS_HIGH_RANGE"),
     ("sales_models", {"largest_jackpot_cents": 0}, "SALES_MODELS_LARGEST_RANGE"),
+    ("feed_state", {"failures": -1}, "FEED_STATE_FAILURES_RANGE"),
+    ("feed_state", {"stopped_ms": None}, "FEED_STATE_STOPPED_WHOLE"),
+    ("feed_state", {"stopped_why": None}, "FEED_STATE_STOPPED_WHOLE"),
+    ("jackpots", {"draw_date": datetime(2027, 1, 2, 0, 0, 1)}, "JACKPOTS_DRAW_DATE_WHOLE_DAY"),
+    ("jackpots", {"cash_cents": 0}, "JACKPOTS_CASH_RANGE"),
+    ("jackpots", {"cash_cents": -1}, "JACKPOTS_CASH_RANGE"),
+    ("jackpots", {"cash_cents": 12_300_000_001}, "JACKPOTS_CASH_RANGE"),  # above the jackpot
+    ("jackpots", {"jackpot_cents": 0}, "JACKPOTS_CASH_RANGE"),
+    ("jackpots", {"jackpot_cents": 0, "cash_cents": 0}, "JACKPOTS_CASH_RANGE"),
+    ("jackpots", {"jackpot_cents": -1, "cash_cents": -1}, "JACKPOTS_CASH_RANGE"),
+    ("jackpots", {"fetched_ms": 0}, "JACKPOTS_FETCHED_RANGE"),
+    ("jackpots", {"fetched_ms": 1_798_945_200_000}, "JACKPOTS_READ_BEFORE_CLOSE"),  # as the sales close
+    ("jackpots", {"fetched_ms": 1_798_945_200_001}, "JACKPOTS_READ_BEFORE_CLOSE"),
+    ("jackpots", {"draw_date": date(2015, 10, 3)}, "JACKPOTS_AFTER_FIRST_DRAW"),  # the Saturday before
+    ("jackpots", {"draw_date": date(2027, 1, 1)}, "JACKPOTS_DRAW_DAY"),  # a Friday
+    ("jackpots", {"draw_date": date(2027, 1, 3)}, "JACKPOTS_DRAW_DAY"),  # a Sunday
 ]
 # A row whose parent isn't there.
 ORPHANS = [
@@ -154,6 +188,10 @@ ORPHANS = [
     ("option_values", {"option_id": "megaplier"}, "OPTION_VALUES_OPTION"),
     ("tax_brackets", {"filing": "joint"}, "TAX_BRACKETS_TAX_YEAR"),
     ("sales_models", {"version_id": 999_999_998}, "SALES_MODELS_VERSION"),
+    # The version is there, and each of its bounds is another's.
+    *[("jackpots", change, "JACKPOTS_VERSION")
+      for change in ({"version_id": 999_999_998}, {"game_id": "no-such-game"}, {"white_max": 75}, {"special_max": 25},
+                     {"first_draw": date(2015, 10, 10)}, {"draw_days": "YNYNNYN"})],
 ]
 # A second row under a key already taken, the rest of it different.
 REPEATS = [
@@ -167,6 +205,8 @@ REPEATS = [
     ("tax_years", {"standard_cents": 1}, "TAX_YEARS_PK"),
     ("tax_brackets", {"rate_pct": 10}, "TAX_BRACKETS_PK"),
     ("sales_models", {"growth": 1.5}, "SALES_MODELS_PK"),
+    ("feed_state", {"failures": 1}, "FEED_STATE_PK"),
+    ("jackpots", {"jackpot_cents": 13_000_000_000, "cash_cents": 5_300_000_000}, "JACKPOTS_PK"),
 ]
 
 
@@ -277,7 +317,17 @@ def test_a_second_row_under_one_key_is_refused(cur, table, change, key):
     assert said.startswith("ORA-00001") and f"(SVC_LOTTERY.{key})" in said, said
 
 
-@pytest.mark.parametrize("table, column", [("games", "game_id"), ("options", "option_id")])
+def test_a_jackpots_key_is_its_game_and_its_draw(cur):
+    with_parents(cur, "jackpots")
+    insert(cur, "jackpots", RIGHT["jackpots"])
+    insert(cur, "jackpots", {**RIGHT["jackpots"], "draw_date": date(2027, 1, 6)})  # the game's next
+    other = {"game_id": "other-game", "version_id": VERSION - 2}
+    insert(cur, "games", {"game_id": other["game_id"], "name": "Other game"})
+    insert(cur, "rule_versions", {**RIGHT["rule_versions"], **other})
+    insert(cur, "jackpots", {**RIGHT["jackpots"], **other})  # another game's, the same day
+
+
+@pytest.mark.parametrize("table, column", [("games", "game_id"), ("options", "option_id"), ("feed_state", "source")])
 def test_a_name_past_32_characters_is_refused(cur, table, column):
     with_parents(cur, table)
     said = refusal(cur, table, {**RIGHT[table], column: "a" * 33})
@@ -323,7 +373,7 @@ def test_read_replaces_select_and_every_table_stays_readable(owner):
     again, each revoke finding nothing to revoke, as the runner may (ADR
     0003)."""
     files = sorted(f for f in (MIGRATIONS / "svc_lottery").glob("*.sql") if f.name[4:].startswith(("grant_", "revoke_")))
-    tables = {t.upper() for t in RIGHT}
+    tables = {t.upper() for t in ENTERED}
     with owner.cursor() as cur:
         def held() -> set[tuple[str, str, str]]:
             cur.execute("select grantee, table_name, privilege from user_tab_privs_made where type = 'TABLE'")
@@ -451,6 +501,13 @@ def test_the_games_and_versions_are_the_ones_checked_here(entered):
     assert {v.version_id for v in entered.rule_versions} == set(PRINTED)
     assert {(t.tax_year, t.filing) for t in entered.tax_years} == set(TAX)
     assert {m.version_id for m in entered.sales_models} == set(FITTED)
+
+
+def test_the_feed_starts_with_nothing_read_and_not_stopped(entered):
+    [state] = entered.feed_state
+    assert vars(state) == {"source": "calottery", "tried_ms": None, "checked_ms": None, "failures": 0,
+                           "last_error": None, "stopped_ms": None, "stopped_why": None}
+    assert entered.jackpots == []
 
 
 def test_a_versions_days_and_annuity(version):
