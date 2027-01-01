@@ -1,6 +1,6 @@
 # ADR 0022: The quake watch service, its fetch and its staleness alarm
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-22 by ADR 0025:** the hourly check reads the lottery calculator's stopgap the same way, from its slice 3. **Revised 2026-12-31 by ADR 0025** (accepted 2027-01-01): what that check prints.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-19. **Revised 2026-12-22 by ADR 0025:** the hourly check reads the lottery calculator's stopgap the same way, from its slice 3. **Revised 2026-12-31 by ADR 0025** (accepted 2027-01-01): what that check prints. **Revised 2027-01-01 by ADR 0021** (proposed): the service asks USGS through its own egress proxy (#201).
 **Spike:** quakes. Results in `spikes/quakes/README.md`.
 **Revises:** ADR 0002 (the Rust crate's pin, beta.7); ADR 0006 and ADR 0020 (`SERVICES` and `PUBLIC_READS` gain `quakes`); ADR 0009 (the drill checks the quakes runtime user).
 
@@ -62,7 +62,7 @@ Stage 3's quake watch is the first Rust service and the first to fetch outside d
 
 **4. The fetch follows ADR 0021 as written.** One addition: `If-None-Match` from a stored `ETag`, beside `If-Modified-Since` (USGS sends no ETag today; the stand-in neither).
 
-**5. Only production fetches USGS.** `FEED_URL` has no default. The local stack and CI set it to `quakes-feed`, a stand-in serving a recorded day with its times moved to now (`tools/fixtures/quakes_feed.py`, held by no release), and the tests run stubs of their own.
+**5. Only production fetches USGS,** through `quakes-egress`, the service's own proxy, which passes on that one feed and nothing else (ADR 0021, "Egress"; revision 2027-01-01, #201, proposed). `FEED_URL` has no default, and names the proxy everywhere. In the local stack and CI the proxy asks `quakes-feed`, a stand-in serving a recorded day with its times moved to now (`tools/fixtures/quakes_feed.py`, held by no release), and the tests run stubs of their own.
 
 **6. Logging:** one JSON object a line, `{"time","level","msg",…}`, as whoami and pages write. The probe listener logs nothing.
 
