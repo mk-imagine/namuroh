@@ -303,14 +303,15 @@ def test_quakes_are_public_through_the_gateway(browser: Browser):
 
 
 def test_lottery_is_public_through_the_gateway(browser: Browser):
-    """The lottery's five reads are public (Stage 4, slice 1): the gateway
-    forwards each, query and all, with no session and no token. Every other
-    path of the service, and every other method, is the gateway's 401, signed
-    out: PUBLIC_READS names the five, never /games/*/* (ADR 0025)."""
+    """The lottery's six reads are public (Stage 4): the gateway forwards
+    each, query and all, with no session and no token. Every other path of
+    the service, and every other method, is the gateway's 401, signed out:
+    PUBLIC_READS names the six, never /games/*/* (ADR 0025)."""
     ctx = browser.new_context(ignore_https_errors=True)
     api = f"{SITE}/api/lottery"
     game = "/games/powerball"
-    reads = ("/games", game, f"{game}/value?jackpot=1000000000", f"{game}/curve", f"{game}/payout?jackpot=1000000000")
+    reads = ("/games", game, f"{game}/value?jackpot=1000000000", f"{game}/curve", f"{game}/payout?jackpot=1000000000",
+             "/current")
     answers = {}
     for path in reads:
         r = ctx.request.get(f"{api}{path}", max_redirects=0)
@@ -319,7 +320,7 @@ def test_lottery_is_public_through_the_gateway(browser: Browser):
         assert "set-cookie" not in r.headers, (path, r.headers)
         assert ctx.request.head(f"{api}{path}").status == 200, path
         answers[path] = r.json()
-    games, rules, value, curve, payout = answers.values()
+    games, rules, value, curve, payout, current = answers.values()
     assert {g["game"] for g in games["games"]} == {"powerball", "mega-millions"}, games
     assert [t["rank"] for t in rules["tiers"]] == list(range(1, 10)), rules
     assert value["jackpot"] == payout["jackpot"] == 1_000_000_000, (value, payout)
@@ -327,6 +328,21 @@ def test_lottery_is_public_through_the_gateway(browser: Browser):
     r = ctx.request.get(f"{api}{game}/curve?min_jackpot=100000000&max_jackpot=900000000&points=3")
     assert [p["jackpot"] for p in r.json()["points"]] == [100_000_000, 500_000_000, 900_000_000], r.text()
     assert len(curve["points"]) == 50, curve
+
+    # The current jackpots, which the service's job reads from the stand-in
+    # (tools/fixtures/lottery_feed.py) as it starts, valued as /value does.
+    until = time.monotonic() + 30
+    while len(current["games"]) < 2:
+        assert time.monotonic() < until, current
+        time.sleep(0.5)
+        current = ctx.request.get(f"{api}/current").json()
+    assert current["source"] == "California Lottery", current
+    assert [(g["name"], g["jackpot"], g["cash"]) for g in current["games"]] == [
+        ("Mega Millions", 87_000_000, 38_500_000), ("Powerball", 234_000_000, 101_000_000)], current
+    for g in current["games"]:
+        at = f"on={g['draw_date']}&jackpot={g['jackpot']}&cash={g['cash']}"
+        value = ctx.request.get(f"{api}/games/{g['game']}/value?{at}").json()
+        assert g["total"] == value["total"], (g, value)
 
     # An answer to a request with other income is for no cache to keep, and
     # neither is a refusal: no-store reaches the browser as the service sent it.
@@ -342,7 +358,8 @@ def test_lottery_is_public_through_the_gateway(browser: Browser):
 
     not_signed_in = {"error": "not signed in"}
     for path in (f"{game}/draws", f"{game}/value/x", f"{game}/value/", "/games/", f"{game}/", "/game", "/tickets",
-                 "/tickets/powerball", "/healthz", "/games/../tickets", f"{game}/value/../../../tickets"):
+                 "/tickets/powerball", "/healthz", "/games/../tickets", f"{game}/value/../../../tickets",
+                 "/current/", "/current/powerball", "/feed"):
         r = ctx.request.get(f"{api}{path}", max_redirects=0)
         assert r.status == 401 and r.json() == not_signed_in, (path, r.status, r.text())
     for path in reads:

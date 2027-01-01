@@ -1,10 +1,10 @@
 # lottery
 
-The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the rules of Powerball and Mega Millions, by the date they took effect, entered by migration from the official group rules, and what a play returns on average under them. Its API is `contracts/lottery/` (ADR 0008).
+The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the rules of Powerball and Mega Millions, by the date they took effect, entered by migration from the official group rules; what a play returns on average under them; and the current jackpots, which its job reads once a day where that's switched on. Its API is `contracts/lottery/` (ADR 0008).
 
 **For demonstration and entertainment only: not financial, tax or legal advice.** Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. The contract's description says so too.
 
-**Reached through the gateway alone,** at `/api/lottery/`, signed in or not (`PUBLIC_READS` in both compose files names the five reads below). The checks after a deploy are in `deploy/README.md`, "The lottery calculator".
+**Reached through the gateway alone,** at `/api/lottery/`, signed in or not (`PUBLIC_READS` in both compose files names the six reads below). The checks after a deploy are in `deploy/README.md`, "The lottery calculator".
 
 - `GET /games`: each game's rules in force today, in UTC, by name: the first draw under them, a play's price, the matrix (5 white numbers of `white_max`, and one special one of `special_max`), the draw days, and the source with the day it was read.
 - `GET /games/{game}`: one game's rules in full, such as `/games/powerball`. `on=2016-01-01` gives those in force on that day, today's by default. It adds:
@@ -14,7 +14,11 @@ The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the
 - `GET /games/{game}/value?jackpot=1000000000`: a play's average return at an advertised jackpot, tier by tier and in all, before and after federal tax, for the play and for each dollar of its price; with the other winners to expect, and the chance of sharing the jackpot.
 - `GET /games/{game}/curve`: the return for each dollar at up to 100 jackpots, from `min_jackpot` to `max_jackpot`, and the first jackpot at which a play returns its price, before and after tax, where one does.
 - `GET /games/{game}/payout?jackpot=1000000000`: the jackpot as cash, against its yearly payments, for one winner: gross, tax and net, each payment, and what they're worth today.
-- **All five are public:** the service checks no token. HEAD too.
+- `GET /current`: each game's current jackpot and cash value, the draw they're for, when its sales close, when they were read (`as_of`), and what a play returns at them. The figures are `/value`'s own for that jackpot and cash value, under the rules in force on the draw's day, with every other parameter at its default.
+  - `games` is empty with the switch off, and a game is missing until its first jackpot is read (see "The stopgap").
+  - A game is also missing while the rules in force on its draw's day have no sales model, as after every change of rules, until one is entered. `/value` counts no other tickets then, and says so in `tickets_from`; here the return would be too high with nothing to say it. The log names the game and its rules' first draw, once.
+  - After a failure or a stop it's the last good jackpot, with its own `as_of`. That the job has stopped isn't in the answer: `feed-status` says so.
+- **All six are public:** the service checks no token. HEAD too.
 - **404** for a game it doesn't have, or a day before its first entered version. **400** for a query or path that breaks the contract, `cash` above `jackpot`, `min_jackpot` above `max_jackpot`, or an option the rules in force don't offer.
 - **`Cache-Control: public, max-age=300`,** except `no-store` on an error, and on an answer to a request with other income (below).
 - Every other path, unknown ones and a final slash included, and every other method, answers 401 with `WWW-Authenticate: Bearer`, so a caller learns nothing about which exist.
@@ -79,17 +83,51 @@ The figures are facts restated, never text or charts copied. Each version's own 
 | 2027's | Rev. Proc. 2026-35, Internal Revenue Service | 2026-12-31 | As 2026's |
 | The sales models: tickets sold at a jackpot | Fitted by hand, once a year, to the sales [LottoReport](https://www.lottoreport.com/salescomparison.htm) lists for each draw (`spikes/lottery-sales/`) | 2026-12-29 | None found, and no robots.txt. A hobby site, which names no source for its figures. Only the fitted numbers are kept, never its tables |
 
-The terms were read 2026-12-20, LottoReport's 2026-12-29. **The service fetches nothing:** every figure is entered by hand.
+The terms were read 2026-12-20, LottoReport's 2026-12-29. Every figure here is entered by hand. The current jackpots alone are fetched, by the stopgap.
+
+## The stopgap: California's current jackpots (ADR 0025, section 5; ADR 0021)
+
+A job inside the service reads each game's coming jackpot and its cash value from the JSON that calottery.com's own pages load, never a page itself. **The site's terms forbid automated use of it,** so the job is behind a switch, `FEED`, off by default, and it's stricter than ADR 0021 asks. Production's compose file says `off`.
+
+| Source | Checked | robots.txt | License, credit | Rate rules |
+|---|---|---|---|---|
+| The California Lottery, `www.calottery.com/api/DrawGameApi/DrawGamePastDrawResults/{game}/{page}/{size}` | The terms 2026-12-17; robots.txt and the JSON 2026-12-31 | Excludes nothing under `/api/` | The terms of service forbid automated use of the site for any purpose (§12, §16): the stopgap is recorded as against them. `/current` names the source, "California Lottery" | None read. It answers with no `ETag` and no `Last-Modified`, so never a 304 |
+
+Checked again yearly, or when the site changes.
+
+- **Once a day, at 10:00 UTC,** 2 or 3 am Pacific, after the evening's draws: one request for each game whose rules are entered, Powerball (12) and Mega Millions (15), one after the other. A run is due when the last 10:00 UTC is later than the last try, and the try is stored, in `feed_state`, before the first request. So no restart, deploy, crash or second instance asks again that day, whatever became of the run. Switched on with no try stored, it asks at once.
+- **Each request** connects within 5 s and is whole within 30 s, says who it is (`namuroh-lottery/1 (+https://namuroh.com)`), takes gzip, and reads up to 256 KiB, about 20 times the largest answer seen. A network error, a timeout or a 5xx is tried again, 3 times in all, about 2 s and then 4 s apart; the run then counts as failed, and the other game is still read.
+- **It stops** at the first answer that isn't a good one, and doesn't ask for the next game: any other status (a 429 and a redirect too, neither one followed up), anything that isn't the JSON `feed.schema.json` describes, and figures that don't fit: another game, a day the game doesn't draw on, a cash value above the jackpot, a jackpot under $1 million, or a last draw whose numbers don't fit the rules in force, which is how new rules that no migration has entered show. An answer the tables' own checks refuse is a stop too. It stays stopped, across restarts and deploys, until a person runs `feed-clear`.
+- **A jackpot that isn't in yet isn't a stop:** null, 0, or for a draw whose sales have closed. Nothing is written for that game, and `checked_ms` doesn't move.
+- **A good answer** is written with the state row in one transaction, which locks that row first (`FOR UPDATE NOWAIT`). If the write fails, what the run found stays in memory and is written at the next look, within 10 minutes; nothing is asked meanwhile.
+- **What requests see** is in memory: read before the service listens, every 10 minutes, and after each write. So `/current` takes no database session.
+- On SIGTERM a request in flight is dropped, and a write that has started finishes.
+
+**Two commands,** run in the service's container:
+
+| Command | Does |
+|---|---|
+| `python -P -m lottery feed-status` | Prints `FEED AGE_HOURS STOPPED`: `on 13.4 0`, or `off 0 0` with the switch off. The age is the last run's that read every game's jackpot, or since the service started before the first; `1` is stopped. It asks the liveness listener's `/feed`, which answers from memory: no session, no password. It exits 1 when the service doesn't answer, or hasn't read the state yet |
+| `python -P -m lottery feed-clear` | Ends a stop, and says what it was: `deploy/README.md`, "The lottery calculator" |
+
+**Only production's compose file names calottery.com.** `FEED_URL` has no default. The local stack and CI set it to `lottery-feed`, a stand-in with made-up figures in the same shape (`tools/fixtures/lottery_feed.py`), and the tests run a stub of their own (`tests/feeds.py`). Started with `LOTTERY_FEED_ANSWER` set, the stand-in answers something else: `403`, `429`, `500`, `302`, `challenge` (a page in the JSON's place), `changed` (another shape), or `not-in`.
+
+**What to know of its answers:**
+- An amount is written `165000000.0`. A date carries a `T08:00:00` that means nothing. The closing time is Pacific, with no zone.
+- With no next draw, the draw is number 0 on `0001-01-01`, and its amounts are null.
+- The winning numbers are an object, keyed from 0 for some games and from 1 for others, each number a string.
+- Not established: what it says between a draw and the next jackpot, which the job logs when it meets it; and whether a page of one draw is answered as the page of two the spike read was.
 
 The helpline in the screen's notice (ADR 0026) is from [California's Office of Problem Gambling](https://www.cdph.ca.gov/Programs/OPG/Pages/opg-landing.aspx), read 2026-12-30: "Text 'SUPPORT' to 53342 or call 1-800-GAMBLER", with "free and confidential support".
 
 ## Files
 
 - `namuroh/`: what every Python service shares (ADR 0008): requests checked against the contract at runtime, the error shape and the refusals, the settings, a pool and its retry, the log, the probe, the event loop's watch. Its `__init__.py` says which file holds what. It moves to `libs/python/` when a second service needs it.
-- `lottery/`: the service. `__main__.py` (the process and its shutdown), `app.py` (the routes), `rules.py` (the rules and their cache), `db.py` (the pools, and the tables' rows as types), `config.py`, and the calculations' five (above).
+- `lottery/`: the service. `__main__.py` (the process, its shutdown and its commands), `app.py` (the routes), `rules.py` (the rules and their cache), `job.py` (the stopgap's daily job), `feed.py` (its request, and what an answer means), `db.py` (the pools, the tables' rows as types, and the job's writes), `clock.py`, `config.py`, and the calculations' five (above).
+- `feed.schema.json`: what the service reads of its source's answer, checked before anything else.
 - `lottery/contract.py`: the types generated from the contract by datamodel-code-generator, committed for editors and review; `tools/contracts/check.sh --write` regenerates it, and builds generate their own.
 - `tests/`, `test-db/`: the unit tests and the database tests. Changing them changes no release image.
-- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, holds Oracle's `read` privilege on the eight tables of rules (#224): it only queries them, so not `select`, which also takes locks. Two more tables wait for the job that reads the current jackpots (ADR 0025, section 5), which nothing runs yet: `feed_state`, with `select` and `update`, and `jackpots`, with `select`, `insert` and `update`. It holds nothing else. Its profile is `svc_app_3`.
+- Its tables are in `migrations/svc_lottery/`, its users in `migrations/_admin/` (044 to 047). The runtime user, `svc_lottery_app`, holds Oracle's `read` privilege on the eight tables of rules (#224): it only queries them, so not `select`, which also takes locks. On the two its job writes it holds what each write needs: `select` and `update` on `feed_state`, whose row it locks, and `select`, `insert` and `update` on `jackpots`. It holds nothing else. Its profile is `svc_app_3`.
 
 ## Configuration
 
@@ -101,6 +139,8 @@ The helpline in the screen's notice (ADR 0026) is from [California's Office of P
 | `DB_POOL_MAX` | Both pools' maximum together, 3 by default: the runtime user's profile cap (`svc_app_3`); at least 2 |
 | `DB_IDLE_TIMEOUT` | Seconds of no use before a session is closed, 60 |
 | `DB_REQUEST_WAIT` | Seconds a caller waits for a session, 5, then 503 |
+| `FEED` | The stopgap's switch, `on` or `off`; `off` by default. Quoted in a compose file, where a bare `on` is a boolean |
+| `FEED_URL` | Its address, less `/{game}/1/1`. No default, and needed when it's on |
 
 A setting that's missing or wrong stops it at once, with exit code 2. It listens on 8080. `python -P -m namuroh.healthcheck`, Compose's check, asks the liveness listener on `127.0.0.1:8081`, inside the container alone: 200 while the API listens, and no log line. Each check starts an interpreter, so it runs every second until the service is up, then every 30 s.
 
@@ -110,7 +150,7 @@ It writes no file, so it runs read-only with no tmpfs. The log is one JSON objec
 
 ## The pools (ADR 0010)
 
-python-oracledb, in thin mode (ADR 0002), on its asyncio API: two pools as the one runtime user, whose maximums add up to `DB_POOL_MAX`. One session is for background work, here the rules' refresh; the rest are for requests, which take none yet. Each has a minimum of 0 and closes an idle session after `DB_IDLE_TIMEOUT`, so between refreshes the service holds none. A refused session (`ORA-02391` at the cap, a listener's refusal) or a failing network is retried with backoff for about 3 s; a wrong password, a locked or expired account, or no `create session` isn't.
+python-oracledb, in thin mode (ADR 0002), on its asyncio API: two pools as the one runtime user, whose maximums add up to `DB_POOL_MAX`. One session is for background work, the rules' refresh and the job; the rest are for requests, which take none yet. Each has a minimum of 0 and closes an idle session after `DB_IDLE_TIMEOUT`, so between refreshes the service holds none. A refused session (`ORA-02391` at the cap, a listener's refusal) or a failing network is retried with backoff for about 3 s; a wrong password, a locked or expired account, or no `create session` isn't.
 
 ## Build and tests
 
@@ -121,8 +161,8 @@ services/lottery/test-db.sh                                                     
 tools/conformance/run.sh lottery                                                         # the conformance suite
 ```
 
-- **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; every route over fixture rows, checked against the contract; the odds against those the games' rules print; the calculations against ADR 0025's own results, with the entered tax tables and both sales models; each parameter's default, range and order; that other income reaches no log line, refusal or cache; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; and the process, from its first read to SIGTERM.
-- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes and locks nothing; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; each entered version's answer against its rules' own odds, prizes and share of sales; and each calculation, over the entered rules, against ADR 0025's results.
+- **The unit tests** (`tests/`) run without a database or the internet: requests against a contract of the tests' own, with the hostile bodies and queries of the Python service spike; no refusal or log line repeating what was sent; every route over fixture rows, checked against the contract; the odds against those the games' rules print; the calculations against ADR 0025's own results, with the entered tax tables and both sales models; each parameter's default, range and order; that other income reaches no log line, refusal or cache; the cache (a failed or bad read keeping the last good copy, the first read's retries and its end); the pools' settings and retry; the probe; the log, stderr empty; the process, from its first read to SIGTERM; and the stopgap, against a stub source: what each answer means, each limit and retry of the request, and the job over tables in memory.
+- **The database tests** (`test-db/`) run against a throwaway Oracle Free with the repository's migrations applied, as `svc_lottery_app`: its grants, and that it changes and locks no rule; the profile refusing a fourth session; the pools, idle and full; a read as of one moment; a killed session; each entered version's answer against its rules' own odds, prizes and share of sales; each calculation, over the entered rules, against ADR 0025's results; and the job against a stub source, with the service's own process and commands: a restart and a crash that don't ask again, a stop only `feed-clear` ends, two instances, and both pools at work at once.
 
 The lock files are made in a container:
 

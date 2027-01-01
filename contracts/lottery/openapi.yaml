@@ -6,19 +6,41 @@ info:
     The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of
     Powerball and Mega Millions, by the date they took effect, entered by
     hand from the official group rules, each with its source and the day it
-    was read; and what a play returns on average under them, computed for
-    each request. For demonstration and entertainment purposes only: not
-    financial, tax or legal advice. Not affiliated with, endorsed by or
-    connected to any lottery, whose official rules and results control. The
-    prizes are the national fixed amounts: California pays every tier below
-    the jackpot from a pool, so its prizes differ. The shapes are in
-    contract.json (ADR 0008). Paths are as the service serves them; the
-    gateway forwards /api/lottery/{path} to them, with no token, signed
-    in or not (PUBLIC_READS). Every other operation, when there is one, needs
-    a token for the lottery audience (ADR 0007).
+    was read; what a play returns on average under them, computed for each
+    request; and the current jackpots, read from the California Lottery once
+    a day where that's switched on. For demonstration and entertainment
+    purposes only: not financial, tax or legal advice. Not affiliated with,
+    endorsed by or connected to any lottery, whose official rules and
+    results control. The prizes are the national fixed amounts: California
+    pays every tier below the jackpot from a pool, so its prizes differ. The
+    shapes are in contract.json (ADR 0008). Paths are as the service serves
+    them; the gateway forwards /api/lottery/{path} to them, with no token,
+    signed in or not (PUBLIC_READS). Every other operation, when there is
+    one, needs a token for the lottery audience (ADR 0007).
 security:
   - bearer: []
 paths:
+  /current:
+    get:
+      operationId: listCurrent
+      summary: Each game's current jackpot, and what a play returns at it. Public.
+      security: []
+      responses:
+        "200":
+          description: >-
+            The games whose current jackpot is known, and whose rules have an
+            estimate of the tickets sold, ordered by name. Empty when the
+            service reads no jackpots. When the source couldn't be read, the
+            last jackpot that was, with its as_of. Cache-Control: public,
+            max-age=300.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Current" }
+        "503":
+          description: The service has started, and hasn't read the jackpots from its database yet.
+          content:
+            application/json:
+              schema: { $ref: "contract.json#/$defs/Error" }
   /games:
     get:
       operationId: listGames

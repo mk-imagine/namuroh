@@ -1,6 +1,6 @@
 # ADR 0021: Fetching outside data from production
 
-**Status:** Accepted (2026-12-19). Proposed 2026-12-18. **Revised 2026-12-22 by ADR 0025:** New York's open data, considered and dropped; the California Lottery's stopgap, behind its switch, off by default, stopped at its first refusal, block or failed validation; and the egress allow list before the stopgap is first switched on.
+**Status:** Accepted (2026-12-19). Proposed 2026-12-18. **Revised 2026-12-22 by ADR 0025:** New York's open data, considered and dropped; the California Lottery's stopgap, behind its switch, off by default, stopped at its first refusal, block or failed validation; and the egress allow list before the stopgap is first switched on. **Revised 2026-12-31 by ADR 0025** (accepted 2027-01-01): a daily job at a fixed hour, counted from its last try; and what the stopgap's spike read (#201).
 **Spike:** the quakes spike, Stage 3's Stage 0 questions. Results in `spikes/quakes/README.md`; its code is under the tag `archive/spike-quakes`. Research on #196 (2026-12-17).
 
 ## Context
@@ -14,7 +14,7 @@ The firewall blocks only the metadata endpoint for the VM's containers today (#1
 **Each fetch is a job inside its service,** on a timer (tokio's `interval` in Rust; the language's equivalent elsewhere), not a separate container or the host's timer. It:
 - runs one at a time: the loop awaits each run before the next tick, and missed ticks are skipped, never bunched;
 - writes under a lock on its state row (`SELECT … FOR UPDATE NOWAIT`), so a second instance of the service, as in an overlapping deploy (#65), skips instead of writing twice;
-- waits, at start, until its interval has passed since the stored "as of" time, so a deploy or a restart doesn't fetch early;
+- waits, at start, until its interval has passed since the stored "as of" time, so a deploy or a restart doesn't fetch early. A daily job may instead run at a fixed hour, when its source changes at one: it's due when the last such hour is later than its last try, stored before the first request, so a failed run isn't repeated that day either (revision 2026-12-31, ADR 0025). The lottery's stopgap does;
 - on SIGTERM, drops a fetch in flight and finishes a write it has started, within Docker's 10 s;
 - holds one database session of its own, beside the requests' (ADR 0010: a service with a job takes one more for it).
 
@@ -56,7 +56,7 @@ How the alarm reads them (a metric each service publishes, or a check like the b
 | Source | Checked | robots.txt | License, credit | Rate rules |
 |---|---|---|---|---|
 | USGS, `earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson` | 2026-12-18 | None: `/robots.txt` answers 404 (RFC 9309: no restrictions) | "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"; credit asked: "U.S. Geological Survey" (usgs.gov, Copyrights and Credits) | None published. The feed's page says "Updated every minute" and links a "Feed Life Cycle Policy" (`/earthquakes/feed/policy.php`) that answers 404. Responses carry `cache-control: public, max-age=60`, through CloudFront |
-| California Lottery, the JSON its own pages load (`/api/DrawGameApi/...`) | 2026-12-17 (#196) | Doesn't exclude `/api/` | Terms of service forbid automated use (§12, §16) | None read. The stopgap (revision 2026-12-22, ADR 0025): once a day, behind a switch off by default, recorded as against the terms; stopped at its first refusal, block or failed validation. Its JSON's shape, and robots.txt again, are read by the lottery's slice 3 spike, one request per endpoint, and recorded here with the date |
+| California Lottery, the JSON its own pages load (`/api/DrawGameApi/...`) | The terms 2026-12-17 (#196); robots.txt and the JSON 2026-12-31 | Doesn't exclude `/api/` | Terms of service forbid automated use (§12, §16) | None read. The stopgap (revision 2026-12-22, ADR 0025): once a day, behind a switch off by default, recorded as against the terms; stopped at its first refusal, block or failed validation. It sends no `ETag` and no `Last-Modified` (revision 2026-12-31, ADR 0025) |
 | New York's open data, `data.ny.gov` (Powerball `d6yy-54nr`, Mega Millions `5xaw-6ayf`) | 2026-12-20, the terms alone (#201) | Not read: the research stopped at the terms | The OPEN-NY Terms of Use grant a "non-exclusive, revocable license"; no attribution required. The terms also bar access "by using an automated device, script, bot, spider, crawler or scraper", under a section its own preamble scopes to public comments and uploads | **Considered and dropped** (revision 2026-12-22, ADR 0025): whether that clause covers reading the API was left unconfirmed, with no request sent. Nothing is fetched from it |
 
 **Egress:** a per-service allow list on the VM (only quake watch reaches `earthquake.usgs.gov`) is deferred: today any container can reach anywhere. It is worth doing before a third source, or a service that takes URLs from users. **It comes before the lottery's stopgap is first switched on** (revision 2026-12-22, ADR 0025), though, with New York dropped, the stopgap is the second outside source, after USGS, not the third.

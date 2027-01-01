@@ -4,10 +4,8 @@ Run by ../test-db.sh."""
 
 import asyncio
 import json
-import os
 import re
 import time
-from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -16,6 +14,7 @@ import jsonschema_rs
 import oracledb
 import pytest
 from asgi import request
+from oracle import CONFIG, SETTINGS, connect, sessions, settle
 from test_odds import PRINTED, TIERS
 
 from lottery.app import CONTRACT_FILE, Api
@@ -24,8 +23,6 @@ from lottery.db import Database, Row
 from lottery.rules import Cache, Rules, build
 from namuroh import db
 
-CONFIG = Config.load(os.environ)
-SETTINGS = CONFIG.database
 # The rules, which migrations enter and the service reads.
 TABLES = {"GAMES", "RULE_VERSIONS", "TIERS", "OPTIONS", "OPTION_VALUES", "TAX_YEARS", "TAX_BRACKETS", "SALES_MODELS"}
 # What its job writes (ADR 0025, section 5).
@@ -49,39 +46,6 @@ VERSIONS: dict[tuple[str, str], tuple[str, int, list[str], list[int], str, dict[
         "mega-millions 2025", 5, ["tue", "fri"], [1_000_000, 10_000, 500, 200, 10, 10, 7, 5],
         "multiplier", {2: 15, 3: 10, 4: 4, 5: 2, 10: 1}),
 }
-
-
-def connect() -> oracledb.Connection:
-    return oracledb.connect(user=SETTINGS.user, password=SETTINGS.password, dsn=SETTINGS.dsn)
-
-
-@pytest.fixture(scope="session")
-def admin() -> Iterator[oracledb.Connection]:
-    with oracledb.connect(user=os.environ["ADMIN_USER"], password=os.environ["ADMIN_PASSWORD"], dsn=SETTINGS.dsn) as c:
-        yield c
-
-
-def sessions(admin: oracledb.Connection) -> int:
-    with admin.cursor() as cur:
-        cur.execute("select count(*) from v$session where username = upper(:1) and status <> 'KILLED'", [SETTINGS.user])
-        row = cur.fetchone()
-        assert row is not None
-        return int(row[0])
-
-
-def settle(admin: oracledb.Connection, want: int, within: float = 10) -> int:
-    """The runtime user's sessions once they number `want`, or in the end: a
-    closed one leaves v$session a moment after."""
-    until = time.monotonic() + within
-    while (n := sessions(admin)) != want and time.monotonic() < until:
-        time.sleep(0.2)
-    return n
-
-
-@pytest.fixture(autouse=True)
-def no_session_left(admin: oracledb.Connection) -> Iterator[None]:
-    yield
-    assert settle(admin, 0) == 0
 
 
 async def read(cfg: Config = CONFIG) -> Rules:

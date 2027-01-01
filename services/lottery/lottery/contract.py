@@ -9,7 +9,7 @@ from msgspec import UNSET, Meta, Struct, UnsetType
 type LotteryCalculator = Annotated[
     Any,
     Meta(
-        description="The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, and what a play returns on average under them. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
+        description="The lottery calculator (Phase 2, Stage 4, ADR 0025): the rules of Powerball and Mega Millions, by the date they took effect, entered by hand from the official group rules, what a play returns on average under them, and the current jackpots. For demonstration and entertainment purposes only: not financial, tax or legal advice. Not affiliated with, endorsed by or connected to any lottery, whose official rules and results control. Money is in US dollars: whole ones in the rules, to the cent in a payout, and to a millionth in an average. Schemas stay open: readers ignore fields they don't know.",
         title='lottery calculator',
     ),
 ]
@@ -591,6 +591,85 @@ class Value(Struct):
         ]
         | UnsetType
     ) = UNSET
+
+
+class CurrentGame(Struct):
+    game: GameId
+    name: Annotated[str, Meta(max_length=100, min_length=1)]
+    price: Annotated[
+        int, Meta(description="A play's price, in dollars.", ge=1, le=10000000000)
+    ]
+    prizes_apply: Annotated[
+        str,
+        Meta(
+            description='Where the set prizes used hold, to show beside them: outside California.',
+            examples=['outside California'],
+            max_length=100,
+            min_length=1,
+        ),
+    ]
+    tax_year: Annotated[
+        int,
+        Meta(
+            description='The year whose federal tax brackets were used.',
+            ge=1900,
+            le=9999,
+        ),
+    ]
+    tickets: Annotated[
+        int,
+        Meta(
+            description='The other tickets in the draw, estimated from past sales at the jackpot.',
+            ge=0,
+            le=2000000000,
+        ),
+    ]
+    jackpot: Jackpot
+    cash: Annotated[
+        Cash,
+        Meta(
+            description="The whole jackpot's cash value, in dollars, before tax, as the source gives it."
+        ),
+    ]
+    draw_date: Annotated[str, Meta(description="The draw's day, in California.")]
+    closes_at: Annotated[
+        str,
+        Meta(
+            description="When California stops selling tickets for the draw. Once it's past, the next jackpot isn't in yet."
+        ),
+    ]
+    as_of: Annotated[
+        str,
+        Meta(
+            description="When the jackpot was read from the source, which is asked once a day. It's old when this is more than 36 hours ago."
+        ),
+    ]
+    small: Annotated[
+        Return, Meta(description="Every prize's below the jackpot, together.")
+    ]
+    jackpot_part: Annotated[
+        Return, Meta(description="The jackpot's, counting the sharing.")
+    ]
+    total: Annotated[Return, Meta(description='Both, together.')]
+
+
+class Current(Struct):
+    source: Annotated[
+        str,
+        Meta(
+            description='Where the jackpots come from, to show beside them.',
+            examples=['California Lottery'],
+            max_length=100,
+            min_length=1,
+        ),
+    ]
+    games: Annotated[
+        list[CurrentGame],
+        Meta(
+            description="Ordered by name. A game is absent before its first jackpot is read, and while the rules in force on its draw's day have no sales model, as after a change of rules: with the other tickets unknown, its return would be too high. Every game is absent when the service reads no jackpots.",
+            max_length=100,
+        ),
+    ]
 
 
 class CurvePoint(Struct):

@@ -49,7 +49,7 @@ def test_the_pools_settings() -> None:
 
 def test_two_pools_add_up_to_the_cap() -> None:
     async def run() -> None:
-        database = Database(Config(database=SETTINGS, schema="svc_lottery", pool_max=3))
+        database = Database(Config(database=SETTINGS, schema="svc_lottery", pool_max=3, feed_url=None))
         assert (database.requests.max, database.background.max) == (2, 1)
         assert (database.requests.min, database.background.min) == (0, 0)
         assert (database.requests.timeout, database.background.timeout) == (60, 60)

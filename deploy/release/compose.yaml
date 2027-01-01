@@ -222,8 +222,11 @@ services:
 
   # The lottery calculator (Stage 4, ADR 0025): the games' rules, entered by
   # migration, read before it listens and every 10 minutes after, and what a
-  # play returns under them. Its five GETs are public through the gateway
-  # (PUBLIC_READS), and it serves nothing else. It fetches nothing.
+  # play returns under them. Its six GETs are public through the gateway
+  # (PUBLIC_READS), and it serves nothing else. Its job would read the
+  # current jackpots from the California Lottery's own JSON once a day; that's
+  # against the site's terms, so it's behind a switch, off until everything
+  # ADR 0025, section 5, asks for first is out.
   lottery:
     <<: *locked
     image: ${IMAGE_LOTTERY:?}
@@ -233,6 +236,9 @@ services:
       DB_USER: svc_lottery_app
       DB_PASSWORD_FILE: /run/secrets/db-svc-lottery-runtime
       DB_SCHEMA: svc_lottery
+      # Quoted: a bare `off` is a boolean in YAML.
+      FEED: "off"
+      FEED_URL: https://www.calottery.com/api/DrawGameApi/DrawGamePastDrawResults
     secrets: [db-svc-lottery-runtime]
     # Five times the most it was seen to use (services/lottery/README.md), so
     # a fault in one public service can't take the others' memory.
@@ -352,10 +358,10 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis-gateway
       SERVICES: whoami=whoami@http://whoami:8080,pages=pages@http://pages:8080,quakes=quakes@http://quakes:8080,lottery=lottery@http://lottery:8080
       # Forwarded with no token, signed in or not: published pages, the
-      # quakes list, and the lottery's five reads. Each of those is named:
+      # quakes list, and the lottery's six reads. Each of those is named:
       # /games/*/* would make public any route later added under a game
       # (ADR 0025).
-      PUBLIC_READS: pages=/published/*,quakes=/recent,lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout
+      PUBLIC_READS: pages=/published/*,quakes=/recent,lottery=/current,lottery=/games,lottery=/games/*,lottery=/games/*/value,lottery=/games/*/curve,lottery=/games/*/payout
     secrets: [keycloak-client-gateway, redis-gateway]
     healthcheck:
       test: ["CMD", "/gateway", "healthcheck"]

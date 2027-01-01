@@ -7,8 +7,9 @@
 #                        committed lottery/contract.py
 #   deps       the runtime's packages, from the lock's hashes
 #   app        both packages, namuroh/ (the helper) and lottery/ (the
-#              service), with freshly generated types and the contract the
-#              service checks against, never the committed copy
+#              service), with freshly generated types, the contract the
+#              service checks against, never the committed copy, and the
+#              schema of what it reads from its source (feed.schema.json)
 #   test-deps  the test tools, over the packages and the code
 #   test       mypy --strict and the unit tests: CI's and the README's target
 #   test-db    the database tests (test-db/), run by test-db.sh
@@ -44,6 +45,7 @@ COPY namuroh/ /app/namuroh/
 COPY lottery/ /app/lottery/
 COPY --from=gen /gen/lottery/contract.py /app/lottery/contract.py
 COPY --from=contract contract.json /app/lottery/contract.json
+COPY feed.schema.json /app/lottery/feed.schema.json
 RUN python -m compileall -q /app/namuroh /app/lottery
 
 FROM base AS test-deps

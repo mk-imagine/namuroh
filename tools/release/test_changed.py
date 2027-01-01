@@ -73,7 +73,8 @@ class Pick(unittest.TestCase):
         # locks its build installs from. What the locks are made from, the
         # test tools, the tests and the README are in no image.
         for f in ["services/lottery/Dockerfile", "services/lottery/lottery/value.py", "services/lottery/namuroh/web.py",
-                  "services/lottery/requirements.txt", "services/lottery/gen/requirements.txt"]:
+                  "services/lottery/requirements.txt", "services/lottery/gen/requirements.txt",
+                  "services/lottery/feed.schema.json"]:
             self.assertEqual(names([f]), ["lottery"], f)
         for f in ["services/lottery/requirements.in", "services/lottery/gen/requirements.in",
                   "services/lottery/requirements-dev.txt", "services/lottery/tests/test_value.py",
