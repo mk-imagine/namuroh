@@ -4,10 +4,11 @@ section 5). compose.yaml's `lottery-feed` runs it in the migrate image, never
 in a release: deploy/release/compose.yaml has no such service, and names the
 real address.
 
-GET /12/1/1 (Powerball) and /15/1/1 (Mega Millions) answer in the shape of
-the real ones, traps included, with the fields the service reads and a few it
-doesn't. Every figure is made up. The next draw is the game's first draw day
-after today in UTC, so its sales are always still open. Anything else is 404.
+GET BASE/12/1/1 (Powerball) and BASE/15/1/1 (Mega Millions), the real ones'
+own paths, answer in their shape, traps included, with the fields the service
+reads and a few it doesn't. Every figure is made up. The next draw is the
+game's first draw day after today in UTC, so its sales are always still open.
+Anything else is 404.
 
 LOTTERY_FEED_ANSWER, read at start, sets what it answers instead (README of
 services/lottery): 403, 429, 500 or 302, that status; `challenge`, a page in
@@ -24,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ANSWERS = ("good", "302", "403", "429", "500", "challenge", "changed", "not-in")
 ANSWER = os.environ.get("LOTTERY_FEED_ANSWER") or "good"
+BASE = "/api/DrawGameApi/DrawGamePastDrawResults"
 # Each game's draw days (Monday is 0), when its sales close, in Pacific time,
 # its jackpot and cash value, and the last draw's numbers, the special one last.
 GAMES = {
@@ -66,8 +68,8 @@ def answer(number: str, today: date) -> dict:
 
 class Feed(BaseHTTPRequestHandler):
     def do_GET(self):
-        number = self.path.removeprefix("/").removesuffix("/1/1")
-        if self.path != f"/{number}/1/1" or number not in GAMES:
+        number = self.path.removeprefix(f"{BASE}/").removesuffix("/1/1")
+        if self.path != f"{BASE}/{number}/1/1" or number not in GAMES:
             return self.answer(404, b"not found\n", "text/plain")
         print(f"asked for {GAMES[number][0]}; answered {ANSWER}", flush=True)
         if ANSWER.isdigit():

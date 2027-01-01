@@ -39,6 +39,7 @@
    "paths": ["services/keycloak-config/Dockerfile", "services/keycloak/file-env.sh", "services/keycloak/realm/production/"]},
   {"name": "redis", "context": "services/redis", "paths": ["services/redis/Dockerfile", "services/redis/start.sh"]},
   {"name": "proxy", "context": "services/proxy", "paths": ["services/proxy/Dockerfile", "services/proxy/Caddyfile"]},
+  {"name": "egress", "context": "services/egress", "paths": ["services/egress/Dockerfile", "services/egress/Caddyfile"]},
   {"name": "migrate", "context": "tools/migrate", "build_contexts": "migrations=migrations",
    "paths": ["tools/migrate/Dockerfile", "tools/migrate/requirements.txt", "tools/migrate/migrate.py", "tools/migrate/rules.py",
              "tools/migrate/session_budget.py", "migrations/"]}

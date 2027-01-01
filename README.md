@@ -72,7 +72,7 @@ Each table lists what the repository uses today. *Planned* marks what [the Phase
 
 | Item | What it does |
 |---|---|
-| Caddy | the public reverse proxy: HTTPS, HSTS and security headers, routing to the gateway or the app. A second Caddy serves the app's static files ([ADR 0017](docs/adr/0017-front-door-and-admin-access.md)) |
+| Caddy | the public reverse proxy: HTTPS, HSTS and security headers, routing to the gateway or the app. A second Caddy serves the app's static files ([ADR 0017](docs/adr/0017-front-door-and-admin-access.md)), and each service that fetches outside data asks its source through a small one of its own ([ADR 0021](docs/adr/0021-outbound-fetches.md)) |
 | caddy-ratelimit, built in with xcaddy | rate limits at the edge |
 | Let's Encrypt | the site's certificates, which Caddy gets and renews; a CAA record allows no other CA ([ADR 0014](docs/adr/0014-domain-dns-and-certificates.md)) |
 | Dynadot | the domain's registrar and DNS, its few records kept in ADR 0014 |

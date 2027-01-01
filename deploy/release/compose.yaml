@@ -200,25 +200,50 @@ services:
 
   # Quake watch (Stage 3): USGS's earthquakes, fetched by a job inside the
   # service every 15 minutes (ADR 0021), read from its own schema. GET /recent
-  # is public through the gateway (PUBLIC_READS). Production alone names
-  # USGS's address; the local stack's is a stand-in.
+  # is public through the gateway (PUBLIC_READS). It asks its egress proxy,
+  # which alone names USGS's address; the local stack's asks a stand-in.
   quakes:
     <<: *locked
     image: ${IMAGE_QUAKES:?}
     restart: unless-stopped
+    depends_on:
+      quakes-egress: { condition: service_healthy }
     environment:
       DB_DSN: ${DB_DSN:?}
       DB_USER: svc_quakes_app
       DB_PASSWORD_FILE: /run/secrets/db-svc-quakes-runtime
       DB_SCHEMA: svc_quakes
-      FEED_URL: https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson
+      FEED_URL: http://quakes-egress:8080/earthquakes/feed/v1.0/summary/2.5_day.geojson
     secrets: [db-svc-quakes-runtime]
+    networks: [default, quakes-out]
     healthcheck:
       # Its loopback-only liveness listener, unlogged (src/liveness.rs).
       test: ["CMD", "/quakes", "healthcheck"]
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # Quake watch's way out (ADR 0021, "Egress"): a GET of the one feed, to
+  # USGS alone; anything else it's asked for is refused here. It and quake
+  # watch are the only two on quakes-out.
+  quakes-egress:
+    <<: *locked
+    # Caddy's own state, as the app server's.
+    tmpfs: [/data]
+    image: ${IMAGE_EGRESS:?}
+    restart: unless-stopped
+    environment:
+      UPSTREAM: earthquake.usgs.gov
+      PATHS: /earthquakes/feed/v1.0/summary/2.5_day.geojson
+    networks: [quakes-out, exit]
+    healthcheck:
+      # Answered by the proxy itself: nothing is asked of the source.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
 
   # The lottery calculator (Stage 4, ADR 0025): the games' rules, entered by
   # migration, read before it listens and every 10 minutes after, and what a
@@ -231,6 +256,8 @@ services:
     <<: *locked
     image: ${IMAGE_LOTTERY:?}
     restart: unless-stopped
+    depends_on:
+      lottery-egress: { condition: service_healthy }
     environment:
       DB_DSN: ${DB_DSN:?}
       DB_USER: svc_lottery_app
@@ -238,8 +265,9 @@ services:
       DB_SCHEMA: svc_lottery
       # Quoted: a bare `off` is a boolean in YAML.
       FEED: "off"
-      FEED_URL: https://www.calottery.com/api/DrawGameApi/DrawGamePastDrawResults
+      FEED_URL: http://lottery-egress:8080/api/DrawGameApi/DrawGamePastDrawResults
     secrets: [db-svc-lottery-runtime]
+    networks: [default, lottery-out]
     # Five times the most it was seen to use (services/lottery/README.md), so
     # a fault in one public service can't take the others' memory.
     mem_limit: 256m
@@ -250,6 +278,30 @@ services:
       test: ["CMD", "python", "-P", "-m", "namuroh.healthcheck"]
       interval: 30s
       timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  # The lottery's way out, as quake watch's: the two games' JSON, from the
+  # California Lottery alone. While FEED is off, nothing asks it for anything.
+  lottery-egress:
+    <<: *locked
+    # Caddy's own state, as the app server's.
+    tmpfs: [/data]
+    image: ${IMAGE_EGRESS:?}
+    restart: unless-stopped
+    environment:
+      UPSTREAM: www.calottery.com
+      # One for each game the job asks for: Powerball (12), Mega Millions (15).
+      PATHS: >-
+        /api/DrawGameApi/DrawGamePastDrawResults/12/1/1
+        /api/DrawGameApi/DrawGamePastDrawResults/15/1/1
+    networks: [lottery-out, exit]
+    healthcheck:
+      # Answered by the proxy itself: nothing is asked of the source.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
       retries: 3
       start_period: 30s
       start_interval: 1s
@@ -334,6 +386,9 @@ services:
           - ${SITE_HOST:?}
           - www.${SITE_HOST:?}
           - ${AUTH_HOST:?}
+      # Its way out, for certificates. Without the priority Docker would take
+      # `default` for it, which the VM's firewall gives none.
+      front: { gw_priority: 1 }
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 2s
@@ -382,6 +437,19 @@ networks:
   # The pages service and the renderer alone; internal: no way out.
   render:
     internal: true
+  # Each service that fetches, and its egress proxy, alone; internal too.
+  quakes-out:
+    internal: true
+  lottery-out:
+    internal: true
+  # The two ways out (ADR 0021, "Egress"): the front door's, and the egress
+  # proxies'. The VM's firewall lets 10.90.0.0/24 reach port 443, and no
+  # other network (infra/host/metadata-block.sh), so their addresses are set
+  # here, and hardening.py (CI) says which services may join them.
+  front:
+    ipam: { config: [{ subnet: 10.90.0.0/28 }] }
+  exit:
+    ipam: { config: [{ subnet: 10.90.0.16/28 }] }
 
 # Each read from Vault by the deployer, by this name, and written to
 # SECRETS_DIR (ADR 0013). The names are Vault's: infra/'s vm_secret_names

@@ -16,9 +16,15 @@ Each service in either file must set
                                             file capability
 unless EXCEPTIONS below excuses it, with the reason. A service in both
 files must set the same values for these, for tmpfs and for mem_limit, so
-the local stack's tests run production's settings; and the gateway the same
-SERVICES and PUBLIC_READS, so what the browser test finds public is what
-production makes public.
+the local stack's tests run production's settings; and the same of what
+SAME_ENVIRONMENT names: the gateway's SERVICES and PUBLIC_READS, so what the
+browser test finds public is what production makes public; and each feed's
+address and its egress proxy's paths (ADR 0021, "Egress").
+
+In both files a service X that fetches shares the internal network X-out
+with its proxy, X-egress, and with nothing else. In production's, only the
+services WAYS_OUT names may join a way out of the VM, whose addresses are
+those the VM's firewall knows.
 
 In production's file, service X may take db-svc-X-runtime, its runtime
 user's password, and no other secret unless SECRETS below names it, with
@@ -27,8 +33,8 @@ entry. Any other database secret, a schema owner's among them, is for a
 one-off job (profile deploy) alone, whatever SECRETS says.
 
 An exception for a service the file doesn't have, for a setting the service
-sets after all, or for a secret it doesn't take, is refused too, so both
-lists stay short and true. Exit 1 prints each problem on stderr. Not one of
+sets after all, for a secret it doesn't take or a way out it isn't on, is
+refused too, so the lists stay short and true. Exit 1 prints each problem on stderr. Not one of
 the deployer's own files: CI runs it, through check-release.sh. Standard
 library only.
 """
@@ -38,6 +44,7 @@ from __future__ import annotations
 import json
 import sys
 from fnmatch import fnmatchcase
+from ipaddress import ip_network
 from pathlib import Path
 
 RELEASE = "deploy/release/compose.yaml"
@@ -46,8 +53,15 @@ REQUIRED = ("read_only", "cap_drop", "security_opt")
 # Compared between the two files, for a service both run.
 SAME = (*REQUIRED, "tmpfs", "mem_limit")
 # And in a service's environment: what the web reaches, and what of it with
-# no session.
-SAME_ENVIRONMENT = {"gateway": ("SERVICES", "PUBLIC_READS")}
+# no session; and what each service that fetches asks its egress proxy for,
+# and what that lets through, so a path that doesn't match fails in CI first.
+SAME_ENVIRONMENT = {
+    "gateway": ("SERVICES", "PUBLIC_READS"),
+    "quakes": ("FEED_URL",),
+    "quakes-egress": ("PATHS",),
+    "lottery": ("FEED_URL",),
+    "lottery-egress": ("PATHS",),
+}
 NO_NEW_PRIVILEGES = "no-new-privileges:true"
 
 # Each file's services that can't take a setting: file -> service ->
@@ -77,6 +91,19 @@ SECRETS: dict[str, tuple[tuple[str, ...], str]] = {
     "gateway": (("keycloak-client-gateway", "redis-gateway"),
                 "It signs in to Keycloak as its client, and to Redis (ADR 0006)."),
 }
+
+# Who may join a way out of the VM, in production's file (ADR 0021,
+# "Egress"): network -> service -> why. The VM's firewall lets the addresses
+# in WAYS_OUT_RANGE reach port 443, and no other network's
+# (infra/host/metadata-block.sh).
+WAYS_OUT: dict[str, dict[str, str]] = {
+    "front": {"proxy": "The front door gets and renews the site's certificates from Let's Encrypt (ADR 0014)."},
+    "exit": {
+        "quakes-egress": "It passes quake watch's one feed on to USGS, and nothing else (ADR 0021).",
+        "lottery-egress": "It passes the two games' JSON on to the California Lottery, and nothing else (ADR 0025).",
+    },
+}
+WAYS_OUT_RANGE = ip_network("10.90.0.0/24")
 
 
 def sets(svc: dict, setting: str) -> bool:
@@ -135,7 +162,68 @@ def check_secrets(services: dict, excused: dict = SECRETS) -> list[str]:
     return problems
 
 
-def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS, secrets: dict = SECRETS) -> list[str]:
+def check_ways_out(resolved: dict, ways_out: dict = WAYS_OUT) -> list[str]:
+    """Production's ways out are where the firewall looks for them, and each
+    is joined by the services WAYS_OUT names alone."""
+    problems: list[str] = []
+    bad = problems.append
+    services, networks = resolved.get("services") or {}, resolved.get("networks") or {}
+    for net, joined in sorted(members(services).items()):
+        for name in sorted(joined - set(ways_out.get(net, joined))):
+            bad(f"{RELEASE}: service {name} is on {net}, a way out of the VM: a service reaches outside through an"
+                " egress proxy of its own; or name it in hardening.py's WAYS_OUT, with the reason")
+    for net, named in ways_out.items():
+        for name in sorted(set(named) - members(services).get(net, set())):
+            bad(f"{RELEASE}: service {name} isn't on {net}: remove it from hardening.py's WAYS_OUT")
+        # With another network beside it that isn't internal, Docker may take
+        # that one for the service's way out. Nothing shows it until the
+        # first thing it asks for outside, such as a certificate's renewal.
+        for name in sorted(set(named) & set(services)):
+            nets = {n: o or {} for n, o in (services[name].get("networks") or {}).items()}
+            others = [o.get("gw_priority", 0) for n, o in nets.items()
+                      if n != net and not (networks.get(n) or {}).get("internal")]
+            if net in nets and others and nets[net].get("gw_priority", 0) <= max(others):
+                bad(f"{RELEASE}: service {name}: {net} needs the highest gw_priority of its networks, or its way out"
+                    " may be another")
+    for net, options in sorted(networks.items()):
+        subnets = [ip_network(c["subnet"]) for c in ((options or {}).get("ipam") or {}).get("config") or []
+                   if c.get("subnet")]
+        if net in ways_out:
+            if not subnets or not all(s.version == 4 and s.subnet_of(WAYS_OUT_RANGE) for s in subnets):
+                bad(f"{RELEASE}: network {net} must have its subnet set, within {WAYS_OUT_RANGE}, which the VM's"
+                    " firewall lets out (infra/host/metadata-block.sh)")
+        elif any(s.overlaps(WAYS_OUT_RANGE) for s in subnets):
+            bad(f"{RELEASE}: network {net} is within {WAYS_OUT_RANGE}, which the VM's firewall lets out: only"
+                f" {' and '.join(sorted(ways_out))} may be")
+    return problems
+
+
+def check_egress_networks(name: str, resolved: dict) -> list[str]:
+    """Each service that fetches shares an internal network, X-out, with its
+    own egress proxy, X-egress, and with nothing else."""
+    problems: list[str] = []
+    services, networks = resolved.get("services") or {}, resolved.get("networks") or {}
+    joined = members(services)
+    for x in sorted(s.removesuffix("-egress") for s in services if s.endswith("-egress")):
+        if joined.get(f"{x}-out") != {x, f"{x}-egress"}:
+            problems.append(f"{name}: network {x}-out must join {x} and {x}-egress, and nothing else, not"
+                            f" {', '.join(sorted(joined.get(f'{x}-out', set()))) or 'nothing'}")
+        if (networks.get(f"{x}-out") or {}).get("internal") is not True:
+            problems.append(f"{name}: network {x}-out must be internal")
+    return problems
+
+
+def members(services: dict) -> dict[str, set[str]]:
+    """Each network's services."""
+    out: dict[str, set[str]] = {}
+    for name, svc in services.items():
+        for net in svc.get("networks") or {}:
+            out.setdefault(net, set()).add(name)
+    return out
+
+
+def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS, secrets: dict = SECRETS,
+          ways_out: dict = WAYS_OUT) -> list[str]:
     """files maps each file's name (RELEASE, LOCAL) to its rendering."""
     problems: list[str] = []
     bad = problems.append
@@ -153,10 +241,12 @@ def check(files: dict[str, dict], exceptions: dict = EXCEPTIONS, secrets: dict =
                         " EXCEPTIONS, with the reason")
         for svc_name in sorted(set(excused) - set(services)):
             bad(f"{name}: hardening.py excuses service {svc_name}, which the file doesn't have")
+        problems += check_egress_networks(name, resolved)
 
     release = (files.get(RELEASE) or {}).get("services") or {}
     local = (files.get(LOCAL) or {}).get("services") or {}
     problems += check_secrets(release, secrets)
+    problems += check_ways_out(files.get(RELEASE) or {}, ways_out)
     for svc_name in sorted(set(release) & set(local)):
         ours, theirs = compared(svc_name, local[svc_name]), compared(svc_name, release[svc_name])
         for setting in ours:
