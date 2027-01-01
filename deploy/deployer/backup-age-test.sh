@@ -310,6 +310,7 @@ check "  ... and neither alarm fires" quiet_both
 check "  ... while an absence alarm still watches (infra/alerts.tf)" grep -q 'lottery_age_hours\[2h\].*absent(3d)' ../../infra/alerts.tf
 echo 'on 24.3 0' > "$WORK/d/lottery-status"
 run; check "switched on, just before a daily run: 24.3 hours, not stopped" lottery 24.3 0
+check "  ... saying so, in words true before the first good run too" grep -q "no whole read of the lottery's jackpots for 24.3 hours" "$WORK/out"
 check "  ... and neither alarm fires" quiet_both
 echo 'on 36.4 0' > "$WORK/d/lottery-status"
 run; check "12 hours after a daily run that failed: 36.4 hours" lottery 36.4 0

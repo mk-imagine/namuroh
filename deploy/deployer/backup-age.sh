@@ -259,7 +259,8 @@ fi
 
 # The lottery's current jackpots (ADR 0025, section 6), from the running
 # lottery container:
-# - lottery_age_hours: hours since its daily job last read every game's;
+# - lottery_age_hours: hours since its daily job last read every game's, or
+#   since the service started, before the first;
 # - lottery_stopped: 1 once the job has stopped itself, at a refusal, a block
 #   or an answer it can't trust, until a person clears it; else 0.
 # As quake watch's: `docker exec` runs its feed-status, which answers from
@@ -282,8 +283,8 @@ else
   read -r feed lottery_age lottery_stopped < "$work/lottery"
   case "$feed $lottery_stopped" in
     off*) echo "backup-age: the lottery's job is switched off" ;;
-    *0) echo "backup-age: the lottery's jackpots were last read $lottery_age hours ago" ;;
-    *) echo "backup-age: the lottery's job has STOPPED itself; its jackpots were last read $lottery_age hours ago" ;;
+    *0) echo "backup-age: no whole read of the lottery's jackpots for $lottery_age hours" ;;
+    *) echo "backup-age: the lottery's job has STOPPED itself; no whole read of its jackpots for $lottery_age hours" ;;
   esac
 fi
 
