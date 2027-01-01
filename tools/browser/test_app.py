@@ -4,8 +4,8 @@ redirect, the admin shell, the split between the app and the gateway at
 Caddy, the public reads, quake watch's screen (ADR 0024), the stylesheet,
 the seal and the favicons (ADR 0023), and what is compressed and what isn't
 (#259). Run by test.sh with test_browser.py's first part; its sign-ins are
-there, and the lottery calculator's screen in test_lottery.py and
-test_lottery_cards.py.
+there, and the lottery calculator's screen in test_lottery.py,
+test_lottery_start.py and test_lottery_cards.py.
 Environment: as test_browser.py's.
 """
 

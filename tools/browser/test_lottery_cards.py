@@ -10,30 +10,17 @@ Environment: as test_browser.py's.
 import json
 import math
 import re
-import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 from test_app import unexpected
-from test_lottery import API, LAYOUT, SETTLED, SITE, back, browser, visit  # noqa: F401 (browser is a fixture)
+from test_lottery import API, BILLION, CURRENT, LAYOUT, SETTLED, SITE, back, both_games_in, browser, visit  # noqa: F401 (fixtures)
 
 pytestmark = pytest.mark.before_restart
 
-CURRENT = f"{SITE}/api/lottery/current"
 Change = Callable[[dict], None]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def both_games_in(browser: Browser):  # noqa: F811
-    """The job reads the stand-in as the service starts."""
-    ctx = browser.new_context(ignore_https_errors=True)
-    until = time.monotonic() + 30
-    while len(ctx.request.get(CURRENT).json()["games"]) < 2:
-        assert time.monotonic() < until, "the jackpots aren't in"
-        time.sleep(0.5)
-    ctx.close()
 
 
 def api(page: Page) -> dict[str, dict]:
@@ -138,8 +125,6 @@ def test_the_cards_say_what_the_api_says(browser: Browser, zone: str, offset: in
     assert text(page, ".as-of").startswith(f"The jackpots are the California Lottery's, {as_of}"), (text(page, ".as-of"), as_of)
     assert "outside California, which pays its own from a pool." in text(page, ".source")
     assert page.locator("#lottery-old, .card-closed").count() == 0
-    # The calculator keeps its own start.
-    assert back(page) == "60¢" and page.input_value("#f-jackpot") == "1,000"
     assert unexpected(errors, 401) == [], errors
     page.context.close()
 
@@ -151,7 +136,7 @@ def test_what_a_screen_reader_gets(browser: Browser):  # noqa: F811
     page, errors, _ = visit(browser)
     held: list[Route] = []
     page.route(CURRENT, held.append)
-    page.goto(f"{SITE}/lottery")
+    page.goto(BILLION)
     page.wait_for_selector('#lottery[data-numbers="live"]')
     loading = page.locator("#lottery-now").aria_snapshot()
     assert "Loading…" in loading and "listitem" not in loading and "link" not in loading, loading
@@ -170,17 +155,18 @@ def test_what_a_screen_reader_gets(browser: Browser):  # noqa: F811
 @pytest.mark.parametrize("width", [320, 390, 768, 1280])
 def test_nothing_moves_when_the_cards_arrive(browser: Browser, width: int):  # noqa: F811
     """The file's placeholders are the cards' size, whether sales are open or
-    closed: each card lands on its own, and the calculator stays where it is."""
+    closed: each card lands on its own, and a calculator that has its numbers
+    already stays where it is, its new button's place kept too."""
     for change in (lambda body: None, sales_closed):
         page, errors, _ = visit(browser, viewport={"width": width, "height": 900})
         held: list[Route] = []
         page.route(CURRENT, held.append)
-        page.goto(f"{SITE}/lottery")
+        page.goto(BILLION)
         page.wait_for_selector('#lottery[data-numbers="live"]')
         boxes = lambda: page.eval_on_selector_all(
-            ".card, .source, .lottery-try, #lottery-form", "els => els.map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })")
+            ".card, .source, .lottery-try, #lottery-form, .picks > button:last-child", "els => els.map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })")
         before = boxes()
-        assert page.locator(".card[aria-hidden=true]").count() == 2 and len(before) == 5, before
+        assert page.locator(".card[aria-hidden=true]").count() == 2 and len(before) == 6, before
         fulfill(held.pop(), change)
         page.wait_for_selector(SETTLED)
         assert page.locator(".card[data-game]").count() == 2
@@ -210,7 +196,7 @@ def test_a_cards_link_gives_the_cards_own_answer(browser: Browser):  # noqa: F81
     def answers_as(g: dict) -> None:
         answer = page.request.get(f"{API}/{g['game']}/value?jackpot={g['jackpot']}&cash={g['cash']}").json()
         assert answer["total"] == g["total"], (answer, g)
-        assert page.inner_text("#answer-title") == f"{g['name']}, at a {words(g['jackpot'])} jackpot"
+        assert page.inner_text("#answer-title") == f"{g['name']}, at today's {words(g['jackpot'])} jackpot"
         assert back(page) == f"{g['total']['per_dollar_after_tax'] * 100:.0f}¢", (back(page), g)
         assert [page.input_value(f"#f-{f}") for f in ("game", "jackpot", "cash", "tickets", "income", "rate", "filing")] == [
             g["game"], f"{g['jackpot'] / 1e6:g}", f"{g['cash'] / 1e6:g}", "", "", "5", "single"]
@@ -326,7 +312,8 @@ def test_no_games_no_section(browser: Browser):  # noqa: F811
 
 def test_the_cards_fail_alone(browser: Browser):  # noqa: F811
     """A failed request, or an answer that isn't JSON, is an alert in the
-    cards' place, and Try again brings them. The calculator answers all along."""
+    cards' place, and Try again brings them. The calculator answers all along,
+    at $1 billion, and starts at the jackpots once they've come."""
     page, errors, _ = visit(browser)
     for handle, says in ((fail, "The lottery calculator isn't answering (503)."), (lambda r: r.abort(), "The lottery calculator didn't answer"),
                          (lambda r: r.fulfill(body="<!doctype html>"), "sent an answer this page can't use")):
@@ -343,6 +330,7 @@ def test_the_cards_fail_alone(browser: Browser):  # noqa: F811
         page.wait_for_selector(".card[data-game]")
         page.wait_for_selector(SETTLED)
         assert page.locator("#now-error").count() == 0 and page.locator(".card[data-game]").count() == 2
+        assert back(page) == "25¢" and page.url == f"{SITE}/lottery"
     assert unexpected(errors, 401, 503) == [e for e in errors if "net::ERR_FAILED" in e], errors
     page.context.close()
 
@@ -357,10 +345,10 @@ def test_nothing_pushes_a_calculator_in_use(browser: Browser, width: int, height
         page, errors, _ = visit(browser, viewport={"width": width, "height": height})
         held: list[Route] = []
         page.route(CURRENT, held.append)
-        page.goto(f"{SITE}/lottery")
+        page.goto(BILLION)
         page.wait_for_selector('#lottery[data-numbers="live"]')
         page.click("#f-jackpot")
-        where = lambda: (top(page, "#lottery-form"), page.evaluate("scrollY"))
+        where = lambda: (top(page, "#lottery-form"), page.evaluate("scrollY"), top(page, ".picks > button:last-child"))
         before = where()
         assert (before[1] == 0) == (height == 2000), before
         come(held.pop())
