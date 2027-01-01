@@ -397,7 +397,7 @@ done
 curl -s -o /dev/null -w '%{http_code}\n' "$api/powerball/draws"   # 401
 ```
 
-Its log says it read them, `"rules read"` with 4 versions, 2 tax tables and 2 sales models, and holds no warning. Over WireGuard:
+Its log says it read them, `"rules read"` with 4 versions, 2 tax tables for each year entered and 2 sales models, and holds no warning. Over WireGuard:
 ```sh
 ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | head; sudo docker stats --no-stream namuroh-lottery-1'
 ```

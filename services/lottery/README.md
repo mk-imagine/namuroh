@@ -14,7 +14,7 @@ The lottery calculator (Phase 2, Stage 4, ADR 0025), Python's first service: the
 - `GET /games/{game}/value?jackpot=1000000000`: a play's average return at an advertised jackpot, tier by tier and in all, before and after federal tax, for the play and for each dollar of its price; with the other winners to expect, and the chance of sharing the jackpot.
 - `GET /games/{game}/curve`: the return for each dollar at up to 100 jackpots, from `min_jackpot` to `max_jackpot`, and the first jackpot at which a play returns its price, before and after tax, where one does.
 - `GET /games/{game}/payout?jackpot=1000000000`: the jackpot as cash, against its yearly payments, for one winner: gross, tax and net, each payment, and what they're worth today.
-- `GET /current`: each game's current jackpot and cash value, the draw they're for, when its sales close, when they were read (`as_of`), and what a play returns at them. The figures are `/value`'s own for that jackpot and cash value, under the rules in force on the draw's day, with every other parameter at its default.
+- `GET /current`: each game's current jackpot and cash value, the draw they're for, when its sales close, when they were read (`as_of`), and what a play returns at them. The figures are `/value`'s own for that jackpot and cash value, under the rules and the tax year of the draw's day, with every other parameter at its default.
   - `games` is empty with the switch off, and a game is missing until its first jackpot is read (see "The stopgap").
   - A game is also missing while the rules in force on its draw's day have no sales model, as after every change of rules, until one is entered. `/value` counts no other tickets then, and says so in `tickets_from`; here the return would be too high with nothing to say it. The log names the game and its rules' first draw, once.
   - After a failure or a stop it's the last good jackpot, with its own `as_of`. That the job has stopped isn't in the answer: `feed-status` says so.
@@ -69,7 +69,8 @@ All eight tables are read together, in one read-only transaction, before the ser
 - **At start,** the read is tried again for up to 60 s. If it still fails, the service exits 1, for its restart policy to start it again. A service that listens has its rules.
 - **A later read that fails,** or that brings rows the service can't answer from (no version, a version with no jackpot tier, a tax year with no brackets or none from $0, a filing status in the contract with no tax year, an amount that isn't whole dollars), changes nothing: the last good copy stays, and the log says why.
 - **A new version** lands by migration and is served within 10 minutes, ahead of its first draw.
-- The tax tables and the sales models are read with the rules, for the calculations. The newest tax year entered is the one used, and each answer names it.
+- The tax tables and the sales models are read with the rules, for the calculations. A draw is taxed at the newest year entered that isn't after its own: the year of `on`, or of today in UTC. So a year entered early waits for January 1. Before every year entered, it's the oldest. Each answer names the year it used.
+- **Each November,** `.github/workflows/tax-reminder.yaml` opens an issue if the next year's tax isn't entered. It lists the steps, and asks for the yearly refit of the sales models too (ADR 0025, section 1).
 
 ### The sources and their terms
 
