@@ -9,7 +9,8 @@
       container settings
 
 `check`'s exit 0 prints the plan as JSON: the secrets to fetch, the services to start
-in order, the one-off steps (profile `deploy`), and the project's networks.
+in order, the one-off steps (profile `deploy`), the project's networks, and
+which of those are ways out of the VM (ADR 0021, "Egress").
 Exit 1 prints each refusal on stderr. Refused, among others: privileged
 mode, added capabilities, devices, host folders, the host's network or
 process namespaces, any security option but no-new-privileges (#251), an
@@ -41,6 +42,9 @@ SERVICE = {
 # lift the VM's own confinement of a container.
 SECURITY_OPTS = {"no-new-privileges:true"}
 NETWORK = {"name", "ipam", "driver", "internal", "labels", "attachable", "enable_ipv6"}
+# The networks the VM's firewall lets reach port 443, as production's compose
+# file names them. The deployer checks both sides: these do, no other does.
+WAYS_OUT = ("exit", "front")
 VOLUME = {"name", "labels"}
 SECRET = {"name", "file"}
 SERVICE_VOLUME = {"type", "source", "target", "read_only", "volume", "tmpfs"}
@@ -146,6 +150,7 @@ def check(resolved: dict, release: dict, secrets_dir: str) -> tuple[list[str], d
         "services": running,
         "steps": sorted(steps),
         "networks": sorted((net or {}).get("name", name) for name, net in networks.items()),
+        "ways_out": sorted((networks[name] or {}).get("name", name) for name in WAYS_OUT if name in networks),
     }
     return [], plan
 

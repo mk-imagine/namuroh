@@ -70,7 +70,7 @@ class Check(unittest.TestCase):
         problems, plan = check(GOOD, RELEASE, D)
         self.assertEqual(problems, [])
         self.assertEqual(plan, {"secrets": ["svc_whoami_app_password"], "services": ["redis", "whoami"],
-                                "steps": ["migrate"], "networks": ["namuroh_default"]})
+                                "steps": ["migrate"], "networks": ["namuroh_default"], "ways_out": []})
 
     def test_an_internal_network_and_a_shared_read_only_volume_pass(self):
         # ADR 0019: the renderer on an internal network with one service,
@@ -86,6 +86,20 @@ class Check(unittest.TestCase):
         problems, plan = check(c, RELEASE, D)
         self.assertEqual(problems, [])
         self.assertEqual(plan["networks"], ["namuroh_default", "namuroh_render"])
+
+    def test_the_ways_out_are_in_the_plan(self):
+        # ADR 0021, "Egress": the deployer checks that these reach port 443,
+        # and that no other network does.
+        c = copy.deepcopy(GOOD)
+        c["networks"].update({
+            "exit": {"name": "namuroh_exit", "ipam": {"config": [{"subnet": "10.90.0.16/28"}]}},
+            "front": {"name": "namuroh_front", "ipam": {"config": [{"subnet": "10.90.0.0/28"}]}},
+            "whoami-out": {"name": "namuroh_whoami-out", "internal": True, "ipam": {}}})
+        c["services"]["whoami"]["networks"] = {"default": None, "front": {"gw_priority": 1}}
+        problems, plan = check(c, RELEASE, D)
+        self.assertEqual(problems, [])
+        self.assertEqual(plan["ways_out"], ["namuroh_exit", "namuroh_front"])
+        self.assertEqual(plan["networks"], ["namuroh_default", "namuroh_exit", "namuroh_front", "namuroh_whoami-out"])
 
     def test_refusals(self):
         w = lambda c: c["services"]["whoami"]  # noqa: E731

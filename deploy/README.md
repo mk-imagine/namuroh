@@ -27,7 +27,7 @@ A script of our own, run by a systemd timer, as root (ADR 0011, ADR 0013). Nothi
 2. **Renders** the record's compose file in a sandbox: a container with no network that sees only the record, so `env_file`, `include` and `extends` read nothing from the VM, and interpolation sees only the images, `SECRETS_DIR` and the settings file. Every later step uses that rendered file, never the record's own.
 3. **Checks it against the allowlist** (`plan.py check`): ordinary container settings only. Refused, among others: privileged mode, added capabilities, devices, host folders, the host's network or process namespaces, any security option but `no-new-privileges:true` (#251), an image the record doesn't list, a secret outside `SECRETS_DIR` or named `deployer-…`, and any setting not on its lists.
 4. **Writes each secret a service names,** read from Vault, to `SECRETS_DIR`: a root-only folder (0700) in memory, each file readable (0444) so a container's own user can read what's mounted into it, at `/run/secrets/<name>` (ADR 0013). A service may also name `<name>.version`: the same read's version number (#169), so the two always agree.
-5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way.
+5. **Refuses to go on if any container can reach the metadata endpoint,** a bare TCP connect from a container on each of the project's networks (ADR 0013's firewall rule). A probe that can't run refuses too: it proves nothing either way. **Then the same for port 443** (ADR 0021, "Egress"), once [the egress rules](#the-egress-rules) are on the VM: the networks `front` and `exit` must reach the registry, and no other of the project's may. Until they're there it says that it didn't check, and goes on.
 6. **Compares Keycloak's version with its schema's** (`migrate keycloak-version`), when Keycloak's image changed. None yet, or the same (a rebuild): the owner run, with no backup. Newer: an upgrade, backed up first (step 7, [Upgrading Keycloak](#upgrading-keycloak)). Older: Keycloak can't run on a newer schema, so Keycloak and `keycloak-config` stay as they run, and the rest deploys.
 7. **Deploys in order:** the migrations; for an upgrade, the backup of Keycloak's schema (`migrate pre-upgrade-backup`), which must pass; Keycloak's owner run and Keycloak, when Keycloak changed; its realm (`keycloak-config`); any other `deploy` step; then each other service, in dependency order, one at a time, each stopped before its new version starts (ADR 0010); then removes services the record dropped.
 
@@ -64,18 +64,20 @@ deployer.sh rollback --accept-newer-schema   # the same, when the schema is ahea
 | `REGISTRY_USER` | The account for the registry's sign-in; its token is the Vault secret `deployer-registry-token`, which no container ever gets. Unset: no sign-in (tests) |
 | `PROJECT` | The Compose project, `namuroh` by default |
 | `METADATA_HOST`, `METADATA_PORT` | The endpoint no container may reach: `169.254.169.254`, `80` |
+| `FIREWALL_RULES` | The VM's rules for its containers, `/etc/namuroh/docker-user.rules`, which say whether the egress rules are in (step 5) |
+| `EGRESS_HOST`, `EGRESS_PORT` | What step 5 tries to reach outside: the registry's host, `443` |
 | `RUN_DIR` | Where each run's scratch space goes, `/run` by default: the registry sign-in stays in memory |
 | `INSTALL_LINK`, `VERSIONS_DIR` | `/opt/namuroh`, a link to the installed version of the deployer's files in `/opt/namuroh-deployer/versions` (#233). Unset (tests): a run installs nothing, and posts no `deployer_files_ok` |
 | `UNIT_DIR`, `SYSTEMCTL` | Where the release's units go, `/etc/systemd/system`, and `systemctl` (tests replace both) |
 | `TRIAL_RUNS` | `launch.sh`'s count of failed runs before it falls back, 3 |
 
-The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI with Compose (the sandbox), busybox (the metadata check), and Oracle's CLI (Vault, on the host's network, which the firewall rule leaves alone). Dependabot doesn't read those pins, so they're updated by hand.
+The images it uses itself are pinned by digest in `deployer.sh`: Docker's CLI with Compose (the sandbox), busybox (step 5's checks), and Oracle's CLI (Vault, on the host's network, which the firewall rule leaves alone). Dependabot doesn't read those pins, so they're updated by hand.
 
 ### Tests
 
 ```sh
 python3 -m unittest discover -s deploy/deployer -p 'test_*.py'   # the allowlist, the record's images, the drill's comparisons, the keep-alive's retries, the locked-down check
-deploy/deployer/test.sh                                          # 257 checks
+deploy/deployer/test.sh                                          # 285 checks
 ```
 
 `test.sh` runs the real `deployer.sh` against real release records (`tools/release/record.sh`), signed with throwaway keys, in a throwaway registry, with stand-in images that log each step they're asked to do. It checks:
@@ -87,6 +89,7 @@ deploy/deployer/test.sh                                          # 257 checks
 - **A secret's version** (#169): the migrations get a secret and its version number together. After a new version, a deploy of the running record hands both over, new, running only the migrations and the realm. A version that isn't a number is refused, the value left as it was.
 - **Keycloak** (#206): a first install backs up nothing. An upgrade backs up the schema after the migrations, then runs the owner run. A backup that fails or runs out of time stops the deploy before the owner run, Keycloak still running, the same container. A repair of a release an older deployer deployed with Keycloak held back restores what ran, and a deploy of that record then upgrades. A Keycloak older than its schema is kept as it runs, also across a deploy of the running record. A rebuild at the schema's version runs the owner run, with no backup.
 - **Refusals,** each leaving everything as it was: a record signed with another key, privileged mode, and a reachable metadata endpoint.
+- **Port 443** (ADR 0021), in the order production meets it: a release with ways out deploys before the VM has the egress rules, saying what it didn't check. With the rules in, a deploy goes on when the ways out alone reach a stand-in for the registry, and is refused, nothing run, when another network reaches it or a way out doesn't. A release with no way out, and a rollback to one, are refused until the rules are taken out. The rules are `infra/host/metadata-block.sh`'s own.
 - **`keycloak_up`** (#175): 1 while Keycloak runs and passes its healthcheck; 0 when its healthcheck fails (its stand-in's readiness file removed), and when it's stopped and the run fails before it could start it; nothing from a pass that finds the lock taken while Keycloak is stopped, as during an owner run. The next run starts a stopped Keycloak again, and posts 1.
 - **The deployer's own files** (#233), run through `launch.sh` from a link, as on the VM: a record with new ones installs them by one rename, keeping the version before, writes a new unit and enables its new timer, and the next run is the new version's. A record signed with another key installs nothing. A signed record with an altered file, a key, a path out of the deployer's folders, or a `release.json` naming other files, deploys but installs nothing, the release key unchanged. After a fallback, `deployer_files_ok` is 0. A new `deployer.sh` that doesn't parse, or fails its self-test, is never installed, with nothing left half-staged. One that passes both and then fails three runs is rolled back by `launch.sh`, its units with it, and isn't installed again. A fixed release then installs.
 - **A rollback and the deployer's own files** (#260), run at the link as the runbook does: a rollback refused at its schema check, and one that fails after it, leave the deployer's files and their units as they were, and the next run finds them the running record's (`deployer_files_ok` 1). One that goes through installs the older record's files, and the next run ends their trial. An ordinary deploy still installs first: a record that only its own deployer files can deploy (its compose file asks for a setting only its `plan.py` allows) fails once, at the allowlist, and the next run, the new version's, deploys it.
@@ -94,9 +97,9 @@ deploy/deployer/test.sh                                          # 257 checks
 
 Two copies of `test.sh` can run at once on one host (#254): the stand-in registry opens no debug port, and moves to another random port when its first is taken. A registry that doesn't answer stops the test before any check, with its log.
 
-`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251), with the same memory limits, and that both give the gateway the same `SERVICES` and `PUBLIC_READS`, so what the browser test finds public is what production makes public. It also checks that each service in production's file takes only its own runtime secret. It prints the plan.
+`check-release.sh` renders `release/compose.yaml` in the deployer's sandbox, with made-up digests and settings, and runs the allowlist on it. It also checks that every secret it names is in `infra/vault.tf`'s `vm_secret_names`, which the VM's policy allows. Then it renders the local stack's `compose.yaml` the same way, and `hardening.py` checks that every service in either file is locked down, the two files alike (#251), with the same memory limits, and that both give the gateway the same `SERVICES` and `PUBLIC_READS`, so what the browser test finds public is what production makes public. It also checks that each service in production's file takes only its own runtime secret, and who has a way out (ADR 0021): only the services its `WAYS_OUT` list names, with the reason, join `front` or `exit`, whose addresses are those the firewall lets out; each egress proxy's own network is internal and holds it and its one service; and each service's `FEED_URL`, and each proxy's `PATHS`, are the same in both files. It prints the plan.
 
-CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf`, `infra/alerts.tf` or the local stack's `compose.yaml`.
+CI's `deployer` job runs all three, the backup check's, the drill's and the keep-alive's offline tests, and shellchecks those scripts, on PRs that touch `deploy/`, `tools/release/`, `infra/vault.tf`, `infra/database.tf`, `infra/alerts.tf`, `infra/host/metadata-block.sh` or the local stack's `compose.yaml`.
 
 ## The deployer's own files
 
@@ -215,7 +218,7 @@ A rollback redeploys the release that ran before the current one (#93). It's for
 sudo /opt/namuroh/deploy/deployer/deployer.sh rollback
 ```
 
-It verifies the earlier record and its images like any deploy. Then it asks the earlier release's migration runner which migrations the database has that it doesn't (`migrate ahead`). If there are any, it names them and stops: the older code would run against those changes. That stop is a refusal, not a failure, so it posts no heartbeat (#164), and it leaves the deployer's own files as they were (#260). If it can, run it again with `--accept-newer-schema`. Then it deploys the earlier release in order, apart from the migrations, and, once that release runs, installs its deployer files ([The deployer's own files](#the-deployers-own-files)). It prints `running <record> (commit <sha>)` when it's done. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below). A second try runs on the same deployer, since the older release's deployer files come only once a rollback goes through. If that deployer can't deploy the older record, `send-deployer.sh` from the older release's commit installs the older deployer by hand.
+It verifies the earlier record and its images like any deploy. Then it asks the earlier release's migration runner which migrations the database has that it doesn't (`migrate ahead`). If there are any, it names them and stops: the older code would run against those changes. That stop is a refusal, not a failure, so it posts no heartbeat (#164), and it leaves the deployer's own files as they were (#260). If it can, run it again with `--accept-newer-schema`. Then it deploys the earlier release in order, apart from the migrations, and, once that release runs, installs its deployer files ([The deployer's own files](#the-deployers-own-files)). It prints `running <record> (commit <sha>)` when it's done. **Past the release that brought the egress proxies,** it's refused while the VM has the egress rules: [take them out](#the-egress-rules) first. A failure stops it partway, as any deploy does; then run it again, or deploy a named record (below). A second try runs on the same deployer, since the older release's deployer files come only once a rollback goes through. If that deployer can't deploy the older record, `send-deployer.sh` from the older release's commit installs the older deployer by hand.
 
 **What a rollback doesn't undo:**
 - **Data.** Restoring a schema from its backup, the data with it, is a separate step for when the data itself must go back, losing every write since. It comes with the backups (#94).
@@ -423,7 +426,8 @@ With no running lottery container, or an answer that fails (the service exits 1 
 ssh namuroh 'sudo docker exec namuroh-lottery-1 python -P -m lottery feed-status'   # on 13.4 1: switched on, 13.4 hours old, stopped
 ssh namuroh 'sudo docker logs namuroh-lottery-1 2>&1 | grep -E "feed|fetch|jackpot" | tail'
 ```
-- **A refusal** (`status 403`, `status 429`, or a page in the JSON's place) means that the source doesn't want this. Leave it stopped, and decide whether the switch goes off for good. This alarm and the stale one stay on until it does.
+- **`status 403: egress: not allowed`** is our own egress proxy's (`services/egress`), not the source's: the job asked for a path that isn't in `lottery-egress`'s `PATHS`, and nothing left the VM. Fix the two together.
+- **Any other refusal** (`status 403`, `status 429`, each with its answer's first line if that's text, or a page in the JSON's place) means that the source doesn't want this. Leave it stopped, and decide whether the switch goes off for good. This alarm and the stale one stay on until it does.
 - **A changed shape,** or figures that don't fit the game's rules, needs a fix first: `feed.schema.json`, or a migration with the new rules.
 - **Then, and only then,** clear it. It says what the stop was, and when the job asks again: within 10 minutes if it hasn't asked since the last 10:00 UTC, or at the next one.
 ```sh
@@ -555,6 +559,74 @@ kcadm's sign-in lapses with the master realm's session, after 30 minutes idle: a
 
 The spike's tokens lasted an hour (the realm's and the gateway client's lifetimes raised for it), so they could outlive whoami's 15-minute timer.
 
+## The egress rules
+
+What the containers on Docker's networks may reach outside the VM (ADR 0021, "Egress"). `infra/host/metadata-block.sh` writes the rules, beside the metadata endpoint's (ADR 0013), in `DOCKER-USER`:
+
+| From | To |
+|---|---|
+| Any container | The database's port, 1521 |
+| The front door (`front`) and the egress proxies (`exit`), both in `10.90.0.0/24` | Port 443 |
+| Docker's default bridge, where the deployer's tools ask the registry | Port 443 |
+
+The rest is refused at once. Which host a service gets to is its proxy's to say: `services/egress`.
+
+**The order matters.** The rules know the ways out that the release brings, so the release goes first. Each step is safe to stop after:
+- **The release without the rules** works as before, and each deploy says that the VM's egress rules aren't in.
+- **The rules without the release** would leave the front door and quake watch with no way out, so the script refuses to put them in, and the deployer refuses a release without the ways out once they are.
+
+### Putting them in
+
+On the Mac, over WireGuard; from step 4 on, in a clean checkout of `main` at the release's commit. Stop at the first line that isn't as it says here.
+
+1. **Read the database's port,** and nothing else of its address. It must print `1521`, once:
+   ```sh
+   ssh namuroh "sudo sed -n 's/^DB_DSN=//p' /etc/namuroh/settings.env | grep -oiE '[(] *port *= *[0-9]+ *[)]' | tr -dc '0-9\n' | sort -u"
+   ```
+   Another port, or none, or two: stop. The rules need a change first.
+2. **Merge, and let the timer deploy the release.** It starts the two egress proxies and replaces quake watch, the lottery calculator and the front door, so the site is away for the few seconds that the front door takes to start. Sign-ins are kept. Then make the new package `namuroh-egress` private (`tools/release/README.md`, "Adding an image").
+   ```sh
+   ssh namuroh 'sudo journalctl -u namuroh-deployer -n 60 --no-pager | grep -E "egress|running"'   # running ...:sha-<commit>
+   ssh namuroh 'sudo docker ps --format "{{.Names}} {{.Status}}" | grep egress'                    # two lines, both (healthy)
+   curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/                                    # 200
+   ```
+3. **Wait for quake watch's next fetch,** at most 15 minutes after its last, which goes through its proxy. The first number is the hours since a good one, so it must fall to near 0; the second must be 0.
+   ```sh
+   ssh namuroh 'sudo docker exec namuroh-quakes-1 /quakes feed-status; sudo docker logs --since 20m namuroh-quakes-1 2>&1 | grep -E "fetch|feed"'
+   ```
+4. **Put the rules in.** They're applied with a reload, in one step, and nothing restarts:
+   ```sh
+   ssh namuroh 'sudo bash -s' < infra/host/metadata-block.sh
+   ```
+   First it reads the port again and looks for the front door on `front`, and changes nothing if either isn't right. After, it checks the chain, rule by rule, and tries from a container on each network: `namuroh_front` and `namuroh_exit` say `a way out`, every other network `no way out`, and `namuroh_default: reaches the database`. An internal network resolves no outside name, so `nc: bad address 'ghcr.io'` shows before its line: that's the check working. If a check fails it says which and exits 1, with the rules in: [take them out](#taking-them-out).
+
+### The checks after
+
+1. **The site, and its data from the database:** 200, then three quakes.
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' https://namuroh.com/
+   curl -s 'https://namuroh.com/api/quakes/recent?limit=3'
+   ```
+   Then sign in, in a private window: Keycloak asks the database too.
+2. **The deployer:** deploy the running release again. It runs the migrations, which have nothing to do, and the realm's step, and restarts no service. It must say `port 443: in reach from the release's ways out alone (namuroh_exit namuroh_front)`, then `running ...`.
+   ```sh
+   ssh namuroh 'sudo /opt/namuroh/deploy/deployer/deployer.sh deploy ghcr.io/mk-imagine/namuroh-release:main'
+   ```
+3. **The front door's way to its certificates:** it must print `200`.
+   ```sh
+   ssh namuroh 'sudo docker exec namuroh-proxy-1 wget -q -S -O /dev/null https://acme-v02.api.letsencrypt.org/directory 2>&1 | grep -o "HTTP/1.1 200"'
+   ```
+   The next renewal is the full check, and the certificate's alarm watches for one that doesn't come.
+4. **Quake watch's next fetch,** as in step 3 above, and once more the next day.
+
+### Taking them out
+
+It's a reload too, and restarts nothing. The metadata endpoint's rules stay.
+```sh
+ssh namuroh 'sudo bash -s -- --metadata-only' < infra/host/metadata-block.sh
+```
+Each deploy then says that the egress rules aren't in. **Do this before rolling back** to a release from before the egress proxies: the deployer refuses it otherwise. To put the rules back, once a release with the proxies runs again, start at step 4 above.
+
 ## Production's compose file
 
 `release/compose.yaml` is the local stack's platform, in production's form:
@@ -565,7 +637,11 @@ The spike's tokens lasted an hour (the realm's and the gateway client's lifetime
 - **Locked down** (#251): every service has a read-only root filesystem, drops every Linux capability (`cap_drop: [ALL]`) and gains no privileges on exec (`no-new-privileges:true`), through the file's `x-locked` settings. What a service writes goes to its named volume, or to a tmpfs, emptied at each start: Keycloak's and its owner run's `/tmp` and `/opt/keycloak/data`, keycloak-config's and Redis's `/tmp`, the app server's `/data` and the front door's `/config`. The others write nothing outside their volumes. The local stack's file sets the same for each service the two share, so its tests run production's settings, and `hardening.py` (CI) fails a service in either file without them unless its short exception list names the service with the reason: today only the local database, Oracle Free.
 - **Its own runtime secret** (ADR 0002, ADR 0013): a service X that uses the database takes `db-svc-X-runtime`, and `hardening.py` (CI) fails one that takes any other secret, unless its short `SECRETS` list names it with the reason: the migrations, Keycloak's owner run and its realm step, and the passwords Redis and the gateway use between them and with Keycloak. A schema owner's secret is for a one-off job alone, listed or not. A new service that signs in as its own runtime user needs no entry.
 - **Volumes:** `redis-data` (sessions), `proxy-data` (certificates), and `published`, the renderer's files for published pages and recent releases' assets (ADR 0019). `published` is a cache of the pages schema, which the nightly backup holds; it isn't backed up and the drill ignores it. After a VM rebuild or a restore it starts empty, and the renderer's start writes every published page again.
-- **Networks:** `default`, and `render`, internal, with the pages service and the renderer alone: nothing else reaches the renderer, and the renderer reaches nothing else. The metadata check (step 5) runs on both.
+- **Networks:** step 5's checks run on each.
+  - `default`, which every service but the renderer and the egress proxies is on.
+  - `render`, internal, with the pages service and the renderer alone: nothing else reaches the renderer, and the renderer reaches nothing else.
+  - `quakes-out` and `lottery-out`, internal, each with one service that fetches outside data and its egress proxy (`services/egress`).
+  - The two ways out (ADR 0021, "Egress"): `front`, the front door's, for its certificates, and `exit`, the egress proxies'. Their addresses are set in the file, since [the egress rules](#the-egress-rules) know them by those. The front door is on `default` too, and `gw_priority` makes `front` the one it leaves by.
 
 **Its settings file** (`SETTINGS_FILE`) gives four values:
 
