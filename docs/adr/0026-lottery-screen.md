@@ -1,6 +1,6 @@
 # ADR 0026: The lottery calculator's screen, its curve and its states
 
-**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201). **Revised 2027-01-01** (proposed): the worked example is written again each January, since a new tax year now applies by its date (#201).
+**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201). **Revised 2027-01-01** (proposed and accepted the same day): the worked example is written again each January, since a new tax year now applies by its date (#201).
 **Spike:** none in the repository. A static mockup in the site's look, with the numbers computed from ADR 0025's formulas (Evidence).
 **Revises:**
 - ADR 0025: §3's sentence on the rate, and its break-even, which stops where the estimate meets its limit; §4's answers, which gain the fields the screen shows, and the payout's equal rate, given only for a given cash value.
