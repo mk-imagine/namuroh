@@ -1,6 +1,6 @@
 # ADR 0026: The lottery calculator's screen, its curve and its states
 
-**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201). **Revised 2027-01-01** (proposed and accepted the same day): the worked example is written again each January, since a new tax year now applies by its date (#201).
+**Status:** Accepted (2026-12-30). Proposed 2026-12-30. **Revised 2026-12-31** (proposed and accepted the same day): the notice is short, and what else it said stands where it applies; slice 3 opens the page with a card for each game (#201). **Revised 2027-01-01** (proposed and accepted the same day): the worked example is written again each January, since a new tax year now applies by its date (#201). **Revised again 2027-01-01** (proposed): what the cards show, their states and their link into the calculator (12); and the calculator's jackpot stays at $1 billion (#201).
 **Spike:** none in the repository. A static mockup in the site's look, with the numbers computed from ADR 0025's formulas (Evidence).
 **Revises:**
 - ADR 0025: §3's sentence on the rate, and its break-even, which stops where the estimate meets its limit; §4's answers, which gain the fields the screen shows, and the payout's equal rate, given only for a given cash value.
@@ -38,12 +38,14 @@ Undecided were:
 |---|---|---|
 | 1 | The heading and one sentence: the point, with no number | Left, beside the notice |
 | 2 | The notice, with the helpline line | Right |
-| 3 | The answer: "60¢ back, on average, for every $1 spent, after federal tax" | Left column |
-| 4 | The choices | Left column, under the answer |
-| 5 | The curve, and its table | Right column, beside 3 and 4 |
-| 6 | The tiers' table | Left |
-| 7 | The payout comparison | Right |
-| 8 | What the numbers assume | Full width |
+| 3 | The cards: what a ticket gives back right now (12) (revision 2027-01-01, #201) | Side by side |
+| 4 | "Try any jackpot": the calculator's own heading, and a sentence (revision 2027-01-01, #201) | Full width |
+| 5 | The answer: "60¢ back, on average, for every $1 spent, after federal tax" | Left column |
+| 6 | The choices | Left column, under the answer |
+| 7 | The curve, and its table | Right column, beside 5 and 6 |
+| 8 | The tiers' table | Left |
+| 9 | The payout comparison | Right |
+| 10 | What the numbers assume | Full width |
 
 - **The heading states the finding:** "Why a lottery ticket loses money". The sentence under it says why a bigger jackpot helps little. ADR 0025 puts the notice above the numbers, so the words carry the point until the numbers come.
 - **The answer** is one large figure, then a bar of the dollar in three parts: smaller prizes 14.4¢, the jackpot 45.1¢, not given back 40.5¢. Beside it: the odds of the jackpot, how many plays in 100 win nothing, the other tickets, the chance of sharing, and the return before tax.
@@ -68,7 +70,7 @@ Undecided were:
 | Other income | under "More choices" | 0 | typed, in whole dollars |
 | Power Play | under "More choices" | off | a checkbox, labeled "Not sold in California" |
 
-- **The jackpot starts at $1 billion:** the size at which many expect a ticket to be worth it. Today's jackpot replaces it in slice 3.
+- **The jackpot starts at $1 billion:** the size at which many expect a ticket to be worth it. It stays there with slice 3: today's jackpots are on the cards (12), and the calculator is for any other. The address leaves defaults out, so a default that changed each day would change what a shared link shows; and the pre-rendered example stays true (revision 2027-01-01, #201).
 - **Typing in millions** saves counting zeros on a phone. The field opens the number keypad (`inputmode="decimal"`), takes commas and a decimal point, and says the amount back in words: "That's $1 billion."
 - **What's typed is parsed, never passed on:** to whole dollars, checked against the contract's range, and sent as a plain integer (ADR 0008, rule 6). A value out of range is refused under the field, and nothing is sent.
 - **"More choices" is a `<details>`,** so it opens from the keyboard and with no script of its own.
@@ -128,12 +130,12 @@ Undecided were:
 - **The shell holds a worked example, not placeholders:** the whole page for the defaults, Powerball at $1 billion, with the fields disabled.
   - Its numbers are the service's own answers, committed as `services/app/src/lottery/example.json`. The browser test fails when they differ from the live answers, so a new fit can't leave them behind. A new tax year applies from January 1, with no pull request to carry a new example (ADR 0025, 3). From then the test compares the example with the answers for the last day of its own tax year, so it doesn't fail every pull request, and the yearly issue asks for a new example (ADR 0025, 1) (revision 2027-01-01, #201).
   - The point is there at the first paint, with scripts off, in a search engine, and when the API is down.
-- **Scripts off:** the example, with a line saying that changing it needs JavaScript. The choices are hidden (`.needs-script`).
+- **Scripts off:** the example, with a line saying that changing it needs JavaScript. The choices are hidden (`.needs-script`). So are the cards' placeholders, with a line of their own (12) (revision 2027-01-01, #201).
 - **Loading:** at the default address the example stays until the live answer replaces it. At any other, the first render matches the file, then the numbers give way to placeholders until the answer comes, so no number stands under another's jackpot.
 - **After a change:** the numbers shown stay, dimmed and `aria-busy`, until the new ones come. After 5 s, a line says the calculator is slow to answer.
 - **The API down, on a first visit:** `role="alert"` with Try again, over the example, named as one. At an address with other choices, the example comes back with the same words.
 - **A change that fails, or no connection:** the last good numbers stay, and the alert names the jackpot they're for.
-- **Stale:** there's no "as of" to check, since the answers change only with the rules. The assumptions give the rules' date, the tax year and the draws behind the estimate. When the tax year is over, in UTC, and the new one isn't entered, they say so (revision 2027-01-01, #201).
+- **Stale:** there's no "as of" to check, since the calculator's answers change only with the rules. The cards do have one (12). The assumptions give the rules' date, the tax year and the draws behind the estimate. When the tax year is over, in UTC, and the new one isn't entered, they say so (revision 2027-01-01, #201).
 
 *Considered:*
 - **placeholders in the shell,** as quake watch: right for data that ages by the hour. These numbers change about once a year.
@@ -146,6 +148,7 @@ Undecided were:
 
   | Change | Requests |
   |---|---|
+  | The page's opening, and its tab coming back after 15 minutes (12) (revision 2027-01-01, #201) | 1: `/current`, for the cards |
   | The first load, or the game | 5: the rules, `/value`, `/curve` twice, `/payout` |
   | The jackpot or the cash value | 2: `/value`, `/payout` |
   | The other tickets | 1: `/value` |
@@ -167,7 +170,7 @@ Undecided were:
 
 ### 9. Accessibility
 
-- **Keyboard:** the order is the page's: the helpline, the game, the jackpot, its four buttons, "More choices" and its fields, then the payments' `<details>`. Buttons are at least 44 px high.
+- **Keyboard:** the order is the page's: the helpline, each card's link (revision 2027-01-01, #201), the game, the jackpot, its four buttons, "More choices" and its fields, then the payments' `<details>`. Buttons are at least 44 px high.
 - **One polite live region:** after an answer settles, one sentence, such as "60 cents back for every $1 at a $1 billion jackpot; 14% chance of sharing". Never on each key, and not for the curve's pointer.
 - **Problems with a field** are tied to it (`aria-invalid`, `aria-describedby`).
 - **Color never stands alone:** the two lines also differ in thickness and place, and the bar's parts are named with their amounts.
@@ -185,19 +188,44 @@ Undecided were:
   - 0 other tickets at $2 billion shows $1.12, with the words that explain it;
   - with the API blocked, the example stays, with the alert, and Try again recovers;
   - no sideways scroll at 390 and 320 px.
+- **The cards** (revision 2027-01-01, #201):
+  - unit: a card's words, its parts' sum and its link, from an answer checked against the contract; closed sales; and past 36 hours;
+  - browser: each number equals the API's, in timezones 14 hours ahead of UTC and 11 behind; the link gives the card's own answer; each state in 12; nothing moves when the cards come, nor while the calculator is used; and no sideways scroll at 320, 390 and 1280 px.
 
 ### 11. Left for later
 
 - **Slice 3:**
-  - **a card for each game opens the page** (revision 2026-12-31, #201): what a ticket gives back on average at the current jackpot, in dollars beside the ticket's price, with the calculator below. With the switch off there's no current jackpot (ADR 0025, 1), so no cards;
-  - today's jackpot, as the default and a dot on the curve; the last draw; California's payouts, with their source and "as of"; in the prize table's caption, which figures are California's.
+  - **a card for each game opens the page** (revision 2026-12-31, #201): done, in 12 (revision 2027-01-01, #201);
+  - today's jackpot, as a dot on the curve; the last draw; California's payouts, with their source and "as of"; in the prize table's caption, which figures are California's.
 - **Slice 4:** tickets, and what was spent against what was won; beside them, that ticket numbers and saved choices aren't considered secure (revision 2026-12-31, #201).
 - **Embedding,** in ADR 0024's shape: `lottery game=powerball jackpot=1000000000`, read by the screen's own reader, so `income` is no option. An embed holds the notice, the answer and the curve.
+
+### 12. The cards (revision 2027-01-01, #201)
+
+Under "What a ticket gives back right now", a card for each game that has a current jackpot, from `GET /current` (ADR 0025, 4), in the calculator's order of games.
+- **The number** is what one ticket gives back on average, in dollars beside its price: "$0.50 back, on average, for a $2 ticket". It's after federal tax, for one person filing single with no other income, at the draw's real cash value and the prizes paid outside California: the calculator's own answer for that jackpot. *Considered:* the figure before tax as the large one. The calculator leads with the figure after tax, and the two would differ, so it's below, smaller.
+- **Then** the calculator's bar, thinner, with the amount of each part; the jackpot and its cash value; the next draw's date, which is a calendar day, the same in every timezone; and the figure before tax.
+- **Under the cards:** the source and "as of", in the visitor's own timezone, then who the tax is for, and that the smaller prizes are those paid outside California. California's own would lower the number by about 1 cent for Powerball and 3 for Mega Millions, judged from two draws of each.
+- **A card's link fills in the calculator** with its jackpot and its cash value: without the second, the calculator would work out another and give another answer. Every other choice goes back to its default, other income too, which the address never holds. The view and the focus move to "Try any jackpot". The card speaks of a ticket and the calculator of a dollar, so the figures shown differ: $0.50 for a $2 ticket is 25¢ for every $1.
+
+| State | What shows |
+|---|---|
+| Loading | Placeholders, also in the pre-rendered file, drawn by the card's own component, so they have its height |
+| Scripts off | No placeholder; a line says that today's numbers need JavaScript and the example below doesn't |
+| Old: read more than 36 hours ago, by the server's clock | A warning above the cards says how long ago |
+| Sales closed, by the same clock | "Sales closed Jan 2" beside the game's name, and "Its jackpot isn't in yet" as the next draw. Both are in lines the card has anyway, so it keeps its height |
+| A game with no current jackpot | No card |
+| No game with one, as with the switch off | The whole section goes away, and "Try any jackpot" follows the notice |
+| The request fails | An alert in the cards' place with Try again; the calculator doesn't change |
+
+- **Nothing moves when the cards come,** open or closed. Where the answer needs another height (no games, one card on a phone, an old warning, a failure), the page below moves, unless the calculator has been used since the request: then the section keeps the placeholders' height, and the line under the cards alone says how old the jackpots are.
+- **They're asked for once,** and again when the tab comes back after 15 minutes. A minute's tick keeps "ago" and the closed sales right in between.
+- **While the switch is off,** the placeholders show until `/current` answers, on every visit, then go away. *Considered:* no placeholders until the switch is on. The cards would then push the page down on every visit once it's on.
 
 ## Revisions to other ADRs
 
 - **ADR 0025:** as in 8.
-- **ADR 0019:** `/lottery` joins the pre-rendered routes, with its example.
+- **ADR 0019:** `/lottery` joins the pre-rendered routes, with its example, and with the cards' placeholders (revision 2027-01-01, #201).
 - **ADR 0023:** `layout.css` gives `#lottery` the wide frame, as `#quakes` has. No new token.
 
 ## Evidence
