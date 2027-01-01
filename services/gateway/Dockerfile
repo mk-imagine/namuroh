@@ -16,7 +16,7 @@
 # mount: builds running at once unpack crates into it, and Cargo's lock for
 # it is outside the mount, so two builds can unpack the same crate together
 # and fail. The deps stage fetches the crates into its own layer instead.
-FROM rust:1.100-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS deps
+FROM rust:1.101-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS deps
 RUN rustup component add clippy rustfmt
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
