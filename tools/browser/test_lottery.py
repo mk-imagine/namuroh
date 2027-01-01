@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Route
+from playwright.sync_api import Browser, Page, Route, expect
 from test_app import SITE, browser, unexpected, watch_errors  # noqa: F401 (browser is a fixture)
 
 pytestmark = pytest.mark.before_restart
@@ -295,7 +295,7 @@ def test_other_income_is_only_in_the_requests(browser: Browser):  # noqa: F811
     asked.clear()
     page.fill("#f-income", income)
     page.press("#f-income", "Enter")
-    page.wait_for_function("(was) => document.querySelector('#lottery-assume').innerText !== was", arg=plain)
+    expect(page.locator("#lottery-assume")).not_to_have_text(plain, use_inner_text=True)
     page.wait_for_selector(SETTLED)
     assert kinds(asked) == ["curve", "curve", "payout", "value"] and len(sent) == 4, asked
     for r in sent:  # what fetch's no-store sends: nothing read from the cache, and nothing written
@@ -384,7 +384,7 @@ def test_another_address_waits_with_no_numbers(browser: Browser):  # noqa: F811
     page.clock.install()
     page.goto(f"{SITE}/lottery?jackpot=2000000000")
     page.wait_for_selector('#lottery[data-numbers="none"]')
-    page.wait_for_function("document.querySelector('#f-jackpot').value === '2,000'")
+    expect(page.locator("#f-jackpot")).to_have_value("2,000")
     assert page.locator("#lottery-back, #lottery .numbers, #lottery-assume").count() == 0
     assert page.locator("#lottery section[aria-busy=true]").count() == 4
     assert "slow" not in page.inner_text("#lottery-status")
@@ -395,7 +395,9 @@ def test_another_address_waits_with_no_numbers(browser: Browser):  # noqa: F811
     pick(page, "$500 million")
     page.wait_for_selector("#lottery-answer[aria-busy=true]")
     assert back(page) == "79¢" and "$2 billion jackpot" in page.inner_text("#answer-title")
-    assert float(page.evaluate("getComputedStyle(document.querySelector('#lottery-answer')).opacity")) < 1
+    # It fades, so this waits. (expect, not wait_for_function: the app's CSP
+    # refuses eval.)
+    expect(page.locator("#lottery-answer")).to_have_css("opacity", "0.45")
     assert page.text_content("#lottery-status") == ""
     answer(page, held)
     assert back(page) == "38¢"
